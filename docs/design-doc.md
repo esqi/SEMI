@@ -1,0 +1,327 @@
+# SEMI — Draft System Design & Requirements Document
+
+> **Status:** Draft v0.3 (Phase 1 Refined: Spark-Compatible PhotoBlobs, Pack-Size Round-Up & Deep-Link Invites — No implementation code yet)  
+> **Project:** **SEMI** (*Stock, Expenses, Menu & Inventory*)  
+> **Platforms:** Android & iOS (Kotlin Multiplatform + Compose Multiplatform)  
+> **Backend:** Firebase (Auth + Cloud Firestore, via GitLive Firebase KMP SDK — Spark Free Plan compatible)  
+> **Last Updated:** 2026-12-23
+
+---
+
+## 1. Project Vision & Delivery Strategy
+
+### 1.1 Vision
+SEMI is a **multi-tenant, closed-loop kitchen and household ledger** designed to eliminate triple manual entry across grocery buying, refrigerator/pantry inventory, and meal planning:
+
+- **Buy → Stock & Price Book:** Recording a grocery purchase adds expiry-tracked ingredient batches into storage zones (`Fridge`, `Freezer`, `Pantry`) and logs unit price + store history.
+- **Stock → Recipes:** Saved recipes evaluate against live household stock, highlighting meals ready to cook now (prioritizing expiring items) and almost-ready meals with exact deficits.
+- **Deficits → Smart Shopping:** Missing recipe items and low-stock staples generate an estimated-cost shopping list with store suggestions drawn from past purchases, optionally capped to the money available for the trip.
+- **Decoupled General Finance & Forecasting:** Everyday income, fixed bills, and non-grocery expenses live in a separate Finance ledger connected only by a thin optional link (`linkedPurchaseId`). It computes **"Safe-to-Spend"** remaining funds and feeds available grocery budget into the Shopping List so you can plan what fits your cash in hand before buying.
+- **Commercialization Path:** Designed around a **Household** (`Home` / `Space` in the UI) multi-tenant container so partners share one home today, users can manage multiple homes/properties later, and paying households can be onboarded without schema rewrites.
+
+### 1.2 Delivery Strategy — *"Build Thin, Architect Wide"*
+Rather than building every feature (AI recipes, OCR, maps, full finance, billing) up front, SEMI follows **iterative, phase-based delivery (MVP first)**:
+
+- **Why MVP-first wins here:** Grocery logging, unit entry, and expiry tracking only stick if they feel effortless during real supermarket trips and weeknight cooking. Shipping a tight Phase 1 loop lets you and your partner validate real kitchen friction quickly before investing in maps, OCR, AI, or SaaS billing.
+- **What stays wide from Day 1 (non-negotiable foundations):**
+  1. Multi-tenant `householdId` scoping on every shared record and Security Rule.
+  2. Clean domain `Repository` interfaces isolating Compose UI and use cases from Firebase SDK specifics.
+  3. Normalized base units (`g`, `mL`, `pcs`) plus lightweight staple status mode (`FULL` / `LOW` / `OUT`).
+  4. Integer minor-unit money representation (`Long` + ISO-4217 currency code) to avoid floating-point rounding bugs.
+  5. Strict module separation keeping Inventory/Recipes/Shopping cleanly decoupled from general Finance.
+
+---
+
+## 2. System Architecture & Firebase Decision
+
+### 2.1 Technology Stack
+| Layer | Choice | Rationale |
+| :--- | :--- | :--- |
+| **Shared UI** | Compose Multiplatform (Android + iOS) | Single declarative UI codebase across both mobile clients. |
+| **Language & Concurrency** | Kotlin Multiplatform, Coroutines & `Flow` | Reactive state streams across local cache and remote snapshots. |
+| **Dependency Injection** | Koin | Lightweight multiplatform DI across shared modules and platform entry points. |
+| **Date / Time** | `kotlinx-datetime` | Cross-platform expiry, UTC timestamps, and timezone-safe day calculations. |
+| **Money Representation** | `Long` minor units + `String` ISO currency code | Exact arithmetic; avoids floating-point drift across currencies. |
+| **Auth & Cloud Backend** | Firebase Auth + Cloud Firestore (**GitLive Firebase KMP SDK**) | Fastest MVP path to multi-user Android/iOS real-time sync on the **100% free Firebase Spark plan** without operating custom servers. |
+| **Photo Storage (Phase 1)** | Compressed `<= 150 KB` JPEG/WebP in Firestore `photoBlobs/{photoId}` behind `:core:domain` `PhotoStorage` | Keeps receipts, barcodes, and expiry photos synced to both phones on Spark (~7,000 photos in 1 GiB free tier), lazily fetched on tap and easily swappable to Firebase Storage / R2 later. |
+| **Future Cloud Compute** | Firebase Cloud Functions + Firebase AI Logic (Phase 2/3) | Server-side AI recipe generation, receipt OCR/barcode decoding over already-stored photos, and denormalized rollup consistency. |
+
+### 2.2 Key Firebase Architectural Choice
+For **Phase 1 (MVP)**, SEMI uses **Firestore's native offline persistence (local SQLite-backed cache) and real-time snapshot listeners** behind domain `Repository` interfaces in `:core:domain`.
+
+- **Trade-off accepted:** Avoids building and debugging a custom Room KMP / SQLDelight ↔ Firestore sync engine during MVP, accelerating delivery to real household testing.
+- **Escape hatch preserved:** Because ViewModels and use cases depend exclusively on `:core:domain` interfaces (never directly on Firestore documents), a local SQLite analytical cache or an alternative backend (e.g., Supabase/Postgres or Ktor) can be introduced behind `:core:data-*` later if query complexity or read costs justify it (see `[IMPROVE-3]`).
+
+### 2.3 Module Boundaries
+| Module | Responsibility |
+| :--- | :--- |
+| `:core:model` | Pure Kotlin domain models, value objects (`Money`, `Quantity`, `UnitType`), enums, and IDs. |
+| `:core:domain` | Use cases (recipe matching, FEFO deduction, price comparison) and `Repository` interfaces. |
+| `:core:data-firebase` | GitLive Firebase Auth/Firestore implementations, DTO mappers, batch writes, transactions, and compressed `photoBlobs` `PhotoStorage` implementation. |
+| `:feature:household` | Authentication, onboarding, create/switch Household (`Home` / `Space`), member roles, and invites. |
+| `:feature:inventory` | Ingredients catalog, storage zones, expiry batches, quick adjustments, waste logging, and purchase entry. |
+| `:feature:recipes` | Recipe CRUD, starter seed recipes, Ready/Almost-Ready matcher, and *Cook This* flow. |
+| `:feature:shopping` | Deficit & low-stock list generation, store/cost estimates, grouping, and *Complete Shopping Trip*. |
+| `:feature:finance` | Decoupled income & general expense ledger (shared household + private personal scopes), linked via optional `linkedPurchaseId`. |
+
+### 2.4 High-Level Architecture Diagram
+
+```mermaid
+flowchart TD
+    UI["Compose Multiplatform UI (Android + iOS)"] --> VM["Shared KMP Feature ViewModels"]
+    VM --> UC["Domain Use Cases (:core:domain)"]
+    UC --> REPO["Repository Interfaces (:core:domain)"]
+    REPO --> DATA["Firebase Data Layer (:core:data-firebase)"]
+    REPO -. "Future escape hatch" .-> SQL["Local SQLite Cache / Alt Backend"]
+    DATA --> SDK["GitLive Firebase KMP SDK (Offline SQLite Cache + Realtime Sync)"]
+    SDK --> AUTH["Firebase Authentication"]
+    SDK --> FS["Cloud Firestore (Multi-Tenant Rules + photoBlobs)"]
+    FS -. "Phase 2/3 triggers" .-> CF["Cloud Functions (AI Recipes, Receipt OCR, Rollups)"]
+```
+
+---
+
+## 3. Multi-Tenant Firestore Data Structure
+
+### 3.1 Collection Hierarchy
+Every domain entity carries client-generated IDs (UUIDv7-style sortable strings), `createdAt`/`updatedAt` UTC timestamps, and soft-delete tombstones (`deletedAt: Instant?`) where history must be preserved.
+
+```text
+users/{userId}
+  ├── profile / displayName / email / defaultHouseholdId
+  ├── householdRefs/{householdId}              # Fast switcher metadata (name, role, currency)
+  ├── personalTransactions/{txId}              # Private income & personal expenses (never shared)
+  ├── personalBudgets/{budgetId}               # Private category/monthly limits (Phase 4)
+  └── personalRecurringItems/{recurringId}     # Private expected income & fixed bills for forecasting (Phase 4)
+
+households/{householdId}                       # UI label: "Home" or "Space"
+  ├── name, currencyCode, monthlyGroceryBudgetMinor?, budgetCycleStartDay (1-28, default 1), plan ("FREE"|"PRO"), memberIds[], createdAt, updatedAt
+  ├── members/{userId}                         # role: "OWNER" | "MEMBER" | "VIEWER", joinedAt
+  ├── invites/{inviteCode}                     # 6-char code, deepLinkUrl, role, expiresAt (7d), maxUses, createdBy
+  ├── ingredients/{ingredientId}               # Canonical item + denormalized summaries (usualPackQty?, usualPackUnit?, needsReconciliation)
+  ├── stockBatches/{batchId}                   # ingredientId, zone, remainingQty, expiryDate?, unitCostMinor, barcodePhotoId?, expiryPhotoId?
+  ├── stockEvents/{eventId}                    # Append-only audit/delta log (+BUY, -COOK, -WASTE, ±ADJUST)
+  ├── stores/{storeId}                         # name, type, address, lat/lng (Phase 2 maps)
+  ├── purchases/{purchaseId}                   # storeId, purchasedAt, totalMinor, lineItems[], receiptPhotoIds[], linkedTxId?
+  ├── photoBlobs/{photoId}                     # Immutable compressed <=150KB JPEG/WebP (ownerEntityType, ownerEntityId, mimeType, data bytes, byteSize)
+  ├── priceHistory/{priceId}                   # ingredientId, storeId, unitPriceMinor, packQty, unit, purchasedAt
+  ├── recipes/{recipeId}                       # title, servings, source ("USER"|"AI"), ingredients[], steps[]
+  ├── shoppingListConfig/active                # Single rolling list config: budgetCapMinor?, priceMode ("LOWEST"|"RECENT"), updatedAt
+  ├── shoppingListItems/{itemId}               # ingredientId?, label, deficitQty, suggestedPackCount?, suggestedPackQty?, unit, estCostMinor, suggestedStoreId?, priority, checked
+  ├── financeTransactions/{txId}               # Shared household budget (INCOME | EXPENSE, linkedPurchaseId?)
+  ├── budgets/{budgetId}                       # Shared period/category caps (e.g., GROCERIES, OVERALL) (Phase 4)
+  └── recurringItems/{recurringId}             # Expected shared income & upcoming fixed bills for forecasts (Phase 4)
+```
+
+### 3.2 Key Data Decisions
+- **Multi-tenant access & Security Rules:** `households/{householdId}` stores a `memberIds` array (plus granular roles in `members/{userId}`). **Firestore Security Rules (`firestore.rules`)** check membership (`request.auth.uid in household.memberIds`), enforce `photoBlobs` size/MIME caps (`<= 160 KB` bytes, `image/jpeg` or `image/webp`), and enforce role permissions:
+  - `VIEWER`: read-only access.
+  - `MEMBER` (partner): **equal day-to-day control** (add, edit, and delete ingredients, stock batches, purchases, `photoBlobs`, recipes, and shopping lists).
+  - `OWNER`: full day-to-day control plus managing invites, member removal, household settings (`name`, `currencyCode`, `monthlyGroceryBudgetMinor`, `budgetCycleStartDay`), and billing/plan.
+  - **Sole-`OWNER` exit rule:** The sole `OWNER` must transfer ownership to another member before leaving, or explicitly delete the Household.
+- **Denormalized read summaries on `ingredients/{ingredientId}`:** To keep Firestore read costs low and avoid scanning all batches on every list render, cache key rollups on the canonical ingredient document:
+  - `cachedTotalQty` (in base unit) or `stapleLevel` (`FULL` | `LOW` | `OUT`)
+  - `nearestExpiry` (`LocalDate?`)
+  - `bestKnownStoreId` & `bestKnownUnitPriceMinor`
+  - `latestUnitPriceMinor` & `lastPurchasedAt`
+- **Append-only stock deltas:** Every stock change writes an immutable `stockEvents/{eventId}` entry alongside an atomic `FieldValue.increment` / Firestore transaction update on the matching `stockBatches/{batchId}` and `ingredients/{ingredientId}`. This prevents offline or concurrent partner edits from silently clobbering counts.
+- **Explicit Finance isolation:**
+  - `users/{userId}/personalTransactions` holds strictly private income and personal spending (accessible only when `request.auth.uid == userId`).
+  - `households/{householdId}/financeTransactions` holds shared household income/expenses, optionally linked to a grocery trip via `linkedPurchaseId`.
+- **Commercialization hook:** `plan` (`FREE` | `PRO`) sits on `households/{householdId}` so future subscriptions naturally gate features without migrating user records.
+
+---
+
+## 4. Iterative Feature Roadmap (Phases 1 → 4)
+
+| Phase | Goal | Key Capabilities |
+| :--- | :--- | :--- |
+| **Phase 1 (MVP)** | Validate daily closed-loop kitchen habit between partners | Auth (Google, Apple, Email/Password) & neutral onboarding (currency picker + empty catalog); multi-household switcher + **deep-link (`semi://` + Universal/App Links) & 6-char 7-day invites** (`OWNER`/`MEMBER`/`VIEWER`); 4-tab UI (`Home \| Fridge \| Recipes \| Shopping`); batch-aware Fridge/Freezer/Pantry stock (`Exact` with standard conversions + `Level`, optional expiry, `Needs Check` reconciliation badge, **manual item barcode & expiry-label photo capture** — no OCR yet); purchase logging (total price + qty/unit + optional pack count + **manual receipt/invoice photo capture** — no OCR yet) building a self-learning Price Book; user-authored recipes enforcing matching `UnitFamily` with local **Ready** / **Almost Ready** matching & *Cook This* FEFO deduction; Monthly Groceries Budget tracker with configurable `budgetCycleStartDay` (1–28); **one active rolling Shopping List** defaulting to **lowest historical price** (toggle to *Most recent*), **smart pack-size round-up** (`ceil(deficit / usualPackSize)`), Trip Budget Cap (`Must-Have` / `Nice-to-Have` + live basket meter), & *Complete Shopping Trip*. |
+| **Phase 2** | Store intelligence & automated capture | `StoreLocation` coordinates; Maps deep-links upgrading to embedded `expect/actual` map pins showing estimated basket cost per store; *Nearest* vs. *Cheapest* list sorting; **automated barcode decoding & receipt/expiry OCR** (ML Kit / Apple Vision, building on Phase 1 photos); custom per-ingredient unit density overrides; push notifications for expiring items. |
+| **Phase 3** | AI meal assistance & planning | Structured AI recipe generation (Gemini via Firebase AI Logic / Cloud Functions) grounded in live fridge stock + expiring items, routed directly through the deficit checker; weekly meal plan calendar aggregating multi-day ingredient requirements into one shopping trip. |
+| **Phase 4** | Full Finance, Forecasting & SaaS commercialization | Decoupled income & general expense ledger (shared household + private personal scopes); category/envelope budgets; recurring income & fixed-bill **cash-flow forecasting**; **"Safe-to-Spend"** remaining balance & pre-purchase affordability check feeding remaining grocery budget into Shopping List; home-cooked vs. dining-out savings insights via `linkedPurchaseId`; subscription tier gating (`FREE`: 1 household / basic limits vs. `PRO`: multi-household cloud sync, family members, AI & OCR). |
+
+---
+
+## 5. MVP Detailed Feature Specifications & Core User Flows
+
+### 5.1 Phase 1 Module Specifications
+
+#### A. Household & Onboarding (`:feature:household`)
+- **Capabilities:** Sign in via **Google Sign-In, Apple Sign-In, or Email/Password**; neutral onboarding where the user chooses their household's `name`, `currencyCode` (supporting 0-decimal currencies like IDR/JPY and 2-decimal currencies like USD/EUR), and `budgetCycleStartDay` (`1`–`28`, defaults to `1`, e.g., payday `25`) and starts with a **clean empty catalog**; invite via **both a shareable deep link** (`https://semi.app/join/{inviteCode}` via Android App Links / iOS Universal Links, with `semi://join/{inviteCode}` fallback) **and a 6-character invite code** (expires in 7 days, copy/share via WhatsApp/text); switch smoothly between multiple households.
+- **Acceptance criteria:**
+  - User A can create a household and invite User B (`MEMBER`) via deep link or 6-char code, granting equal day-to-day add/edit/delete control over stock, purchases, recipes, and shopping lists.
+  - Only `OWNER` can manage invites, remove members, change household settings/monthly grocery budget/cycle day, or manage billing.
+  - The sole `OWNER` must transfer ownership to another member before leaving, or explicitly delete the Household.
+  - Revoking or removing a member immediately denies Firestore access on subsequent requests.
+
+#### B. Batch-Aware Inventory (`:feature:inventory`)
+- **Capabilities:** Organize ingredients across storage zones (`Fridge`, `Freezer`, `Pantry`). Support two tracking modes per ingredient:
+  - **Exact Mode:** Tracked in normalized base units (`g`, `mL`, `pcs`) across individual `StockBatch` entries with **optional expiry date** (dated batches sort before undated in FEFO) and unit cost, with built-in standard conversions (`g` ↔ `kg`, `mL` ↔ `L`, `tsp = 5 mL`, `tbsp = 15 mL`, `cup = 240 mL`, `pcs`).
+  - **Level Mode:** Lightweight `FULL` / `LOW` / `OUT` status for pantry staples (salt, cooking oil, soy sauce, spices).
+- **Manual item photo capture (Phase 1, no OCR yet):** Snap and attach optional photos of each batch's **barcode** (`barcodePhotoId`) and **printed expiry date label** (`expiryPhotoId`), compressed to `<= 150 KB` JPEG/WebP and stored in Firestore `photoBlobs/{photoId}` (lazily fetched on tap) for quick visual reference and future Phase 2 OCR.
+- **Actions:** Quick `-` deducts from the earliest-expiring batch (FEFO) and quick `+` adds to the newest batch (tapping into Batches edits individual ones); mark batch expired/wasted (`-WASTE`); filter by zone or expiring-soon window; low-stock thresholds.
+- **Offline negative stock reconciliation:** If concurrent offline deductions exceed remaining stock, clamp displayed stock at `0` and show a subtle **`Needs Check`** badge (`needsReconciliation = true`) until someone confirms the actual remaining amount, while preserving the true delta trail in `stockEvents`.
+- **Acceptance criteria:**
+  - Two milk cartons bought on different dates remain separate batches with independent expiry dates and optional photos.
+  - Viewing the inventory list shows total quantity (or staple level), nearest expiry badge, low-stock indicator, and `Needs Check` badge when reconciliation is needed.
+
+#### C. Purchase Logging & Price Book (`:feature:inventory`)
+- **Capabilities:** Log a grocery trip (store name, date, line items). Each line item captures **total price paid + quantity & unit** (auto-computing `unitCostMinor`) plus an **optional pack count** (e.g., `2 × 1 L`) that creates combined or separate batches and records `usualPackQty`/`usualPackUnit` for smart rounding. Optionally attach **manual receipt/invoice photos** (`receiptPhotoIds`) compressed to `<= 150 KB` JPEG/WebP and stored in Firestore `photoBlobs/{photoId}` (no OCR/auto-detection yet).
+- **System effects (atomic write):**
+  1. Creates a `Purchase` document with line items and optional receipt photo references.
+  2. Creates corresponding `StockBatch` records (auto-calculating `unitCostMinor` and pre-filling default storage zone + optional expiry date).
+  3. Appends `priceHistory` records and refreshes denormalized `bestKnownStoreId`, `bestKnownUnitPriceMinor`, `latestUnitPriceMinor`, and `usualPackQty`/`usualPackUnit` on each `Ingredient`.
+  4. Writes `+BUY` entries to `stockEvents`.
+- **Acceptance criteria:**
+  - Logging a purchase once updates inventory AND price history—no duplicate entry needed.
+  - Receipt photos compress and sync via Firestore offline persistence alongside the purchase record.
+  - If a store was never logged before, it is created inline without leaving the purchase flow.
+
+#### D. Local Recipe Matching & Cooking (`:feature:recipes`)
+- **Capabilities:** Create/edit personal recipes (starting from a clean empty catalog). Enforce the **same `UnitFamily` (`MASS`, `VOLUME`, `COUNT`)** when linking an `Exact`-mode ingredient to a recipe. Each recipe specifies servings, instructions, and required ingredients (optional flag for garnishes).
+- **Instant matcher output:**
+  - **Ready to Cook (100% available):** Sorted first by count/urgency of expiring-soon ingredients used.
+  - **Almost Ready (1–3 missing/short items):** Counts partial stock toward availability and displays the exact missing deficit (`required − available`), rounded-up purchase suggestion if a usual pack size exists, estimated purchase cost (defaulting to **lowest historical unit price**), and suggested store.
+  - **Need More (>3 missing):** Collapsed or lower-ranked with one-tap *"Add missing to shopping list"*.
+- ***Cook This* flow:**
+  - Lets user adjust servings (scales ingredient amounts proportionally using built-in standard unit conversions).
+  - Deducts stock across batches using **FEFO** (*First Expired, First Out*; dated batches before undated), writing `-COOK` events to `stockEvents`.
+  - Calculates and displays real **cost per serving** based on consumed batches' `unitCostMinor`.
+- **Acceptance criteria:**
+  - Level-mode pantry staples marked `FULL` or `LOW` satisfy recipe availability checks without requiring gram math; `OUT` flags them as missing.
+  - Insufficient stock gracefully warns before deduction and never silently displays negative totals.
+
+#### E. Smart Shopping List & Phase 1 Grocery Budgeting (`:feature:shopping` & Home)
+- **Lifecycle:** **One active rolling Shopping List** per household (`shoppingListConfig/active` + `shoppingListItems/{itemId}`), grouped by **Suggested Store** or **Category**.
+- **Capabilities:** Auto-populate items from:
+  - Missing recipe deficits (*"Add missing ingredients"*).
+  - Low-stock / `OUT` inventory alerts (*"Restock suggestions"*).
+  - Manual free-text or canonical ingredient quick adds.
+- **Smart pack-size round-up (Phase 1):** When an ingredient has a recorded usual/last pack size (e.g., `1 L` milk carton) and the missing deficit is smaller than or not a multiple of that pack size, **round up (`ceil`) to the next purchasable pack count** (e.g., missing `350 mL` milk → suggests **`1 × 1 L` carton**, displaying `"Need 350 mL"` as a subtitle and pricing the full pack). Falls back to exact deficit when no pack size is known.
+- **Cost & store guidance:** Each canonical item defaults to **`estimatedCostMinor` from the lowest historical unit price** and its cheapest `suggestedStoreName`, with a **toggle to "Most recent price"** right on the Shopping List.
+- **Phase 1 Budgeting (both Monthly & Per-Trip):**
+  - **Monthly Groceries Budget Tracker (Home tab):** `OWNER` sets `monthlyGroceryBudgetMinor` and `budgetCycleStartDay` (`1`–`28`, default `1`, clean reset each cycle with no rollover in Phase 1). Home displays `sum(purchases.totalMinor)` for the active cycle against the target.
+  - **Trip Budget Cap (Shopping List):** Optional `budgetCapMinor` (*"Money available for this trip"*) with a live **Estimated Basket vs. Cap** meter showing `Remaining` or `Over by X`.
+  - Each item carries a `priority` (`MUST_HAVE` | `NICE_TO_HAVE`). When the estimated basket exceeds the cap, *"Fit to Budget"* previews deferring `NICE_TO_HAVE` items, trimming quantities, or switching stores.
+- ***Complete Shopping Trip* flow:** Checking items off and tapping *Complete Trip* converts **only checked items** into a pre-filled draft `Purchase` (editable prices/expiry/store/receipt photo) while keeping **unchecked items** on the rolling list for the next store or trip. Saving tops up `StockBatch`es, updates `priceHistory`, and updates the Monthly Groceries Budget total.
+- **Acceptance criteria:**
+  - Two household members viewing the same shopping list see checkoffs sync in real time.
+  - Items with no prior price history cleanly display *"No price yet"* and omit themselves from the known-subtotal while marking the estimate as partial (never falsely showing green *"Under Budget"* when unpriced items remain).
+
+#### G. Phase 1 Navigation & Screen Map (4-Tab Bottom Bar)
+| Tab | Primary Focus & Key Actions |
+| :--- | :--- |
+| **Home** | Expiring-soon alerts, **Monthly Groceries Budget** progress bar, quick actions (*Log Purchase*, *Cook Now*), and Household switcher in top bar. |
+| **Fridge** | Zone tabs (`All` / `Fridge` / `Freezer` / `Pantry`), batch expiry badges, `Exact` & `Level` modes, quick `+/-` and waste logging. |
+| **Recipes** | *Ready to Cook* (expiring first) & *Almost Ready* (1–3 missing items with lowest-price deficit cost), recipe CRUD, and *Cook This* FEFO flow. |
+| **Shopping** | Active list with *Lowest / Most Recent* price toggle, *By Store / By Category* grouping, Trip Budget Cap + `Must-Have` / `Nice-to-Have` meter, and *Complete Shopping Trip*. |
+
+#### F. Finance, Budgeting & Cash-Flow Forecasting (`:feature:finance` — Phase 4 Preview)
+Kept decoupled from daily fridge screens while sharing a thin budget bridge into Shopping List:
+- **"Safe-to-Spend" formula (per period, for Household or Personal scope):**  
+  `Available to Spend = Starting Balance / Recorded Income − Actual Expenses − Upcoming Fixed Bills (Recurring) − Remaining Unspent Category Budgets`
+- **Pre-purchase affordability check:** Enter any prospective expense amount before buying to preview its impact on remaining period cash and whether it cuts into reserved bills or grocery funds.
+- **Budget-to-Basket bridge:** Automatically pre-fills the Shopping List's `budgetCapMinor` from the remaining `GROCERIES` envelope (with manual override still allowed).
+- **Thin integration preserved:** `financeTransactions` receives only summary grocery totals via `linkedPurchaseId`, keeping ingredient line items inside `:feature:inventory`.
+
+### 5.2 Core MVP Closed-Loop Kitchen Flow
+
+```mermaid
+flowchart LR
+    BUY["Log Purchase / Complete Shop"] --> BATCH["Create Stock Batches (FEFO)"]
+    BUY --> PRICE["Update Price Book (Store + Unit Cost)"]
+    BATCH --> MATCH["Local Recipe Matcher"]
+    MATCH --> READY["Ready to Cook (Expiring First)"]
+    MATCH --> ALMOST["Almost Ready (1-3 Missing Items)"]
+    READY --> COOK["Cook This (FEFO Deduct + Cost/Serving)"]
+    COOK --> BATCH
+    ALMOST --> LIST["Shopping List (Est. Cost + Suggested Store)"]
+    BATCH -->|"Low Stock Alert"| LIST
+    PRICE --> LIST
+    CAP["Trip Budget Cap / Remaining Grocery Budget"] --> LIST
+    LIST -->|"Complete Shopping Trip"| BUY
+```
+
+### 5.3 Multi-User Real-Time Household Sync Flow
+
+```mermaid
+sequenceDiagram
+    actor A as "Partner A (Phone A)"
+    participant FS as "Cloud Firestore (Offline + Sync)"
+    actor B as "Partner B (Phone B)"
+
+    A->>FS: "Create Household & generate invite code"
+    A-->>B: "Share invite link / code"
+    B->>FS: "Join Household as MEMBER"
+    Note over A,B: "Both subscribe to households/{householdId}"
+    A->>A: "Offline in market: log purchase & check off list"
+    A->>FS: "Reconnect: flush queued stockEvents, batches, priceHistory"
+    FS-->>B: "Realtime listener pushes updated Fridge & Shopping List"
+    B->>FS: "Tap Cook This (append -qty stockEvent)"
+    FS-->>A: "Realtime listener updates remaining stock counts"
+```
+
+---
+
+## 6. Areas Marked for Improvement (`[IMPROVE]` Backlog)
+
+The following technical and UX risks are explicitly flagged for deeper refinement before or during Phase 1/2 build-out:
+
+- **`[IMPROVE-1]` Culinary-to-Purchase Unit Conversions**  
+  Recipes frequently use `tbsp`, `tsp`, `cup`, or `bunch`, while groceries are purchased in `kg`, `L`, or `pack`. Needs a deterministic conversion layer for standard volume/weight pairs plus per-ingredient custom density/pack overrides (e.g., `1 bunch scallion ≈ 100 g`).
+- **`[IMPROVE-2]` Firestore Denormalization Consistency**  
+  Caching `cachedTotalQty`, `nearestExpiry`, and `bestKnownUnitPriceMinor` on `ingredients/{id}` reduces read costs, but partial client failures can cause drift. Decide between strict client-side Firestore transactions (MVP) and authoritative Cloud Function recalculation triggers (Phase 2+) with an occasional reconciliation check.
+- **`[IMPROVE-3]` Local SQLite Analytical Cache / Backend Escape Hatch**  
+  Firestore is great for live household sync, but complex multi-month price trends, cross-store basket optimization, and large recipe catalogs can inflate NoSQL read costs at SaaS scale. Keep `:core:domain` repository interfaces clean so a local SQLite analytical index or Postgres/Supabase backend can slot in later if metrics demand it.
+- **`[IMPROVE-4]` Offline Concurrent Stock Edit Conflict Handling**  
+  Metadata edits (recipe names, store addresses) follow Last-Write-Wins, which can be sensitive to skewed device clocks. Quantity changes must strictly use append-only `stockEvents` + `FieldValue.increment` (never writing computed absolute totals from stale offline state) so concurrent edits merge safely. Define a clear UX for resolving a batch pushed negative after two offline deductions.
+- **`[IMPROVE-5]` Cold-Start Onboarding & Catalog Bootstrapping**  
+  On Day 1, a household has zero price history and zero recipes, which weakens store/cost recommendations. Design a localized, opt-in starter pack (common ingredients with default zones, base units, typical shelf life, and 5–10 staple recipes) so the Closed Loop demonstrates value within the first 2 minutes.
+- **`[IMPROVE-6]` Multi-Currency Formatting & Integer Minor-Unit Precision**  
+  Not all currencies use two decimal places (e.g., **IDR** / **JPY** use 0 decimals, while **USD** / **EUR** use 2). Lock down a `CurrencySpec` table inside `:core:model` early so `unitCostMinor` math, rounding, and UI formatting never silently divide or multiply by 100 incorrectly.
+- **`[IMPROVE-7]` Budget Estimate Honesty with Unpriced Items**  
+  If a shopping list mixes priced items with brand-new unpriced ingredients, comparing only the known subtotal against `budgetCapMinor` can mislead shoppers into thinking they're under budget. Always surface a partial-estimate indicator (`Known subtotal + N unpriced items`) and let users type a quick rough estimate before heading to the store.
+- **`[IMPROVE-8]` Spark Quota Hygiene & Future Object-Storage Migration**  
+  Compressing receipt, barcode, and expiry photos to `<= 150 KB` in Firestore `photoBlobs` keeps Phase 1 100% free on Spark (~7,000 photos per 1 GiB), but blobs must be fetched lazily on tap (never in list listeners) and deleted when parent purchases/batches are removed. Keeping `PhotoStorage` behind `:core:domain` lets SEMI migrate to Firebase Storage / R2 later with zero UI changes.
+
+---
+
+## 7. Suggested Additional Features (High-Leverage Value-Adds)
+
+Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in daily use:
+
+1. **Food Waste & Savings Score:** Track the monetary value of expired/wasted batches vs. estimated savings from cooking at home instead of dining out (calculated directly from `unitCostMinor` on `-WASTE` vs. `-COOK` events).
+2. **Expiry-First "Rescue Meal" Prompt:** Afternoon local/push notification highlighting ingredients expiring within 48 hours paired with one tap to open a matching recipe.
+3. **Price Inflation & Deal Radar:** Compare each newly logged purchase unit price against that ingredient's rolling historical average and flag deals or spikes (e.g., `>15%` below or above normal).
+4. **Live Co-Shopping Mode:** Focused full-screen supermarket view with large check targets, instant aisle/category progress, and live checkoff sync so two partners can split aisles simultaneously without buying duplicates.
+5. **Leftovers / Meal-Prep Tracking:** At the end of *Cook This*, offer *"Save leftover servings to Fridge"*, creating a short-lived `PreparedMeal` batch (e.g., 3-day default expiry) that carries forward its real per-serving cost.
+6. **Voice / Natural-Language Quick Add:** Paste or dictate messy notes (e.g., *"2L milk 35k, 1 dozen eggs 30k at IndoMart"*) and parse them into draft `Purchase` line items for one-tap review and confirmation.
+
+*(Note: **Smart Pack-Size Rounding** was promoted into Phase 1 in Draft v0.3.)*
+
+---
+
+## 8. Resolved Decisions & Next Design Pass
+
+**Resolved in Draft v0.2:**
+- **Onboarding:** Neutral currency selection + clean empty catalog (no pre-seeded starter packs).
+- **Auth:** Google Sign-In, Apple Sign-In, and Email/Password in Phase 1.
+- **Partner Permissions (`MEMBER`):** Equal day-to-day add/edit/delete control; `OWNER` retains invites, member removal, household settings/monthly grocery budget, and billing.
+- **Phase 1 Budgeting:** Both **Monthly Groceries Budget tracker** (Home tab) and **Trip Budget Cap + `MUST_HAVE`/`NICE_TO_HAVE`** (Shopping List); full income & recurring-bill forecasting in Phase 4.
+- **Unit Conversions:** Built-in standard conversions (`g/kg`, `mL/L`, `tsp=5mL`, `tbsp=15mL`, `cup=240mL`, `pcs`) in Phase 1; custom per-ingredient density overrides in Phase 2.
+- **Price Book Mode:** Default to **lowest historical unit price** with a toggle to **most recent price**.
+- **Navigation:** 4-tab bottom bar (`Home | Fridge | Recipes | Shopping`).
+
+**Resolved in Draft v0.3 (`/grill-me` & Follow-Up):**
+- **Purchase Entry & Receipt Photos:** Total price paid + qty/unit (optional pack count creating combined/separate batches) + manual **receipt/invoice photo attachments** (Firebase Storage, no OCR yet).
+- **Expiry, Quick `+/-` & Item Photos:** Optional expiry dates (dated before undated in FEFO); quick `-` (FEFO) / `+` (newest batch); manual **barcode & expiry-label photo capture** per batch (Firebase Storage, no OCR yet).
+- **Offline Negative Stock:** Clamp displayed stock at `0` with a **`Needs Check`** badge (`needsReconciliation = true`) while preserving true deltas in `stockEvents`.
+- **Recipe Unit Families & Pack-Size Rounding:** Enforce matching `UnitFamily` (`MASS`/`VOLUME`/`COUNT`); partial stock counts toward *Almost Ready*; Shopping List rounds deficits up (`ceil`) to the usual pack size (e.g., missing `350 mL` milk → `1 × 1 L` carton with `"Need 350 mL"` subtitle).
+- **Shopping List Lifecycle:** One active rolling list per household; *Complete Shopping Trip* converts only **checked** items and leaves unchecked items on the list.
+- **Budget Cycle:** Configurable `budgetCycleStartDay` (`1`–`28`, default `1`, clean monthly reset with no rollover in Phase 1).
+- **Invites & Sole-`OWNER` Exit:** Shareable **deep link** (`https://semi.app/join/{code}` + `semi://join/{code}`) alongside a 6-character 7-day code; sole `OWNER` must transfer ownership before leaving or delete the Household.
+
+**Remaining Next Steps:**
+1. **Phase 4 Auto-Posting:** Decide whether a grocery trip auto-posts a summary `EXPENSE` into `households/{id}/financeTransactions` by default or uses an opt-in toggle.
+2. **Rules & Kickoff:** Deploy `firestore.rules` once Cloud Firestore is initialized in `<your-firebase-project-id>`, or begin **`SEMI-6` (KMP + Compose Multiplatform + Firebase scaffold)**.

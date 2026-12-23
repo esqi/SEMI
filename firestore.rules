@@ -1,0 +1,1003 @@
+rules_version = '2';
+
+// ============================================================================
+// SEMI (Stock, Expenses, Menu & Inventory) — Cloud Firestore Security Rules
+// ============================================================================
+//
+// Assumed Data Model
+// ============================================================================
+//
+// Collection: users/{userId}
+//   - displayName: string (optional, 1..100)
+//   - email: string (optional, valid email, <= 254)
+//   - photoUrl: string (optional, valid URL, <= 2048)
+//   - defaultHouseholdId: string (optional, 1..128)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: users/{userId}/householdRefs/{householdId}
+//   - householdId: string (required, 1..128, == doc id)
+//   - name: string (required, 1..120)
+//   - role: string (required, 'OWNER' | 'MEMBER' | 'VIEWER')
+//   - currencyCode: string (required, 3)
+//   - joinedAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: users/{userId}/personalTransactions/{txId}
+//   - type: string (required, 'INCOME' | 'EXPENSE')
+//   - amountMinor: int (required, > 0)
+//   - currencyCode: string (required, 3)
+//   - category: string (required, 1..64)
+//   - note: string (optional, 0..500)
+//   - occurredAt: timestamp (required)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: users/{userId}/personalBudgets/{budgetId}
+//   - category: string (required, 1..64)
+//   - limitMinor: int (required, >= 0)
+//   - currencyCode: string (required, 3)
+//   - period: string (optional, 1..32)
+//   - cycleStartDay: int (optional, 1..28)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: users/{userId}/personalRecurringItems/{recurringId}
+//   - type: string (required, 'INCOME' | 'EXPENSE')
+//   - title: string (required, 1..120)
+//   - amountMinor: int (required, > 0)
+//   - currencyCode: string (required, 3)
+//   - category: string (optional, 1..64)
+//   - frequency: string (required, 'DAILY' | 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' | 'YEARLY')
+//   - nextDueAt: timestamp (required)
+//   - isActive: bool (required)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Collection: households/{householdId}
+//   - name: string (required, 1..120)
+//   - currencyCode: string (required, 3)
+//   - monthlyGroceryBudgetMinor: int (optional, >= 0)
+//   - budgetCycleStartDay: int (required, 1..28)
+//   - plan: string (required, 'FREE' | 'PRO'; create == 'FREE', immutable by client)
+//   - memberIds: list<string> (required, 1..50; create == [request.auth.uid])
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/members/{memberUid}
+//   - role: string (required, 'OWNER' | 'MEMBER' | 'VIEWER')
+//   - displayName: string (optional, 1..100)
+//   - inviteCode: string (optional, 4..32)
+//   - joinedAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/invites/{inviteCode}
+//   - code: string (required, 4..32, immutable)
+//   - deepLinkUrl: string (optional, valid URL, <= 512)
+//   - role: string (required, 'MEMBER' | 'VIEWER')
+//   - expiresAt: timestamp (required)
+//   - maxUses: int (optional, >= 1)
+//   - createdBy: string (required, 1..128, immutable)
+//   - createdAt: timestamp (optional, immutable)
+//
+// Subcollection: households/{householdId}/ingredients/{ingredientId}
+//   - name: string (required, 1..120)
+//   - trackingMode: string (optional, 'EXACT' | 'LEVEL')
+//   - baseUnit: string (optional, 1..16)
+//   - unitFamily: string (optional, 'MASS' | 'VOLUME' | 'COUNT')
+//   - defaultZone: string (optional, 'FRIDGE' | 'FREEZER' | 'PANTRY')
+//   - cachedTotalQty: number (optional, >= 0)
+//   - stapleLevel: string (optional, 'FULL' | 'LOW' | 'OUT')
+//   - lowStockThreshold: number (optional, >= 0)
+//   - nearestExpiry: timestamp | string (optional)
+//   - bestKnownStoreId: string (optional, 1..128)
+//   - bestKnownUnitPriceMinor: int (optional, >= 0)
+//   - latestUnitPriceMinor: int (optional, >= 0)
+//   - lastPurchasedAt: timestamp (optional)
+//   - usualPackQty: number (optional, > 0)
+//   - usualPackUnit: string (optional, 1..16)
+//   - needsReconciliation: bool (optional)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/stockBatches/{batchId}
+//   - ingredientId: string (required, 1..128)
+//   - zone: string (required, 'FRIDGE' | 'FREEZER' | 'PANTRY')
+//   - remainingQty: number (required, >= 0)
+//   - initialQty: number (optional, >= 0)
+//   - unit: string (optional, 1..16)
+//   - expiryDate: timestamp | string (optional)
+//   - unitCostMinor: int (optional, >= 0)
+//   - purchaseId: string (optional, 1..128)
+//   - barcodePhotoId: string (optional, 1..128)
+//   - expiryPhotoId: string (optional, 1..128)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/stockEvents/{eventId} (append-only)
+//   - ingredientId: string (required, 1..128)
+//   - batchId: string (optional, 1..128)
+//   - type: string (required, 'BUY' | 'COOK' | 'WASTE' | 'ADJUST')
+//   - deltaQty: number (required)
+//   - unit: string (optional, 1..16)
+//   - unitCostMinor: int (optional, >= 0)
+//   - note: string (optional, 0..300)
+//   - createdBy: string (required, == request.auth.uid)
+//   - createdAt: timestamp (required)
+//
+// Subcollection: households/{householdId}/stores/{storeId}
+//   - name: string (required, 1..120)
+//   - type: string (optional, 1..40)
+//   - address: string (optional, 0..300)
+//   - lat: number (optional, -90..90)
+//   - lng: number (optional, -180..180)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/purchases/{purchaseId}
+//   - storeId: string (optional, 1..128)
+//   - storeName: string (optional, 1..120)
+//   - purchasedAt: timestamp (required)
+//   - totalMinor: int (required, >= 0)
+//   - currencyCode: string (optional, 3)
+//   - lineItems: list (required, <= 200)
+//   - receiptPhotoIds: list<string> (optional, <= 10)
+//   - linkedTxId: string (optional, 1..128)
+//   - createdBy: string (optional, 1..128, immutable)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/photoBlobs/{photoId} (immutable)
+//   - ownerEntityType: string (required, 'PURCHASE_RECEIPT' | 'BATCH_BARCODE' | 'BATCH_EXPIRY')
+//   - ownerEntityId: string (required, 1..128)
+//   - mimeType: string (required, 'image/jpeg' | 'image/webp')
+//   - data: bytes (required, 1..163840 bytes)
+//   - byteSize: int (required, 1..163840)
+//   - createdBy: string (required, == request.auth.uid)
+//   - createdAt: timestamp (required)
+//
+// Subcollection: households/{householdId}/priceHistory/{priceId}
+//   - ingredientId: string (required, 1..128)
+//   - storeId: string (optional, 1..128)
+//   - purchaseId: string (optional, 1..128)
+//   - unitPriceMinor: int (required, >= 0)
+//   - packQty: number (optional, > 0)
+//   - unit: string (optional, 1..16)
+//   - purchasedAt: timestamp (required)
+//   - createdAt: timestamp (optional, immutable)
+//
+// Subcollection: households/{householdId}/recipes/{recipeId}
+//   - title: string (required, 1..160)
+//   - servings: number (required, > 0)
+//   - source: string (optional, 'USER' | 'AI')
+//   - instructions: string (optional, 0..10000)
+//   - steps: list (optional, <= 100)
+//   - ingredients: list (required, <= 100)
+//   - prepMinutes: int (optional, >= 0)
+//   - cookMinutes: int (optional, >= 0)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/shoppingListConfig/{configId}
+//   - budgetCapMinor: int (optional, >= 0)
+//   - priceMode: string (required, 'LOWEST' | 'RECENT')
+//   - groupBy: string (optional, 'STORE' | 'CATEGORY')
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/shoppingListItems/{itemId}
+//   - ingredientId: string (optional, 1..128)
+//   - label: string (required, 1..160)
+//   - category: string (optional, 1..64)
+//   - deficitQty: number (optional, >= 0)
+//   - suggestedPackCount: int (optional, >= 1)
+//   - suggestedPackQty: number (optional, > 0)
+//   - unit: string (optional, 1..16)
+//   - estCostMinor: int (optional, >= 0)
+//   - suggestedStoreId: string (optional, 1..128)
+//   - suggestedStoreName: string (optional, 1..120)
+//   - priority: string (required, 'MUST_HAVE' | 'NICE_TO_HAVE')
+//   - checked: bool (required)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/financeTransactions/{txId}
+//   - type: string (required, 'INCOME' | 'EXPENSE')
+//   - amountMinor: int (required, > 0)
+//   - currencyCode: string (required, 3)
+//   - category: string (required, 1..64)
+//   - linkedPurchaseId: string (optional, 1..128)
+//   - note: string (optional, 0..500)
+//   - occurredAt: timestamp (required)
+//   - createdBy: string (optional, 1..128, immutable)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/budgets/{budgetId}
+//   - category: string (required, 1..64)
+//   - limitMinor: int (required, >= 0)
+//   - currencyCode: string (required, 3)
+//   - period: string (optional, 1..32)
+//   - cycleStartDay: int (optional, 1..28)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/recurringItems/{recurringId}
+//   - type: string (required, 'INCOME' | 'EXPENSE')
+//   - title: string (required, 1..120)
+//   - amountMinor: int (required, > 0)
+//   - currencyCode: string (required, 3)
+//   - category: string (optional, 1..64)
+//   - frequency: string (required, 'DAILY' | 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' | 'YEARLY')
+//   - nextDueAt: timestamp (required)
+//   - isActive: bool (required)
+//   - createdAt: timestamp (optional, immutable)
+//   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Global Helper Functions
+    // ========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptionalIntMin(data, field, minVal) {
+      return !(field in data) || data[field] == null || (data[field] is int && data[field] >= minVal);
+    }
+
+    function isOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalNumberMin(data, field, minVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal);
+    }
+
+    function isOptionalNumberGtZero(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] > 0);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 254
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string
+        && url.size() <= 2048
+        && (url.matches("^https://.*") || url.matches("^http://.*") || url.matches("^gs://.*") || url.matches("^semi://.*"));
+    }
+
+    function isOptionalUrl(data, field) {
+      return !(field in data) || data[field] == null || isValidUrl(data[field]);
+    }
+
+    function isValidCurrencyCode(code) {
+      return code is string && code.size() == 3 && code.matches("^[A-Z]{3}$");
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // ========================================================================
+    // Household Membership & RBAC Helpers
+    // ========================================================================
+
+    function householdDocPath(householdId) {
+      return /databases/$(database)/documents/households/$(householdId);
+    }
+
+    function memberDocPath(householdId, uid) {
+      return /databases/$(database)/documents/households/$(householdId)/members/$(uid);
+    }
+
+    function inviteDocPath(householdId, inviteCode) {
+      return /databases/$(database)/documents/households/$(householdId)/invites/$(inviteCode);
+    }
+
+    function isHouseholdMember(householdId) {
+      return isAuthenticated() && exists(memberDocPath(householdId, request.auth.uid));
+    }
+
+    function getMemberRole(householdId) {
+      return get(memberDocPath(householdId, request.auth.uid)).data.role;
+    }
+
+    function isHouseholdOwner(householdId) {
+      return isHouseholdMember(householdId) && getMemberRole(householdId) == 'OWNER';
+    }
+
+    function canWriteHousehold(householdId) {
+      return isHouseholdMember(householdId) && getMemberRole(householdId) in ['OWNER', 'MEMBER'];
+    }
+
+    // Verifies an invitee redeeming a valid, unexpired invite in the same batch/tx
+    function isValidInviteJoinOnHousehold(householdId) {
+      let afterMember = getAfter(memberDocPath(householdId, request.auth.uid));
+      return isAuthenticated()
+        && !(request.auth.uid in resource.data.memberIds)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+        && request.resource.data.memberIds.size() <= 50
+        && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+        && request.auth.uid in request.resource.data.memberIds
+        && afterMember != null
+        && ('inviteCode' in afterMember.data)
+        && isValidString(afterMember.data.inviteCode, 4, 32)
+        && exists(inviteDocPath(householdId, afterMember.data.inviteCode))
+        && get(inviteDocPath(householdId, afterMember.data.inviteCode)).data.expiresAt is timestamp
+        && get(inviteDocPath(householdId, afterMember.data.inviteCode)).data.expiresAt > request.time
+        && get(inviteDocPath(householdId, afterMember.data.inviteCode)).data.role in ['MEMBER', 'VIEWER']
+        && afterMember.data.role == get(inviteDocPath(householdId, afterMember.data.inviteCode)).data.role;
+    }
+
+    // Allows a non-owner member who is leaving (deleting their own member doc) to remove only themselves from memberIds
+    function isValidMemberSelfLeaveOnHousehold(householdId) {
+      return isHouseholdMember(householdId)
+        && !isHouseholdOwner(householdId)
+        && !existsAfter(memberDocPath(householdId, request.auth.uid))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+        && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+        && !(request.auth.uid in request.resource.data.memberIds);
+    }
+
+    // ========================================================================
+    // Domain Validators
+    // ========================================================================
+
+    function isValidUserProfile(data) {
+      return hasOnlyAllowedFields(data, [
+          'displayName', 'email', 'photoUrl', 'defaultHouseholdId', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'displayName', 1, 100)
+        && (!( 'email' in data ) || data.email == null || isValidEmail(data.email))
+        && isOptionalUrl(data, 'photoUrl')
+        && isOptionalString(data, 'defaultHouseholdId', 1, 128)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidHouseholdRef(data, householdId) {
+      return hasRequiredFields(data, ['householdId', 'name', 'role', 'currencyCode'])
+        && hasOnlyAllowedFields(data, [
+          'householdId', 'name', 'role', 'currencyCode', 'joinedAt', 'updatedAt'
+        ])
+        && data.householdId == householdId
+        && isValidString(data.name, 1, 120)
+        && data.role in ['OWNER', 'MEMBER', 'VIEWER']
+        && isValidCurrencyCode(data.currencyCode)
+        && isOptionalTimestamp(data, 'joinedAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPersonalTransaction(data) {
+      return hasRequiredFields(data, ['type', 'amountMinor', 'currencyCode', 'category', 'occurredAt'])
+        && hasOnlyAllowedFields(data, [
+          'type', 'amountMinor', 'currencyCode', 'category', 'note',
+          'occurredAt', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.type in ['INCOME', 'EXPENSE']
+        && data.amountMinor is int && data.amountMinor > 0
+        && isValidCurrencyCode(data.currencyCode)
+        && isValidString(data.category, 1, 64)
+        && isOptionalString(data, 'note', 0, 500)
+        && data.occurredAt is timestamp
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidBudgetDoc(data) {
+      return hasRequiredFields(data, ['category', 'limitMinor', 'currencyCode'])
+        && hasOnlyAllowedFields(data, [
+          'category', 'limitMinor', 'currencyCode', 'period', 'cycleStartDay',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isValidString(data.category, 1, 64)
+        && data.limitMinor is int && data.limitMinor >= 0
+        && isValidCurrencyCode(data.currencyCode)
+        && isOptionalString(data, 'period', 1, 32)
+        && isOptionalIntRange(data, 'cycleStartDay', 1, 28)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidRecurringItem(data) {
+      return hasRequiredFields(data, ['type', 'title', 'amountMinor', 'currencyCode', 'frequency', 'nextDueAt', 'isActive'])
+        && hasOnlyAllowedFields(data, [
+          'type', 'title', 'amountMinor', 'currencyCode', 'category',
+          'frequency', 'nextDueAt', 'isActive', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.type in ['INCOME', 'EXPENSE']
+        && isValidString(data.title, 1, 120)
+        && data.amountMinor is int && data.amountMinor > 0
+        && isValidCurrencyCode(data.currencyCode)
+        && isOptionalString(data, 'category', 1, 64)
+        && data.frequency in ['DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY', 'YEARLY']
+        && data.nextDueAt is timestamp
+        && data.isActive is bool
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidHousehold(data) {
+      return hasRequiredFields(data, ['name', 'currencyCode', 'budgetCycleStartDay', 'plan', 'memberIds'])
+        && hasOnlyAllowedFields(data, [
+          'name', 'currencyCode', 'monthlyGroceryBudgetMinor', 'budgetCycleStartDay',
+          'plan', 'memberIds', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.name, 1, 120)
+        && isValidCurrencyCode(data.currencyCode)
+        && isOptionalIntMin(data, 'monthlyGroceryBudgetMinor', 0)
+        && data.budgetCycleStartDay is int && data.budgetCycleStartDay >= 1 && data.budgetCycleStartDay <= 28
+        && data.plan in ['FREE', 'PRO']
+        && isValidList(data.memberIds, 50)
+        && data.memberIds.size() >= 1
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidMember(data) {
+      return hasRequiredFields(data, ['role'])
+        && hasOnlyAllowedFields(data, [
+          'role', 'displayName', 'inviteCode', 'joinedAt', 'updatedAt'
+        ])
+        && data.role in ['OWNER', 'MEMBER', 'VIEWER']
+        && isOptionalString(data, 'displayName', 1, 100)
+        && isOptionalString(data, 'inviteCode', 4, 32)
+        && isOptionalTimestamp(data, 'joinedAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidInvite(data) {
+      return hasRequiredFields(data, ['code', 'role', 'expiresAt', 'createdBy'])
+        && hasOnlyAllowedFields(data, [
+          'code', 'deepLinkUrl', 'role', 'expiresAt', 'maxUses', 'createdBy', 'createdAt'
+        ])
+        && isValidString(data.code, 4, 32)
+        && isOptionalUrl(data, 'deepLinkUrl')
+        && data.role in ['MEMBER', 'VIEWER']
+        && data.expiresAt is timestamp
+        && isOptionalIntMin(data, 'maxUses', 1)
+        && isValidString(data.createdBy, 1, 128)
+        && isOptionalTimestamp(data, 'createdAt');
+    }
+
+    function isValidIngredient(data) {
+      return hasRequiredFields(data, ['name'])
+        && hasOnlyAllowedFields(data, [
+          'name', 'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
+          'cachedTotalQty', 'stapleLevel', 'lowStockThreshold', 'nearestExpiry',
+          'bestKnownStoreId', 'bestKnownUnitPriceMinor', 'latestUnitPriceMinor',
+          'lastPurchasedAt', 'usualPackQty', 'usualPackUnit', 'needsReconciliation',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isValidString(data.name, 1, 120)
+        && (!('trackingMode' in data) || data.trackingMode == null || data.trackingMode in ['EXACT', 'LEVEL'])
+        && isOptionalString(data, 'baseUnit', 1, 16)
+        && (!('unitFamily' in data) || data.unitFamily == null || data.unitFamily in ['MASS', 'VOLUME', 'COUNT'])
+        && (!('defaultZone' in data) || data.defaultZone == null || data.defaultZone in ['FRIDGE', 'FREEZER', 'PANTRY'])
+        && isOptionalNumberMin(data, 'cachedTotalQty', 0)
+        && (!('stapleLevel' in data) || data.stapleLevel == null || data.stapleLevel in ['FULL', 'LOW', 'OUT'])
+        && isOptionalNumberMin(data, 'lowStockThreshold', 0)
+        && (!('nearestExpiry' in data) || data.nearestExpiry == null || data.nearestExpiry is timestamp || isValidString(data.nearestExpiry, 8, 32))
+        && isOptionalString(data, 'bestKnownStoreId', 1, 128)
+        && isOptionalIntMin(data, 'bestKnownUnitPriceMinor', 0)
+        && isOptionalIntMin(data, 'latestUnitPriceMinor', 0)
+        && isOptionalTimestamp(data, 'lastPurchasedAt')
+        && isOptionalNumberGtZero(data, 'usualPackQty')
+        && isOptionalString(data, 'usualPackUnit', 1, 16)
+        && isOptionalBool(data, 'needsReconciliation')
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidStockBatch(data) {
+      return hasRequiredFields(data, ['ingredientId', 'zone', 'remainingQty'])
+        && hasOnlyAllowedFields(data, [
+          'ingredientId', 'zone', 'remainingQty', 'initialQty', 'unit',
+          'expiryDate', 'unitCostMinor', 'purchaseId', 'barcodePhotoId',
+          'expiryPhotoId', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isValidString(data.ingredientId, 1, 128)
+        && data.zone in ['FRIDGE', 'FREEZER', 'PANTRY']
+        && data.remainingQty is number && data.remainingQty >= 0
+        && isOptionalNumberMin(data, 'initialQty', 0)
+        && isOptionalString(data, 'unit', 1, 16)
+        && (!('expiryDate' in data) || data.expiryDate == null || data.expiryDate is timestamp || isValidString(data.expiryDate, 8, 32))
+        && isOptionalIntMin(data, 'unitCostMinor', 0)
+        && isOptionalString(data, 'purchaseId', 1, 128)
+        && isOptionalString(data, 'barcodePhotoId', 1, 128)
+        && isOptionalString(data, 'expiryPhotoId', 1, 128)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidStockEvent(data) {
+      return hasRequiredFields(data, ['ingredientId', 'type', 'deltaQty', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, [
+          'ingredientId', 'batchId', 'type', 'deltaQty', 'unit',
+          'unitCostMinor', 'note', 'createdBy', 'createdAt'
+        ])
+        && isValidString(data.ingredientId, 1, 128)
+        && isOptionalString(data, 'batchId', 1, 128)
+        && data.type in ['BUY', 'COOK', 'WASTE', 'ADJUST']
+        && data.deltaQty is number
+        && isOptionalString(data, 'unit', 1, 16)
+        && isOptionalIntMin(data, 'unitCostMinor', 0)
+        && isOptionalString(data, 'note', 0, 300)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStore(data) {
+      return hasRequiredFields(data, ['name'])
+        && hasOnlyAllowedFields(data, [
+          'name', 'type', 'address', 'lat', 'lng', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isValidString(data.name, 1, 120)
+        && isOptionalString(data, 'type', 1, 40)
+        && isOptionalString(data, 'address', 0, 300)
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidPurchase(data) {
+      return hasRequiredFields(data, ['purchasedAt', 'totalMinor', 'lineItems'])
+        && hasOnlyAllowedFields(data, [
+          'storeId', 'storeName', 'purchasedAt', 'totalMinor', 'currencyCode',
+          'lineItems', 'receiptPhotoIds', 'linkedTxId',
+          'createdBy', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isOptionalString(data, 'storeId', 1, 128)
+        && isOptionalString(data, 'storeName', 1, 120)
+        && data.purchasedAt is timestamp
+        && data.totalMinor is int && data.totalMinor >= 0
+        && (!('currencyCode' in data) || data.currencyCode == null || isValidCurrencyCode(data.currencyCode))
+        && isValidList(data.lineItems, 200)
+        && (!('receiptPhotoIds' in data) || data.receiptPhotoIds == null || isValidList(data.receiptPhotoIds, 10))
+        && isOptionalString(data, 'linkedTxId', 1, 128)
+        && isOptionalString(data, 'createdBy', 1, 128)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidPhotoBlob(data) {
+      return hasRequiredFields(data, [
+          'ownerEntityType', 'ownerEntityId', 'mimeType', 'data',
+          'byteSize', 'createdBy', 'createdAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerEntityType', 'ownerEntityId', 'mimeType', 'data',
+          'byteSize', 'createdBy', 'createdAt'
+        ])
+        && data.ownerEntityType in ['PURCHASE_RECEIPT', 'BATCH_BARCODE', 'BATCH_EXPIRY']
+        && isValidString(data.ownerEntityId, 1, 128)
+        && data.mimeType in ['image/jpeg', 'image/webp']
+        && data.data is bytes && data.data.size() > 0 && data.data.size() <= 163840
+        && data.byteSize is int && data.byteSize > 0 && data.byteSize <= 163840
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPriceHistory(data) {
+      return hasRequiredFields(data, ['ingredientId', 'unitPriceMinor', 'purchasedAt'])
+        && hasOnlyAllowedFields(data, [
+          'ingredientId', 'storeId', 'purchaseId', 'unitPriceMinor',
+          'packQty', 'unit', 'purchasedAt', 'createdAt'
+        ])
+        && isValidString(data.ingredientId, 1, 128)
+        && isOptionalString(data, 'storeId', 1, 128)
+        && isOptionalString(data, 'purchaseId', 1, 128)
+        && data.unitPriceMinor is int && data.unitPriceMinor >= 0
+        && isOptionalNumberGtZero(data, 'packQty')
+        && isOptionalString(data, 'unit', 1, 16)
+        && data.purchasedAt is timestamp
+        && isOptionalTimestamp(data, 'createdAt');
+    }
+
+    function isValidRecipe(data) {
+      return hasRequiredFields(data, ['title', 'servings', 'ingredients'])
+        && hasOnlyAllowedFields(data, [
+          'title', 'servings', 'source', 'instructions', 'steps',
+          'ingredients', 'prepMinutes', 'cookMinutes',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isValidString(data.title, 1, 160)
+        && data.servings is number && data.servings > 0
+        && (!('source' in data) || data.source == null || data.source in ['USER', 'AI'])
+        && isOptionalString(data, 'instructions', 0, 10000)
+        && (!('steps' in data) || data.steps == null || isValidList(data.steps, 100))
+        && isValidList(data.ingredients, 100)
+        && isOptionalIntMin(data, 'prepMinutes', 0)
+        && isOptionalIntMin(data, 'cookMinutes', 0)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidShoppingListConfig(data) {
+      return hasRequiredFields(data, ['priceMode'])
+        && hasOnlyAllowedFields(data, [
+          'budgetCapMinor', 'priceMode', 'groupBy', 'updatedAt'
+        ])
+        && isOptionalIntMin(data, 'budgetCapMinor', 0)
+        && data.priceMode in ['LOWEST', 'RECENT']
+        && (!('groupBy' in data) || data.groupBy == null || data.groupBy in ['STORE', 'CATEGORY'])
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidShoppingListItem(data) {
+      return hasRequiredFields(data, ['label', 'priority', 'checked'])
+        && hasOnlyAllowedFields(data, [
+          'ingredientId', 'label', 'category', 'deficitQty',
+          'suggestedPackCount', 'suggestedPackQty', 'unit', 'estCostMinor',
+          'suggestedStoreId', 'suggestedStoreName', 'priority', 'checked',
+          'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'ingredientId', 1, 128)
+        && isValidString(data.label, 1, 160)
+        && isOptionalString(data, 'category', 1, 64)
+        && isOptionalNumberMin(data, 'deficitQty', 0)
+        && isOptionalIntMin(data, 'suggestedPackCount', 1)
+        && isOptionalNumberGtZero(data, 'suggestedPackQty')
+        && isOptionalString(data, 'unit', 1, 16)
+        && isOptionalIntMin(data, 'estCostMinor', 0)
+        && isOptionalString(data, 'suggestedStoreId', 1, 128)
+        && isOptionalString(data, 'suggestedStoreName', 1, 120)
+        && data.priority in ['MUST_HAVE', 'NICE_TO_HAVE']
+        && data.checked is bool
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidFinanceTransaction(data) {
+      return hasRequiredFields(data, ['type', 'amountMinor', 'currencyCode', 'category', 'occurredAt'])
+        && hasOnlyAllowedFields(data, [
+          'type', 'amountMinor', 'currencyCode', 'category', 'linkedPurchaseId',
+          'note', 'occurredAt', 'createdBy', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.type in ['INCOME', 'EXPENSE']
+        && data.amountMinor is int && data.amountMinor > 0
+        && isValidCurrencyCode(data.currencyCode)
+        && isValidString(data.category, 1, 64)
+        && isOptionalString(data, 'linkedPurchaseId', 1, 128)
+        && isOptionalString(data, 'note', 0, 500)
+        && data.occurredAt is timestamp
+        && isOptionalString(data, 'createdBy', 1, 128)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    // ========================================================================
+    // User-Scoped Rules (Strictly Private to request.auth.uid == userId)
+    // ========================================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId)
+        && isValidUserProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if isOwner(userId);
+
+      match /householdRefs/{householdId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidHouseholdRef(request.resource.data, householdId);
+        allow update: if isOwner(userId)
+          && isValidHouseholdRef(request.resource.data, householdId)
+          && areImmutableFieldsUnchanged(['householdId', 'joinedAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /personalTransactions/{txId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidPersonalTransaction(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidPersonalTransaction(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /personalBudgets/{budgetId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBudgetDoc(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidBudgetDoc(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /personalRecurringItems/{recurringId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRecurringItem(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidRecurringItem(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // ========================================================================
+    // Multi-Tenant Household Rules
+    // ========================================================================
+
+    match /households/{householdId} {
+      // Single-doc get checks authoritative members/{uid}; list queries filter on memberIds array
+      allow get: if isHouseholdMember(householdId);
+      allow list: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+
+      // Creator only; must start with memberIds == [uid] and plan == 'FREE' (no client self-upgrade)
+      allow create: if isAuthenticated()
+        && isValidHousehold(request.resource.data)
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.plan == 'FREE';
+
+      // OWNER updates (plan immutable by client), OR invitee redeeming a valid invite, OR non-owner self-leave
+      allow update: if isValidHousehold(request.resource.data)
+        && areImmutableFieldsUnchanged(['plan', 'createdAt'])
+        && (
+          isHouseholdOwner(householdId)
+          || isValidInviteJoinOnHousehold(householdId)
+          || isValidMemberSelfLeaveOnHousehold(householdId)
+        );
+
+      allow delete: if isHouseholdOwner(householdId);
+
+      // ----------------------------------------------------------------------
+      // Members
+      // ----------------------------------------------------------------------
+      match /members/{memberUid} {
+        allow read: if isHouseholdMember(householdId);
+
+        // 1. Creator's initial OWNER doc (existing household or same-batch getAfter)
+        // 2. Existing OWNER adding a member
+        // 3. Invitee redeeming a valid, unexpired invite for MEMBER or VIEWER only (never OWNER)
+        allow create: if isAuthenticated()
+          && isValidMember(request.resource.data)
+          && (
+            (
+              request.auth.uid == memberUid
+              && request.resource.data.role == 'OWNER'
+              && (
+                (exists(householdDocPath(householdId))
+                  && get(householdDocPath(householdId)).data.memberIds == [request.auth.uid])
+                || (getAfter(householdDocPath(householdId)) != null
+                  && getAfter(householdDocPath(householdId)).data.memberIds == [request.auth.uid])
+              )
+            )
+            || isHouseholdOwner(householdId)
+            || (
+              request.auth.uid == memberUid
+              && request.resource.data.role in ['MEMBER', 'VIEWER']
+              && 'inviteCode' in request.resource.data
+              && isValidString(request.resource.data.inviteCode, 4, 32)
+              && exists(inviteDocPath(householdId, request.resource.data.inviteCode))
+              && get(inviteDocPath(householdId, request.resource.data.inviteCode)).data.expiresAt is timestamp
+              && get(inviteDocPath(householdId, request.resource.data.inviteCode)).data.expiresAt > request.time
+              && get(inviteDocPath(householdId, request.resource.data.inviteCode)).data.role == request.resource.data.role
+              && getAfter(householdDocPath(householdId)) != null
+              && request.auth.uid in getAfter(householdDocPath(householdId)).data.memberIds
+            )
+          );
+
+        allow update: if isHouseholdOwner(householdId)
+          && isValidMember(request.resource.data)
+          && areImmutableFieldsUnchanged(['joinedAt']);
+
+        // OWNER can remove members; non-OWNERs can self-leave
+        allow delete: if isHouseholdOwner(householdId)
+          || (isAuthenticated() && request.auth.uid == memberUid && resource.data.role != 'OWNER');
+      }
+
+      // ----------------------------------------------------------------------
+      // Invites (single-doc get for redemption; list/write OWNER only)
+      // ----------------------------------------------------------------------
+      match /invites/{inviteCode} {
+        allow get: if isAuthenticated();
+        allow list: if isHouseholdOwner(householdId);
+
+        allow create: if isHouseholdOwner(householdId)
+          && isValidInvite(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.code == inviteCode;
+
+        allow update: if isHouseholdOwner(householdId)
+          && isValidInvite(request.resource.data)
+          && areImmutableFieldsUnchanged(['code', 'createdBy', 'createdAt']);
+
+        allow delete: if isHouseholdOwner(householdId);
+      }
+
+      // ----------------------------------------------------------------------
+      // Day-to-Day Kitchen Subcollections (OWNER & MEMBER write; VIEWER read)
+      // ----------------------------------------------------------------------
+      match /ingredients/{ingredientId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidIngredient(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidIngredient(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /stockBatches/{batchId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidStockBatch(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidStockBatch(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /stores/{storeId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidStore(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidStore(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidPurchase(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidPurchase(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdBy', 'createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      // ----------------------------------------------------------------------
+      // Compressed Photo Blobs (Spark-plan Storage replacement; immutable)
+      // ----------------------------------------------------------------------
+      match /photoBlobs/{photoId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidPhotoBlob(request.resource.data);
+        allow update: if false;
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /priceHistory/{priceId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidPriceHistory(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidPriceHistory(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /recipes/{recipeId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidRecipe(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidRecipe(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /shoppingListConfig/{configId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidShoppingListConfig(request.resource.data);
+        allow update: if canWriteHousehold(householdId) && isValidShoppingListConfig(request.resource.data);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /shoppingListItems/{itemId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidShoppingListItem(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidShoppingListItem(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      // ----------------------------------------------------------------------
+      // Immutable Stock Audit Log (append-only)
+      // ----------------------------------------------------------------------
+      match /stockEvents/{eventId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidStockEvent(request.resource.data);
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------------
+      // Shared Household Finance Subcollections (OWNER & MEMBER write; VIEWER read)
+      // ----------------------------------------------------------------------
+      match /financeTransactions/{txId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidFinanceTransaction(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidFinanceTransaction(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdBy', 'createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /budgets/{budgetId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidBudgetDoc(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidBudgetDoc(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /recurringItems/{recurringId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidRecurringItem(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidRecurringItem(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+    }
+
+    // ========================================================================
+    // Default Deny All
+    // ========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

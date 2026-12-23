@@ -1,0 +1,76 @@
+# SEMI — Shared Idea Board & Wishlist
+
+Welcome! This page is our plain-language space to shape **SEMI** together before we start building it. No technical jargon—just what would actually help in our kitchen and grocery runs every day.
+
+---
+
+## How to Add an Idea (30 Seconds)
+
+Pick whichever way is easiest for you:
+
+1. **Using the GitHub Form (easiest on your phone):** Go to the **Issues** tab → tap **New Issue** → choose **💡 Suggest an Idea** and fill in the boxes.
+2. **Editing this page directly:** Tap the pencil icon (Edit) on this file and add a row to the **New Ideas Inbox** table at the bottom, or copy this mini-template:
+
+```text
+- Idea:
+- Problem it solves:
+- Area: (Fridge / Recipes / Shopping / Budget / Sharing / Other)
+- Priority: (Must-Have / Nice-to-Have / Dream)
+- Notes:
+```
+
+---
+
+## What We're Thinking So Far
+
+### Phase 1 — Everyday Essentials (First Version)
+
+| Feature | What It Does in Plain English | Status / Your Thoughts? |
+| :--- | :--- | :--- |
+| **Shared Home** | Both of our phones stay in sync—when one person buys milk or finishes eggs, the other sees it right away. | Proposed |
+| **Fridge, Freezer & Pantry** | See what we have, where it's stored, and which items are expiring soon so food doesn't go to waste. | Proposed |
+| **Simple Pantry Staples** | Everyday basics (salt, oil, soy sauce, spices) just use **Full / Low / Out** instead of weighing grams. | Proposed |
+| **Quick Grocery Logging** | Log what we bought and where; it automatically refills the fridge and remembers the price for next time. | Proposed |
+| **What Can We Cook?** | Shows recipes we can make **right now** (prioritizing expiring food) and **almost ready** meals missing 1–2 items. | Proposed |
+| **Smart Shopping List** | Missing recipe items and low-stock items go straight to the list with estimated cost and which store is best. | Proposed |
+| **Trip Budget Meter** | Set how much money you want to spend on a grocery run and mark items **Must-Have** vs. **Nice-to-Have** to stay on budget. | Proposed |
+
+### Later Ideas (Phases 2–4)
+
+| Feature | What It Does in Plain English | Status / Your Thoughts? |
+| :--- | :--- | :--- |
+| **Store Map & Best Price** | See saved stores on a map and sort your shopping list by **Nearest** or **Cheapest** store. | Later |
+| **Barcode & Receipt Scan** | Snap a photo of a receipt or scan a barcode instead of typing items one by one. | Later |
+| **AI Meal Ideas** | Ask AI to invent a meal using whatever is currently left in the fridge. | Later |
+| **Weekly Meal Planner** | Plan meals for the week and generate one combined grocery list. | Later |
+| **Full Budget & Forecasting** | Track income, bills, and remaining *"Safe-to-Spend"* money so you know what's available before shopping. | Later |
+| **Leftovers & Rescue Alerts** | Save leftover portions back into the fridge and get gentle reminders before food expires. | Later |
+
+---
+
+## Kitchen Reality Check (Questions for You!)
+
+Feel free to jot answers right below any question:
+
+1. **Where do we usually buy ingredients?** *(Supermarkets, wet markets, online delivery, specialty shops?)*
+   - *Notes:*
+2. **What's the most frustrating part of deciding what to cook on a busy day?**
+   - *Notes:*
+3. **Which pantry staples should definitely be simple `Full / Low / Out` instead of exact amounts?**
+   - *Notes:*
+4. **What annoys you most about keeping track of what's in the fridge or on a grocery list?**
+   - *Notes:*
+5. **When you're at the store with a set budget, what helps most?** *(Seeing total cost live, marking must-haves first, or comparing store prices?)*
+   - *Notes:*
+6. **Is there any must-have feature or daily habit we completely missed?**
+   - *Notes:*
+
+---
+
+## New Ideas Inbox
+
+Add your ideas below—big or small!
+
+| Idea | Problem It Solves | Area | Priority | Notes / Suggested By |
+| :--- | :--- | :--- | :--- | :--- |
+| *(Example)* Quick "Out of Stock" button on fridge card | Saves tapping through menus when I finish the last egg | Fridge & Pantry | Must-Have | — |
