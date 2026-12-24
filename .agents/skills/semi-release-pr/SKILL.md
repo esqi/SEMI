@@ -2,9 +2,9 @@
 name: semi-release-pr
 description: >-
   Runs SEMI's pre-PR verification, independent subagent code review, public-repo
-  hygiene check, linear-history PR merge to main, and optional Android release
-  distribution via Firebase App Distribution. Use when finishing a SEMI feature
-  or fix, opening or amending a PR, merging to main, or distributing a build.
+  hygiene check, linear-history PR merge to main, and automatic/manual Android
+  release distribution via Firebase App Distribution. Use when finishing a SEMI
+  feature or fix, opening or amending a PR, merging to main, or distributing a build.
 ---
 
 # SEMI PR & Release Distribution Runbook
@@ -49,8 +49,10 @@ gh pr merge <PR_NUMBER> --rebase --delete-branch
 git checkout main && git pull --ff-only origin main
 ```
 
-## 6. Optional Android Release Distribution
-Trigger on `main` only (requires configured GitHub Actions secrets):
+## 6. Android Release Distribution (Automatic on `main`)
+Code pushes/merges to `main` automatically run `distribute-android.yml` (skipping docs/agent/markdown-only commits), executing `./gradlew testAndroidHostTest` before uploading the `release` APK to `internal-testers` with the commit subject as release notes.
+
+To trigger a manual override (e.g., `debug` build, `aab`, or custom tester groups/notes):
 ```bash
 gh workflow run distribute-android.yml --ref main \
   -f build_variant=release \
