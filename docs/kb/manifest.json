@@ -1,0 +1,566 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-24",
+  "project": {
+    "name": "SEMI",
+    "fullName": "Stock, Expenses, Menu & Inventory",
+    "packageId": "id.aktiadi.semi",
+    "phase": "Phase 1 (MVP)",
+    "status": "SEMI-6 complete, ready for SEMI-7",
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "architecture": "Kotlin Multiplatform + Compose Multiplatform + Strict MVI + Firebase Spark"
+  },
+  "constraints": {
+    "firebasePlan": "spark-free",
+    "allowedServices": [
+      "firebase-auth",
+      "cloud-firestore"
+    ],
+    "forbiddenServices": [
+      "firebase-storage",
+      "cloud-functions",
+      "app-hosting"
+    ],
+    "photoBlobs": {
+      "collectionPath": "households/{householdId}/photoBlobs/{photoId}",
+      "maxUploadKb": 150,
+      "maxRuleBytes": 163840,
+      "maxDimensionPx": 1600,
+      "mimeTypes": [
+        "image/jpeg",
+        "image/webp"
+      ],
+      "immutable": true,
+      "lazyFetchOnly": true,
+      "interfaceModule": ":core:domain",
+      "interfaceName": "PhotoStorage"
+    },
+    "publicRepoHygiene": {
+      "neverCommitFiles": [
+        ".firebaserc",
+        "androidApp/google-services.json",
+        "iosApp/iosApp/GoogleService-Info.plist",
+        "local.properties",
+        ".env*",
+        ".agents/rules/local-anchors.md"
+      ],
+      "templateFiles": [
+        ".firebaserc.example"
+      ],
+      "forbiddenContent": [
+        "personal Firebase project IDs",
+        "personal Firebase app IDs",
+        "private *.atlassian.net URLs"
+      ]
+    },
+    "firestoreRulesAuthoring": "Always delegate firestore.rules edits to firestore-rules-author and dry-run validate before deploying."
+  },
+  "toolchain": {
+    "jdk": "21",
+    "jdkAppleSiliconNote": "Use ARM64 OpenJDK 21 (e.g. /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home); avoid legacy x86 JDKs.",
+    "gradle": "9.9.4",
+    "agp": "9.5.3",
+    "compileSdk": "37.2",
+    "compileSdkDsl": "compileSdk { version = release(37) { minorApiLevel = 2 } }",
+    "minSdk": 26,
+    "targetSdk": 35,
+    "iosMinVersion": "15.0",
+    "iosTargets": [
+      "iosArm64",
+      "iosSimulatorArm64"
+    ],
+    "iosIntegration": "Swift Package Manager (firebase-ios-sdk: FirebaseAuth, FirebaseFirestore)",
+    "xcodeSandboxSetting": "ENABLE_USER_SCRIPT_SANDBOXING = NO",
+    "firebaseCli": "npx -y firebase-tools@latest"
+  },
+  "dependencies": {
+    "kotlin": "2.5.0",
+    "composeMultiplatform": "1.13.0",
+    "composeMaterialIcons": "1.7.3",
+    "googleServices": "4.6.0",
+    "gitliveFirebase": "3.0.0",
+    "koinBom": "4.2.2",
+    "androidxNavigation": "2.10.0",
+    "androidxLifecycle": "2.11.0",
+    "androidxCoreKtx": "1.20.0",
+    "androidxActivityCompose": "1.13.1",
+    "kotlinxCoroutines": "1.11.0",
+    "kotlinxSerialization": "1.13.0",
+    "kotlinxDatetime": "0.9.1"
+  },
+  "emulators": {
+    "authPort": 9099,
+    "firestorePort": 8080,
+    "uiPort": 4000,
+    "androidHost": "10.0.2.2",
+    "iosHost": "127.0.0.1",
+    "singleProjectMode": true,
+    "debugAutoConnect": true,
+    "failLoudlyInDebug": true
+  },
+  "modules": [
+    {
+      "gradlePath": ":androidApp",
+      "dir": "androidApp",
+      "plugin": "com.android.application",
+      "role": "Thin Android application shell, manifest (allowBackup=false), Koin startup, and google-services.json host.",
+      "keyFiles": [
+        "androidApp/build.gradle.kts",
+        "androidApp/src/main/kotlin/id/aktiadi/semi/SemiApplication.kt",
+        "androidApp/src/main/kotlin/id/aktiadi/semi/MainActivity.kt"
+      ],
+      "allowedDependencies": [
+        ":composeApp"
+      ],
+      "forbiddenDependencies": [
+        "direct Firestore/Auth domain logic"
+      ]
+    },
+    {
+      "gradlePath": ":composeApp",
+      "dir": "composeApp",
+      "plugin": "semi.kmp.compose",
+      "role": "Shared KMP app shell, 4-tab bottom bar (Home | Fridge | Recipes | Shopping), @Serializable navigation, and root Koin wiring.",
+      "keyFiles": [
+        "composeApp/build.gradle.kts",
+        "composeApp/src/commonMain/kotlin/id/aktiadi/semi/App.kt",
+        "composeApp/src/androidMain/kotlin/id/aktiadi/semi/SemiAndroidBootstrap.kt",
+        "composeApp/src/iosMain/kotlin/id/aktiadi/semi/MainViewController.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain",
+        ":core:data-firebase",
+        ":core:ui",
+        ":feature:household",
+        ":feature:inventory",
+        ":feature:recipes",
+        ":feature:shopping"
+      ],
+      "forbiddenDependencies": [
+        "com.android.application"
+      ]
+    },
+    {
+      "gradlePath": ":core:model",
+      "dir": "core/model",
+      "plugin": "semi.kmp.library",
+      "role": "Pure Kotlin domain models, value objects (Money, CurrencySpec, Quantity, UnitType), food safety, nutrition, and pack-size helpers.",
+      "keyFiles": [
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Entities.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Money.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Units.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/FoodSafetyGuidelines.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/NutritionModels.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/PackSizeCalculator.kt"
+      ],
+      "allowedDependencies": [],
+      "forbiddenDependencies": [
+        ":core:domain",
+        ":core:data-firebase",
+        ":core:ui",
+        ":feature:*",
+        "firebase",
+        "compose"
+      ]
+    },
+    {
+      "gradlePath": ":core:domain",
+      "dir": "core/domain",
+      "plugin": "semi.kmp.library",
+      "role": "Repository interfaces, PhotoStorage, SessionManager, AppResult/AppError, and pure domain use cases.",
+      "keyFiles": [
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/AppResult.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/PhotoStorage.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Repositories.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/SessionManager.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/UseCases.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model"
+      ],
+      "forbiddenDependencies": [
+        ":core:data-firebase",
+        ":core:ui",
+        ":feature:*",
+        "gitlive-firebase",
+        "compose"
+      ]
+    },
+    {
+      "gradlePath": ":core:data-firebase",
+      "dir": "core/data-firebase",
+      "plugin": "semi.kmp.library",
+      "role": "GitLive Firebase 3.0.0 Auth/Firestore implementations, thread-safe emulator init, and native Blob photoBlobs storage.",
+      "keyFiles": [
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseInitializer.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseModule.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePhotoStorage.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.kt",
+        "core/data-firebase/src/androidMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.android.kt",
+        "core/data-firebase/src/iosMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.ios.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain"
+      ],
+      "forbiddenDependencies": [
+        ":core:ui",
+        ":feature:*"
+      ]
+    },
+    {
+      "gradlePath": ":core:ui",
+      "dir": "core/ui",
+      "plugin": "semi.kmp.compose",
+      "role": "Fresh Kitchen Material 3 theme, MviViewModel base class, shared components, and thin expect/actual photo and deep-link bridges.",
+      "keyFiles": [
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/mvi/MviViewModel.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/theme/SemiTheme.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/theme/SemiColors.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CommonComponents.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.kt",
+        "core/ui/src/androidMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.android.kt",
+        "core/ui/src/iosMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.ios.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/DeepLinkHandler.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain"
+      ],
+      "forbiddenDependencies": [
+        ":core:data-firebase",
+        ":feature:*"
+      ]
+    },
+    {
+      "gradlePath": ":feature:household",
+      "dir": "feature/household",
+      "plugin": "semi.kmp.feature",
+      "role": "Authentication, onboarding, Home tab, create/switch Household, member roles, and invites.",
+      "keyFiles": [
+        "feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/HomeScreen.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain",
+        ":core:ui"
+      ],
+      "forbiddenDependencies": [
+        ":core:data-firebase",
+        ":feature:finance"
+      ]
+    },
+    {
+      "gradlePath": ":feature:inventory",
+      "dir": "feature/inventory",
+      "plugin": "semi.kmp.feature",
+      "role": "Fridge tab, ingredients catalog, storage zones, expiry batches, quick adjustments, waste logging, and purchase logging.",
+      "keyFiles": [
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain",
+        ":core:ui"
+      ],
+      "forbiddenDependencies": [
+        ":core:data-firebase",
+        ":feature:finance"
+      ]
+    },
+    {
+      "gradlePath": ":feature:recipes",
+      "dir": "feature/recipes",
+      "plugin": "semi.kmp.feature",
+      "role": "Recipes tab, Ready/Almost-Ready matcher, Cook This FEFO flow, leftovers, and GGL nutrition estimates.",
+      "keyFiles": [
+        "feature/recipes/src/commonMain/kotlin/id/aktiadi/semi/feature/recipes/RecipesScreen.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain",
+        ":core:ui"
+      ],
+      "forbiddenDependencies": [
+        ":core:data-firebase",
+        ":feature:finance"
+      ]
+    },
+    {
+      "gradlePath": ":feature:shopping",
+      "dir": "feature/shopping",
+      "plugin": "semi.kmp.feature",
+      "role": "Shopping tab, rolling list, pack-size rounding, store/price estimates, trip budget cap, and Complete Shopping Trip.",
+      "keyFiles": [
+        "feature/shopping/src/commonMain/kotlin/id/aktiadi/semi/feature/shopping/ShoppingScreen.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model",
+        ":core:domain",
+        ":core:ui"
+      ],
+      "forbiddenDependencies": [
+        ":core:data-firebase",
+        ":feature:finance"
+      ]
+    }
+  ],
+  "nonGradleDirs": [
+    {
+      "dir": "build-logic",
+      "role": "Gradle convention plugins (semi.kmp.library, semi.kmp.compose, semi.kmp.feature).",
+      "keyFiles": [
+        "build-logic/src/main/kotlin/SemiKmpLibraryConventionPlugin.kt",
+        "build-logic/src/main/kotlin/SemiKmpComposeConventionPlugin.kt",
+        "build-logic/src/main/kotlin/SemiFeatureConventionPlugin.kt"
+      ]
+    },
+    {
+      "dir": "iosApp",
+      "role": "Xcode host project consuming shared ComposeApp framework and linking firebase-ios-sdk via SPM.",
+      "keyFiles": [
+        "iosApp/iosApp.xcodeproj/project.pbxproj",
+        "iosApp/iosApp/iOSApp.swift",
+        "iosApp/iosApp/ContentView.swift"
+      ]
+    }
+  ],
+  "firestoreCollections": [
+    {
+      "path": "users/{userId}",
+      "scope": "private-owner",
+      "notes": "Profile, defaultHouseholdId; subcollections: householdRefs, personalTransactions, personalBudgets, personalRecurringItems."
+    },
+    {
+      "path": "households/{householdId}",
+      "scope": "household-members",
+      "notes": "Stores memberIds[], currencyCode, monthlyGroceryBudgetMinor?, budgetCycleStartDay (1..28), plan (FREE|PRO)."
+    },
+    {
+      "path": "households/{householdId}/members/{memberUid}",
+      "scope": "household-members",
+      "notes": "role: OWNER | MEMBER | VIEWER."
+    },
+    {
+      "path": "households/{householdId}/invites/{inviteCode}",
+      "scope": "owner-write",
+      "notes": "6-char code, deepLinkUrl, role (MEMBER|VIEWER), expiresAt (7d)."
+    },
+    {
+      "path": "households/{householdId}/ingredients/{ingredientId}",
+      "scope": "member-rw",
+      "notes": "Canonical item with denormalized summaries, usualPackQty/Unit, optional nutritionPer100Unit, needsReconciliation."
+    },
+    {
+      "path": "households/{householdId}/stockBatches/{batchId}",
+      "scope": "member-rw",
+      "notes": "Per-purchase batch with zone (FRIDGE|FREEZER|PANTRY), remainingQty, optional expiryDate, unitCostMinor, photo IDs."
+    },
+    {
+      "path": "households/{householdId}/stockEvents/{eventId}",
+      "scope": "append-only",
+      "notes": "Immutable delta audit log: BUY | COOK | WASTE | ADJUST."
+    },
+    {
+      "path": "households/{householdId}/stores/{storeId}",
+      "scope": "member-rw",
+      "notes": "Store metadata and optional Phase 2 lat/lng."
+    },
+    {
+      "path": "households/{householdId}/purchases/{purchaseId}",
+      "scope": "member-rw",
+      "notes": "Grocery trip record with lineItems[], receiptPhotoIds[], totalMinor, optional linkedTxId."
+    },
+    {
+      "path": "households/{householdId}/photoBlobs/{photoId}",
+      "scope": "immutable-bytes",
+      "notes": "Compressed <=150KB JPEG/WebP (rule cap 163840 bytes), fetched lazily on tap, stored as native Firestore bytes."
+    },
+    {
+      "path": "households/{householdId}/priceHistory/{priceId}",
+      "scope": "member-rw",
+      "notes": "Historical unit prices per store and ingredient."
+    },
+    {
+      "path": "households/{householdId}/recipes/{recipeId}",
+      "scope": "member-rw",
+      "notes": "User/AI recipes with servings, ingredients[], steps[]."
+    },
+    {
+      "path": "households/{householdId}/preparedMeals/{mealId}",
+      "scope": "member-rw",
+      "notes": "Cooked leftovers; zone must be FRIDGE or FREEZER (never PANTRY); recommendedEatBy and costPerServingMinor."
+    },
+    {
+      "path": "households/{householdId}/shoppingListConfig/{configId}",
+      "scope": "member-rw",
+      "notes": "Active rolling list settings: budgetCapMinor?, priceMode (LOWEST|RECENT), groupBy (STORE|CATEGORY)."
+    },
+    {
+      "path": "households/{householdId}/shoppingListItems/{itemId}",
+      "scope": "member-rw",
+      "notes": "Active list rows with deficitQty, pack rounding, priority (MUST_HAVE|NICE_TO_HAVE), checked."
+    },
+    {
+      "path": "households/{householdId}/financeTransactions/{txId}",
+      "scope": "member-rw",
+      "notes": "Shared household income/expense ledger linked optionally via linkedPurchaseId."
+    },
+    {
+      "path": "households/{householdId}/budgets/{budgetId}",
+      "scope": "owner-write",
+      "notes": "Phase 4 shared household budgets."
+    }
+  ],
+  "commands": {
+    "testAndBuild": {
+      "cmd": "./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64",
+      "env": {
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+      },
+      "description": "Runs unit tests, builds Android debug APK, and verifies iOS Kotlin/Native compilation."
+    },
+    "startEmulators": {
+      "cmd": "npx -y firebase-tools@latest emulators:start --only auth,firestore",
+      "description": "Starts Auth (9099), Firestore (8080), and Emulator UI (4000)."
+    },
+    "validateRules": {
+      "cmd": "npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive",
+      "description": "Dry-run validates firestore.rules without deploying."
+    },
+    "deployFirestore": {
+      "cmd": "npx -y firebase-tools@latest deploy --only firestore --non-interactive",
+      "description": "Deploys Firestore rules and indexes using local .firebaserc."
+    },
+    "hygieneCheck": {
+      "cmd": "git check-ignore -v .firebaserc androidApp/google-services.json iosApp/iosApp/GoogleService-Info.plist local.properties .agents/rules/local-anchors.md",
+      "description": "Verifies all secret/local configuration files remain git-ignored."
+    }
+  },
+  "pitfalls": [
+    {
+      "id": "KB-001",
+      "category": "build",
+      "symptom": "AGP 9.x fails when applying com.android.application and kotlin.multiplatform together.",
+      "rootCause": "AGP 9.0+ forbids combining both plugins in one Gradle module.",
+      "fix": "Split thin :androidApp (com.android.application) from shared :composeApp (com.android.kotlin.multiplatform.library).",
+      "files": [
+        "androidApp/build.gradle.kts",
+        "composeApp/build.gradle.kts"
+      ]
+    },
+    {
+      "id": "KB-002",
+      "category": "build",
+      "symptom": "checkDebugAarMetadata fails with Compose Multiplatform 1.13.0 requiring compileSdk >= 37.1.",
+      "rootCause": "Newer Compose Multiplatform AAR metadata requires Android API 37 minor release.",
+      "fix": "Use compileSdk { version = release(37) { minorApiLevel = 2 } } backed by gradle/libs.versions.toml.",
+      "files": [
+        "gradle/libs.versions.toml",
+        "build-logic/src/main/kotlin/SemiKmpLibraryConventionPlugin.kt"
+      ]
+    },
+    {
+      "id": "KB-003",
+      "category": "firebase",
+      "symptom": "photoBlobs write rejected by firestore.rules (data.data is bytes).",
+      "rootCause": "GitLive 3.0.0 serializes ByteArray in Map writes as a Firestore array/list instead of native bytes.",
+      "fix": "Use expect/actual NativePhotoBlobStore with docRef.compat.set (Android) and com.google.firebase.serialization.setData (iOS) using Blob.fromBytes(bytes).",
+      "files": [
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.kt",
+        "core/data-firebase/src/androidMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.android.kt",
+        "core/data-firebase/src/iosMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.ios.kt"
+      ]
+    },
+    {
+      "id": "KB-004",
+      "category": "coroutines",
+      "symptom": "Cancelled Flows or screen exits report Unknown error instead of cancelling cleanly.",
+      "rootCause": "Generic catch (Exception) blocks swallow CancellationException.",
+      "fix": "Explicitly catch and rethrow CancellationException in runFirebaseCall before mapping errors.",
+      "files": [
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseInitializer.kt"
+      ]
+    },
+    {
+      "id": "KB-005",
+      "category": "di",
+      "symptom": "Duplicate Koin initialization crash on recomposition or configuration change.",
+      "rootCause": "Calling startKoin inside a @Composable function.",
+      "fix": "Start Koin once in SemiApplication.onCreate() (Android via SemiAndroidBootstrap) and initSemiIos() (iOS).",
+      "files": [
+        "androidApp/src/main/kotlin/id/aktiadi/semi/SemiApplication.kt",
+        "composeApp/src/androidMain/kotlin/id/aktiadi/semi/SemiAndroidBootstrap.kt",
+        "composeApp/src/iosMain/kotlin/id/aktiadi/semi/MainViewController.kt"
+      ]
+    },
+    {
+      "id": "KB-006",
+      "category": "firebase",
+      "symptom": "Debug builds accidentally write to production Firestore or race during initialization.",
+      "rootCause": "Unsynchronized Firebase init or silently catching emulator connection failures.",
+      "fix": "Guard FirebaseInitializer.configureIfNeeded() with @Volatile + withInitLock and let debug emulator connection errors fail loudly.",
+      "files": [
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseInitializer.kt"
+      ]
+    },
+    {
+      "id": "KB-007",
+      "category": "ios",
+      "symptom": "Xcode Run Script phase embedAndSignAppleFrameworkForXcode fails with permission errors.",
+      "rootCause": "Xcode user script sandboxing blocks Gradle framework reads/writes.",
+      "fix": "Keep ENABLE_USER_SCRIPT_SANDBOXING = NO in iosApp Xcode build settings.",
+      "files": [
+        "iosApp/iosApp.xcodeproj/project.pbxproj"
+      ]
+    },
+    {
+      "id": "KB-008",
+      "category": "ui",
+      "symptom": "Stale callbacks, leaked background collection, or heavy main-thread image decoding.",
+      "rootCause": "Using collectAsState(), capturing unstable lambdas in ActivityResult launchers, or compressing bitmaps on Main.",
+      "fix": "Use collectAsStateWithLifecycle(), wrap Android launcher callbacks with rememberUpdatedState, downscale <=1600px on Dispatchers.Default, and recycle Android Bitmaps.",
+      "files": [
+        "core/ui/src/androidMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.android.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/mvi/MviViewModel.kt"
+      ]
+    },
+    {
+      "id": "KB-009",
+      "category": "money",
+      "symptom": "Integer overflow when formatting Long.MIN_VALUE minor currency units.",
+      "rootCause": "kotlin.math.abs(Long.MIN_VALUE) remains negative.",
+      "fix": "Convert magnitudes safely using ULong arithmetic inside Money formatting helpers.",
+      "files": [
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Money.kt"
+      ]
+    },
+    {
+      "id": "KB-010",
+      "category": "domain",
+      "symptom": "Silent unit mismatches, false-green nutrition badges, or invalid PANTRY leftovers.",
+      "rootCause": "Missing boundary validation in FEFO, recipe matching, pack rounding, food safety, and nutrition evaluators.",
+      "fix": "Convert units in ComputeFefoDeductionUseCase; aggregate duplicates and flag UnitFamily mismatches in CalculateRecipeMatchUseCase; guard NaN/epsilon/baseUnit in PackSizeCalculator; reject PANTRY in FoodSafetyGuidelines; return nullable GglBadge? when 0 ingredients have nutrition data.",
+      "files": [
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/UseCases.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/FoodSafetyGuidelines.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/NutritionModels.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/PackSizeCalculator.kt"
+      ]
+    },
+    {
+      "id": "KB-011",
+      "category": "ci",
+      "symptom": "actions/checkout@v4 fails on GitHub Actions with fatal: couldn't find remote ref on a SHA-256 repository.",
+      "rootCause": "actions/checkout@v4 initializes Git with the default SHA-1 object format, which mismatches SHA-256 remotes.",
+      "fix": "Set GIT_DEFAULT_HASH: sha256 in the workflow env so Git initializes with SHA-256 before actions/checkout runs.",
+      "files": [
+        ".github/workflows/ci.yml"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+package id.aktiadi.semi.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MemberRole { OWNER, MEMBER, VIEWER }
+
+@Serializable
+enum class PlanTier { FREE, PRO }
+
+@Serializable
+enum class StorageZone { FRIDGE, FREEZER, PANTRY }
+
+@Serializable
+enum class TrackingMode { EXACT, LEVEL }
+
+@Serializable
+enum class StapleLevel { FULL, LOW, OUT }
+
+@Serializable
+enum class ShoppingPriority { MUST_HAVE, NICE_TO_HAVE }
+
+@Serializable
+enum class PriceMode { LOWEST, RECENT }
+
+@Serializable
+enum class StockEventType { BUY, COOK, WASTE, ADJUST }
+
+@Serializable
+enum class RecipeSource { USER, AI }
+
+@Serializable
+enum class FoodCategory {
+    GENERAL,
+    MEAT_POULTRY,
+    SEAFOOD,
+    RICE_PASTA,
+    EGG_CREAMY_SANTAN,
+    SOUP_STEW,
+}
+
+@Serializable
+enum class ShoppingGroupBy { STORE, CATEGORY }
+
+@Serializable
+enum class PreparedMealStatus { AVAILABLE, EATEN, DISCARDED }
+
+@Serializable
+enum class PhotoOwnerType { PURCHASE_RECEIPT, BATCH_BARCODE, BATCH_EXPIRY }

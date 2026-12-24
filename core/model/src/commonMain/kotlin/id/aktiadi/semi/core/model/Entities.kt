@@ -1,0 +1,149 @@
+package id.aktiadi.semi.core.model
+
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Household(
+    val id: HouseholdId,
+    val name: String,
+    val currencyCode: String,
+    val monthlyGroceryBudgetMinor: Long? = null,
+    val budgetCycleStartDay: Int = 1,
+    val plan: PlanTier = PlanTier.FREE,
+    val memberIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class Ingredient(
+    val id: IngredientId,
+    val name: String,
+    val defaultZone: StorageZone,
+    val trackingMode: TrackingMode,
+    val baseUnit: UnitType,
+    val cachedTotalQty: Double = 0.0,
+    val stapleLevel: StapleLevel? = null,
+    val lowStockThreshold: Double? = null,
+    val nearestExpiry: LocalDate? = null,
+    val bestKnownStoreId: StoreId? = null,
+    val bestKnownUnitPriceMinor: Long? = null,
+    val latestUnitPriceMinor: Long? = null,
+    val usualPackQty: Double? = null,
+    val usualPackUnit: UnitType? = null,
+    val nutritionPer100Unit: NutritionMetrics? = null,
+    val needsReconciliation: Boolean = false,
+)
+
+@Serializable
+data class StockBatch(
+    val id: BatchId,
+    val ingredientId: IngredientId,
+    val zone: StorageZone,
+    val remainingQty: Double,
+    val unit: UnitType,
+    val expiryDate: LocalDate? = null,
+    val unitCostMinor: Long = 0L,
+    val barcodePhotoId: PhotoId? = null,
+    val expiryPhotoId: PhotoId? = null,
+)
+
+@Serializable
+data class StockEvent(
+    val id: StockEventId,
+    val ingredientId: IngredientId,
+    val batchId: BatchId? = null,
+    val type: StockEventType,
+    val deltaQty: Double,
+    val unit: UnitType,
+    val createdBy: UserId,
+    val createdAtEpochMillis: Long,
+    val note: String? = null,
+)
+
+@Serializable
+data class Store(
+    val id: StoreId,
+    val name: String,
+    val address: String? = null,
+)
+
+@Serializable
+data class PurchaseLineItem(
+    val ingredientId: IngredientId,
+    val totalPriceMinor: Long,
+    val quantity: Double,
+    val unit: UnitType,
+    val packCount: Int? = null,
+    val unitCostMinor: Long,
+)
+
+@Serializable
+data class Purchase(
+    val id: PurchaseId,
+    val storeId: StoreId? = null,
+    val storeName: String,
+    val purchasedAtEpochMillis: Long,
+    val totalMinor: Long,
+    val currencyCode: String? = null,
+    val lineItems: List<PurchaseLineItem> = emptyList(),
+    val receiptPhotoIds: List<PhotoId> = emptyList(),
+    val linkedTxId: String? = null,
+    val createdBy: UserId? = null,
+)
+
+@Serializable
+data class RecipeIngredient(
+    val ingredientId: IngredientId,
+    val quantity: Double,
+    val unit: UnitType,
+    val isOptional: Boolean = false,
+)
+
+@Serializable
+data class Recipe(
+    val id: RecipeId,
+    val title: String,
+    val servings: Int,
+    val source: RecipeSource = RecipeSource.USER,
+    val ingredients: List<RecipeIngredient> = emptyList(),
+    val steps: List<String> = emptyList(),
+)
+
+@Serializable
+data class PreparedMeal(
+    val id: PreparedMealId,
+    val recipeId: RecipeId? = null,
+    val title: String,
+    val servingsInitial: Int,
+    val servingsRemaining: Int,
+    val zone: StorageZone,
+    val foodCategory: FoodCategory,
+    val cookedAtEpochMillis: Long,
+    val recommendedEatBy: LocalDate,
+    val costPerServingMinor: Long = 0L,
+    val nutritionPerServing: NutritionMetrics? = null,
+    val status: PreparedMealStatus = PreparedMealStatus.AVAILABLE,
+)
+
+@Serializable
+data class ShoppingListConfig(
+    val budgetCapMinor: Long? = null,
+    val priceMode: PriceMode = PriceMode.LOWEST,
+    val groupBy: ShoppingGroupBy = ShoppingGroupBy.STORE,
+)
+
+@Serializable
+data class ShoppingListItem(
+    val id: ShoppingItemId,
+    val ingredientId: IngredientId? = null,
+    val label: String,
+    val deficitQty: Double? = null,
+    val suggestedPackCount: Int? = null,
+    val suggestedPackQty: Double? = null,
+    val unit: UnitType? = null,
+    val estCostMinor: Long? = null,
+    val suggestedStoreId: StoreId? = null,
+    val suggestedStoreName: String? = null,
+    val priority: ShoppingPriority = ShoppingPriority.MUST_HAVE,
+    val checked: Boolean = false,
+)
