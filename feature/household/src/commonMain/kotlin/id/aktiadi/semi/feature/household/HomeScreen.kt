@@ -44,10 +44,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.Household
@@ -106,6 +111,8 @@ sealed interface HomeEffect {
 class HomeViewModel(
     private val sessionManager: SessionManager,
     private val householdRepository: HouseholdRepository,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState()) {
 
     init {
@@ -149,6 +156,7 @@ class HomeViewModel(
         when (intent) {
             is HomeIntent.SwitchHousehold -> viewModelScope.launch {
                 sessionManager.setActiveHousehold(intent.id)
+                analyticsTracker.logEvent("household_switched")
             }
             is HomeIntent.CreateHousehold -> createHousehold(intent.name, intent.currencyCode)
             is HomeIntent.JoinByCode -> joinByCode(intent.code)
@@ -169,10 +177,17 @@ class HomeViewModel(
             when (val res = householdRepository.createHousehold(name, currencyCode)) {
                 is AppResult.Success -> {
                     sessionManager.setActiveHousehold(res.data.id)
+                    analyticsTracker.logEvent(
+                        "household_created",
+                        mapOf("source" to "home", "currency" to currencyCode),
+                    )
                     updateState { it.copy(isBusy = false, errorMessage = null) }
                     emitEffect(HomeEffect.HouseholdCreated)
                 }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "home_create_household")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -192,10 +207,14 @@ class HomeViewModel(
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
                     sessionManager.setActiveHousehold(res.data)
+                    analyticsTracker.logEvent("household_joined", mapOf("source" to "home"))
                     updateState { it.copy(isBusy = false, errorMessage = null) }
                     emitEffect(HomeEffect.HouseholdJoined)
                 }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "home_join_household")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }

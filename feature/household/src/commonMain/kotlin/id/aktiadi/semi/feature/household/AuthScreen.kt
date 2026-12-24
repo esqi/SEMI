@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -33,9 +35,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.analyticsType
+import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberGoogleSignInLauncher
 import kotlinx.coroutines.launch
@@ -70,6 +78,8 @@ sealed interface AuthEffect
 
 class AuthViewModel(
     private val authRepository: AuthRepository,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : MviViewModel<AuthState, AuthIntent, AuthEffect>(AuthState()) {
 
     override fun reduce(state: AuthState, intent: AuthIntent): AuthState = when (intent) {
@@ -113,21 +123,43 @@ class AuthViewModel(
                 AuthMode.SIGN_UP -> authRepository.signUpWithEmail(current.email, current.password, current.displayName)
             }
             when (result) {
-                is AppResult.Success -> updateState { it.copy(isLoading = false, errorMessage = null) }
-                is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                is AppResult.Success -> {
+                    val event = if (current.mode == AuthMode.SIGN_IN) "auth_sign_in" else "auth_sign_up"
+                    analyticsTracker.logEvent(event, mapOf("method" to "email"))
+                    updateState { it.copy(isLoading = false, errorMessage = null) }
+                }
+                is AppResult.Failure -> {
+                    val errorType = result.error.analyticsType()
+                    analyticsTracker.logEvent("auth_error", mapOf("method" to "email", "error_type" to errorType))
+                    errorReporter.reportIfUnexpected(result.error, "auth_email_${current.mode.name.lowercase()}")
+                    updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                }
             }
         }
     }
 
     private fun handleGoogleToken(result: AppResult<String>) {
         when (result) {
-            is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+            is AppResult.Failure -> {
+                val errorType = result.error.analyticsType()
+                analyticsTracker.logEvent("auth_error", mapOf("method" to "google", "error_type" to errorType))
+                errorReporter.reportIfUnexpected(result.error, "auth_google_credential")
+                updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+            }
             is AppResult.Success -> {
                 updateState { it.copy(isLoading = true, errorMessage = null) }
                 viewModelScope.launch {
                     when (val authResult = authRepository.signInWithGoogleIdToken(result.data)) {
-                        is AppResult.Success -> updateState { it.copy(isLoading = false, errorMessage = null) }
-                        is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = authResult.error.message) }
+                        is AppResult.Success -> {
+                            analyticsTracker.logEvent("auth_sign_in", mapOf("method" to "google"))
+                            updateState { it.copy(isLoading = false, errorMessage = null) }
+                        }
+                        is AppResult.Failure -> {
+                            val errorType = authResult.error.analyticsType()
+                            analyticsTracker.logEvent("auth_error", mapOf("method" to "google", "error_type" to errorType))
+                            errorReporter.reportIfUnexpected(authResult.error, "auth_google_signin")
+                            updateState { it.copy(isLoading = false, errorMessage = authResult.error.message) }
+                        }
                     }
                 }
             }
@@ -148,6 +180,8 @@ fun AuthScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .systemBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,

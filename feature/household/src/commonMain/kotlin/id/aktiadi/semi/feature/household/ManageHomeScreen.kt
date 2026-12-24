@@ -43,11 +43,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
@@ -123,6 +128,8 @@ class ManageHomeViewModel(
     private val authRepository: AuthRepository,
     private val householdRepository: HouseholdRepository,
     private val sessionManager: SessionManager,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : MviViewModel<ManageHomeState, ManageHomeIntent, ManageHomeEffect>(ManageHomeState()) {
 
     init {
@@ -267,8 +274,20 @@ class ManageHomeViewModel(
         updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
         viewModelScope.launch {
             when (val res = householdRepository.updateHouseholdSettings(household.id, current.nameInput, current.currencyCode, cycleDay, budget)) {
-                is AppResult.Success -> updateState { it.copy(isBusy = false, message = "Settings saved.") }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent(
+                        "household_settings_saved",
+                        mapOf(
+                            "currency" to current.currencyCode,
+                            "has_budget" to (budget != null),
+                        ),
+                    )
+                    updateState { it.copy(isBusy = false, message = "Settings saved.") }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_save_settings")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -280,8 +299,14 @@ class ManageHomeViewModel(
         updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
         viewModelScope.launch {
             when (val res = householdRepository.createInvite(household.id, current.inviteRole)) {
-                is AppResult.Success -> updateState { it.copy(isBusy = false, message = "Invite code ${res.data.code} created.") }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("invite_created", mapOf("role" to current.inviteRole.name))
+                    updateState { it.copy(isBusy = false, message = "Invite code ${res.data.code} created.") }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_create_invite")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -292,8 +317,14 @@ class ManageHomeViewModel(
         updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
         viewModelScope.launch {
             when (val res = householdRepository.revokeInvite(household.id, code)) {
-                is AppResult.Success -> updateState { it.copy(isBusy = false, message = "Invite $code revoked.") }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("invite_revoked")
+                    updateState { it.copy(isBusy = false, message = "Invite $code revoked.") }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_revoke_invite")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -304,8 +335,14 @@ class ManageHomeViewModel(
         updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
         viewModelScope.launch {
             when (val res = householdRepository.removeMember(household.id, userId)) {
-                is AppResult.Success -> updateState { it.copy(isBusy = false, message = "Member removed.") }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("member_removed")
+                    updateState { it.copy(isBusy = false, message = "Member removed.") }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_remove_member")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -316,8 +353,14 @@ class ManageHomeViewModel(
         updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
         viewModelScope.launch {
             when (val res = householdRepository.transferOwnership(household.id, newOwnerId)) {
-                is AppResult.Success -> updateState { it.copy(isBusy = false, message = "Ownership transferred.") }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("ownership_transferred")
+                    updateState { it.copy(isBusy = false, message = "Ownership transferred.") }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_transfer_ownership")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -336,10 +379,14 @@ class ManageHomeViewModel(
             when (val res = householdRepository.leaveHousehold(household.id)) {
                 is AppResult.Success -> {
                     sessionManager.setActiveHousehold(null)
+                    analyticsTracker.logEvent("household_left")
                     updateState { it.copy(isBusy = false) }
                     emitEffect(ManageHomeEffect.NavigateBack)
                 }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_leave_household")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -352,10 +399,14 @@ class ManageHomeViewModel(
             when (val res = householdRepository.deleteHousehold(household.id)) {
                 is AppResult.Success -> {
                     sessionManager.setActiveHousehold(null)
+                    analyticsTracker.logEvent("household_deleted")
                     updateState { it.copy(isBusy = false) }
                     emitEffect(ManageHomeEffect.NavigateBack)
                 }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_delete_household")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }
@@ -368,9 +419,13 @@ class ManageHomeViewModel(
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
                     sessionManager.clearSession()
+                    analyticsTracker.logEvent("auth_sign_out", mapOf("source" to "manage_home"))
                     updateState { it.copy(isBusy = false) }
                 }
-                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_sign_out")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ kotlin = "2.5.0"
 composeMultiplatform = "1.13.0"
 composeMaterialIcons = "1.7.3"
 googleServices = "4.6.0"
+firebaseCrashlyticsGradle = "3.0.8"
 
 androidx-activityCompose = "1.13.1"
 androidx-coreKtx = "1.20.0"
@@ -65,10 +66,12 @@ koin-compose = { module = "io.insert-koin:koin-compose" }
 koin-compose-viewmodel = { module = "io.insert-koin:koin-compose-viewmodel" }
 koin-test = { module = "io.insert-koin:koin-test" }
 
-# GitLive Firebase KMP (Spark Plan: Auth + Firestore only)
+# GitLive Firebase KMP (Spark Plan: Auth + Firestore + Analytics + Crashlytics)
 gitlive-firebase-app = { module = "dev.gitlive:firebase-app", version.ref = "gitlive-firebase" }
 gitlive-firebase-auth = { module = "dev.gitlive:firebase-auth", version.ref = "gitlive-firebase" }
 gitlive-firebase-firestore = { module = "dev.gitlive:firebase-firestore", version.ref = "gitlive-firebase" }
+gitlive-firebase-analytics = { module = "dev.gitlive:firebase-analytics", version.ref = "gitlive-firebase" }
+gitlive-firebase-crashlytics = { module = "dev.gitlive:firebase-crashlytics", version.ref = "gitlive-firebase" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }
@@ -78,6 +81,7 @@ kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", versio
 composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
 composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 googleServices = { id = "com.google.gms.google-services", version.ref = "googleServices" }
+firebaseCrashlytics = { id = "com.google.firebase.crashlytics", version.ref = "firebaseCrashlyticsGradle" }
 
 # Convention plugins (build-logic)
 semiKmpLibrary = { id = "semi.kmp.library" }

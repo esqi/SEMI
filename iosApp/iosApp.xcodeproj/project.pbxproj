@@ -11,6 +11,8 @@
 		A10000030000000000000003 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000003 /* GoogleService-Info.plist */; };
 		A10000040000000000000004 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = A70000010000000000000001 /* FirebaseAuth */; };
 		A10000050000000000000005 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = A70000020000000000000002 /* FirebaseFirestore */; };
+		A10000060000000000000006 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = A70000030000000000000003 /* FirebaseAnalytics */; };
+		A10000070000000000000007 /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = A70000040000000000000004 /* FirebaseCrashlytics */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +30,8 @@
 			files = (
 				A10000040000000000000004 /* FirebaseAuth in Frameworks */,
 				A10000050000000000000005 /* FirebaseFirestore in Frameworks */,
+				A10000060000000000000006 /* FirebaseAnalytics in Frameworks */,
+				A10000070000000000000007 /* FirebaseCrashlytics in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -72,6 +76,7 @@
 				A30000020000000000000002 /* Sources */,
 				A30000010000000000000001 /* Frameworks */,
 				A30000030000000000000003 /* Resources */,
+				A60000020000000000000002 /* Upload Crashlytics dSYMs */,
 			);
 			buildRules = ();
 			dependencies = ();
@@ -79,6 +84,8 @@
 			packageProductDependencies = (
 				A70000010000000000000001 /* FirebaseAuth */,
 				A70000020000000000000002 /* FirebaseFirestore */,
+				A70000030000000000000003 /* FirebaseAnalytics */,
+				A70000040000000000000004 /* FirebaseCrashlytics */,
 			);
 			productName = iosApp;
 			productReference = A20000000000000000000000 /* SEMI.app */;
@@ -138,6 +145,26 @@
 			shellPath = /bin/sh;
 			shellScript = "cd \"$SRCROOT/..\"\n./gradlew :composeApp:embedAndSignAppleFrameworkForXcode\n";
 		};
+		A60000020000000000000002 /* Upload Crashlytics dSYMs */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputFileListPaths = ();
+			inputPaths = (
+				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}",
+				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}",
+				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			name = "Upload Crashlytics dSYMs";
+			outputFileListPaths = ();
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -178,6 +205,7 @@
 		A90000030000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -198,6 +226,7 @@
 		A90000040000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -258,6 +287,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A70000000000000000000000 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseFirestore;
+		};
+		A70000030000000000000003 /* FirebaseAnalytics */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A70000000000000000000000 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAnalytics;
+		};
+		A70000040000000000000004 /* FirebaseCrashlytics */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A70000000000000000000000 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseCrashlytics;
 		};
 /* End XCSwiftPackageProductDependency section */
 
