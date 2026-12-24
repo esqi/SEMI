@@ -1,0 +1,332 @@
+package id.aktiadi.semi.feature.inventory
+
+import id.aktiadi.semi.core.domain.AnalyticsTracker
+import id.aktiadi.semi.core.domain.AppError
+import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.BatchInput
+import id.aktiadi.semi.core.domain.CreateIngredientInput
+import id.aktiadi.semi.core.domain.ErrorReporter
+import id.aktiadi.semi.core.domain.HouseholdRepository
+import id.aktiadi.semi.core.domain.InMemorySessionManager
+import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.UpdateIngredientInput
+import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.Household
+import id.aktiadi.semi.core.model.HouseholdId
+import id.aktiadi.semi.core.model.HouseholdInvite
+import id.aktiadi.semi.core.model.HouseholdMember
+import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.PhotoId
+import id.aktiadi.semi.core.model.PhotoOwnerType
+import id.aktiadi.semi.core.model.StapleLevel
+import id.aktiadi.semi.core.model.StockBatch
+import id.aktiadi.semi.core.model.StockEventType
+import id.aktiadi.semi.core.model.StorageZone
+import id.aktiadi.semi.core.model.TrackingMode
+import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.UserId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.LocalDate
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class InventoryViewModelsTest {
+    private val testDispatcher = StandardTestDispatcher()
+    private val today = LocalDate(2026, 12, 25)
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private class FakeHouseholdRepo(role: MemberRole = MemberRole.OWNER) : HouseholdRepository {
+        val membersFlow = MutableStateFlow(listOf(HouseholdMember(UserId("u1"), "Chef", role)))
+        val householdsFlow = MutableStateFlow(listOf(Household(HouseholdId("h1"), "Kitchen", "JPY", memberIds = listOf("u1"))))
+        override fun observeHouseholds(userId: UserId): Flow<List<Household>> = householdsFlow
+        override fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>> = membersFlow
+        override fun observeInvites(householdId: HouseholdId): Flow<List<HouseholdInvite>> = MutableStateFlow(emptyList())
+        override suspend fun createHousehold(name: String, currencyCode: String, budgetCycleStartDay: Int, monthlyGroceryBudgetMinor: Long?) =
+            AppResult.Failure(AppError.Unknown("unused"))
+        override suspend fun updateHouseholdSettings(householdId: HouseholdId, name: String, currencyCode: String, budgetCycleStartDay: Int, monthlyGroceryBudgetMinor: Long?) =
+            AppResult.Success(Unit)
+        override suspend fun createInvite(householdId: HouseholdId, role: MemberRole) = AppResult.Failure(AppError.Unknown("unused"))
+        override suspend fun revokeInvite(householdId: HouseholdId, inviteCode: String) = AppResult.Success(Unit)
+        override suspend fun redeemInviteByCode(inviteCode: String) = AppResult.Failure(AppError.Unknown("unused"))
+        override suspend fun removeMember(householdId: HouseholdId, memberUserId: UserId) = AppResult.Success(Unit)
+        override suspend fun leaveHousehold(householdId: HouseholdId) = AppResult.Success(Unit)
+        override suspend fun transferOwnership(householdId: HouseholdId, newOwnerId: UserId) = AppResult.Success(Unit)
+        override suspend fun deleteHousehold(householdId: HouseholdId) = AppResult.Success(Unit)
+    }
+
+    private class FakePhotoStorage : PhotoStorage {
+        var savedCount = 0
+        val deletedIds = mutableListOf<PhotoId>()
+        override suspend fun savePhoto(householdId: HouseholdId, ownerType: PhotoOwnerType, ownerEntityId: String, mimeType: String, bytes: ByteArray): AppResult<PhotoId> {
+            savedCount++
+            return AppResult.Success(PhotoId("photo-$savedCount"))
+        }
+        override suspend fun getPhoto(householdId: HouseholdId, photoId: PhotoId): AppResult<ByteArray> =
+            AppResult.Success(byteArrayOf(1, 2, 3))
+        override suspend fun deletePhoto(householdId: HouseholdId, photoId: PhotoId): AppResult<Unit> {
+            deletedIds.add(photoId)
+            return AppResult.Success(Unit)
+        }
+    }
+
+    private class FakeInventoryRepo : InventoryRepository {
+        val ingredientsFlow = MutableStateFlow<List<Ingredient>>(emptyList())
+        val batchesFlow = MutableStateFlow<List<StockBatch>>(emptyList())
+        var lastCreated: CreateIngredientInput? = null
+        var lastAdjust: Triple<Double, UnitType, StockEventType>? = null
+        var lastReconciled: Double? = null
+        var deletedIngredientId: IngredientId? = null
+        var lastLevel: StapleLevel? = null
+        var failCreate: AppError? = null
+
+        override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
+        override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> = batchesFlow
+        override suspend fun createIngredient(householdId: HouseholdId, input: CreateIngredientInput): AppResult<Ingredient> {
+            failCreate?.let { return AppResult.Failure(it) }
+            lastCreated = input
+            val ing = Ingredient(
+                id = IngredientId("ing-${ingredientsFlow.value.size + 1}"),
+                name = input.name.trim(),
+                defaultZone = input.defaultZone,
+                trackingMode = input.trackingMode,
+                baseUnit = input.baseUnit,
+                cachedTotalQty = input.initialBatch?.qty ?: 0.0,
+                stapleLevel = input.stapleLevel,
+                lowStockThreshold = input.lowStockThreshold,
+                nearestExpiry = input.initialBatch?.expiryDate,
+            )
+            ingredientsFlow.value = ingredientsFlow.value + ing
+            return AppResult.Success(ing)
+        }
+        override suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput) = AppResult.Success(Unit)
+        override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> {
+            lastLevel = level
+            ingredientsFlow.value = ingredientsFlow.value.map { if (it.id == ingredientId) it.copy(stapleLevel = level) else it }
+            return AppResult.Success(Unit)
+        }
+        override suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit> {
+            deletedIngredientId = ingredientId
+            return AppResult.Success(Unit)
+        }
+        override suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch> {
+            val b = StockBatch(BatchId("b1"), ingredientId, input.zone, input.qty, input.unit, input.expiryDate, input.unitCostMinor, input.barcodePhotoId, input.expiryPhotoId)
+            batchesFlow.value = batchesFlow.value + b
+            return AppResult.Success(b)
+        }
+        override suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput) = AppResult.Success(Unit)
+        override suspend fun adjustStock(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId?, signedDeltaQty: Double, unit: UnitType, eventType: StockEventType, note: String?): AppResult<Unit> {
+            lastAdjust = Triple(signedDeltaQty, unit, eventType)
+            return AppResult.Success(Unit)
+        }
+        override suspend fun reconcileStock(householdId: HouseholdId, ingredientId: IngredientId, confirmedTotalBaseQty: Double): AppResult<Unit> {
+            lastReconciled = confirmedTotalBaseQty
+            return AppResult.Success(Unit)
+        }
+        override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId) = AppResult.Success(Unit)
+    }
+
+    private class FakeAnalytics : AnalyticsTracker {
+        val events = mutableListOf<Pair<String, Map<String, Any>>>()
+        override fun logEvent(name: String, params: Map<String, Any>) {
+            events.add(name to params)
+        }
+        override fun logScreenView(screenName: String) = Unit
+        override fun setUserId(userId: String?) = Unit
+        override fun setUserProperty(name: String, value: String?) = Unit
+    }
+
+    private class FakeErrors : ErrorReporter {
+        val nonFatals = mutableListOf<Pair<Throwable, Map<String, String>>>()
+        override fun setUserId(userId: String?) = Unit
+        override fun setCustomKey(key: String, value: String) = Unit
+        override fun log(message: String) = Unit
+        override fun recordNonFatal(throwable: Throwable, context: Map<String, String>) {
+            nonFatals.add(throwable to context)
+        }
+    }
+
+    @Test
+    fun fridgeViewModelCreatesFiltersSortsAndGuardsDuplicates() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.OWNER)
+        val inventory = FakeInventoryRepo()
+        val photos = FakePhotoStorage()
+        val analytics = FakeAnalytics()
+        val errors = FakeErrors()
+
+        inventory.ingredientsFlow.value = listOf(
+            Ingredient(IngredientId("i1"), "Fresh Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 1000.0, nearestExpiry = LocalDate(2026, 12, 27)),
+            Ingredient(IngredientId("i2"), "Soy Sauce", StorageZone.PANTRY, TrackingMode.LEVEL, UnitType.MILLILITER, stapleLevel = StapleLevel.LOW),
+            Ingredient(IngredientId("i3"), "Chicken", StorageZone.FREEZER, TrackingMode.EXACT, UnitType.GRAM, cachedTotalQty = 500.0, needsReconciliation = true),
+        )
+
+        val vm = FridgeViewModel(session, households, inventory, photos, analytics, errors) { today }
+        advanceUntilIdle()
+
+        // Urgency-first: Needs Check -> Expiring Soon -> Low/Out
+        assertEquals(listOf("i3", "i1", "i2"), vm.state.value.visibleIngredients.map { it.id.value })
+
+        // Filter expiring soon
+        vm.onIntent(FridgeIntent.ToggleStatusFilter(FridgeStatusFilter.EXPIRING_SOON))
+        assertEquals(listOf("i1"), vm.state.value.visibleIngredients.map { it.id.value })
+        vm.onIntent(FridgeIntent.ToggleStatusFilter(FridgeStatusFilter.EXPIRING_SOON))
+
+        // Duplicate name guard (case-insensitive)
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "fresh milk",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.MILLILITER,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.LITER,
+                hasInitialBatch = false,
+                initialQtyText = "",
+                initialUnit = UnitType.MILLILITER,
+                initialExpiryText = "",
+            ),
+        )
+        assertNotNull(vm.state.value.errorMessage)
+
+        // Create with initial batch + photo (no PII in analytics)
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "Secret Truffle",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "50",
+                usualPackQtyText = "100",
+                usualPackUnit = UnitType.GRAM,
+                hasInitialBatch = true,
+                initialQtyText = "200",
+                initialUnit = UnitType.GRAM,
+                initialExpiryText = "2026-12-30",
+                barcodePhotoBytes = byteArrayOf(10, 20, 30),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(1, photos.savedCount)
+        assertNotNull(inventory.lastCreated?.initialBatch?.barcodePhotoId)
+        assertTrue(analytics.events.any { it.first == "ingredient_created" })
+        assertTrue(analytics.events.none { (_, params) -> params.values.any { it.toString().contains("Secret Truffle") } })
+
+        // Quick adjust down (-100 mL) and staple toggle
+        vm.onIntent(FridgeIntent.QuickAdjust(inventory.ingredientsFlow.value.first { it.id.value == "i1" }, isIncrease = false))
+        advanceUntilIdle()
+        assertEquals(Triple(-100.0, UnitType.MILLILITER, StockEventType.ADJUST), inventory.lastAdjust)
+
+        vm.onIntent(FridgeIntent.SetStapleLevel(inventory.ingredientsFlow.value.first { it.id.value == "i2" }, StapleLevel.OUT))
+        advanceUntilIdle()
+        assertEquals(StapleLevel.OUT, inventory.lastLevel)
+    }
+
+    @Test
+    fun cleansUpUploadedPhotoWhenCreateFails() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.OWNER)
+        val inventory = FakeInventoryRepo().apply {
+            failCreate = AppError.Unknown("boom", IllegalStateException("firestore"))
+        }
+        val photos = FakePhotoStorage()
+        val errors = FakeErrors()
+        val vm = FridgeViewModel(session, households, inventory, photos, errorReporter = errors) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "Eggs",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.PIECE,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.PIECE,
+                hasInitialBatch = true,
+                initialQtyText = "6",
+                initialUnit = UnitType.PIECE,
+                initialExpiryText = "",
+                expiryPhotoBytes = byteArrayOf(1, 2, 3),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf(PhotoId("photo-1")), photos.deletedIds)
+        assertEquals(1, errors.nonFatals.size)
+    }
+
+    @Test
+    fun viewerRoleIsReadOnly() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.VIEWER)
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(IngredientId("i1"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 500.0)
+        inventory.ingredientsFlow.value = listOf(milk)
+
+        val vm = FridgeViewModel(session, households, inventory, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+        assertFalse(vm.state.value.canEdit)
+        vm.onIntent(FridgeIntent.QuickAdjust(milk, isIncrease = true))
+        advanceUntilIdle()
+        assertEquals(null, inventory.lastAdjust)
+    }
+
+    @Test
+    fun detailViewModelLogsWasteReconcilesAndDeletesIngredient() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.MEMBER)
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(IngredientId("i1"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 0.0, needsReconciliation = true)
+        inventory.ingredientsFlow.value = listOf(milk)
+        inventory.batchesFlow.value = listOf(StockBatch(BatchId("b1"), milk.id, StorageZone.FRIDGE, 200.0, UnitType.MILLILITER))
+        val analytics = FakeAnalytics()
+
+        val vm = IngredientDetailViewModel(session, households, inventory, FakePhotoStorage(), analytics) { today }
+        vm.onIntent(IngredientDetailIntent.Load(milk.id))
+        advanceUntilIdle()
+
+        vm.onIntent(IngredientDetailIntent.AdjustBatch(BatchId("b1"), "150", UnitType.MILLILITER, isIncrease = false, isWaste = true, note = "Spoiled"))
+        advanceUntilIdle()
+        assertEquals(Triple(-150.0, UnitType.MILLILITER, StockEventType.WASTE), inventory.lastAdjust)
+        assertTrue(analytics.events.any { it.first == "stock_wasted" })
+
+        vm.onIntent(IngredientDetailIntent.ReconcileStock("50"))
+        advanceUntilIdle()
+        assertEquals(50.0, inventory.lastReconciled)
+        assertTrue(analytics.events.any { it.first == "stock_reconciled" })
+
+        vm.onIntent(IngredientDetailIntent.DeleteIngredient)
+        advanceUntilIdle()
+        assertEquals(milk.id, inventory.deletedIngredientId)
+        assertTrue(analytics.events.any { it.first == "ingredient_deleted" })
+    }
+}

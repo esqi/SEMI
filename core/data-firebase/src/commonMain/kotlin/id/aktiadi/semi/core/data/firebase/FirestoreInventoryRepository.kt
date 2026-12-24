@@ -1,0 +1,935 @@
+package id.aktiadi.semi.core.data.firebase
+
+import dev.gitlive.firebase.auth.FirebaseAuth
+import dev.gitlive.firebase.firestore.DocumentSnapshot
+import dev.gitlive.firebase.firestore.FieldValue
+import dev.gitlive.firebase.firestore.FirebaseFirestore
+import dev.gitlive.firebase.firestore.Timestamp
+import id.aktiadi.semi.core.domain.AppError
+import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.BatchInput
+import id.aktiadi.semi.core.domain.ComputeFefoDeductionUseCase
+import id.aktiadi.semi.core.domain.CreateIngredientInput
+import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.InventoryValidation
+import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.UpdateIngredientInput
+import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.HouseholdId
+import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.PhotoId
+import id.aktiadi.semi.core.model.Quantity
+import id.aktiadi.semi.core.model.StapleLevel
+import id.aktiadi.semi.core.model.StockBatch
+import id.aktiadi.semi.core.model.StockEventType
+import id.aktiadi.semi.core.model.StorageZone
+import id.aktiadi.semi.core.model.StoreId
+import id.aktiadi.semi.core.model.TrackingMode
+import id.aktiadi.semi.core.model.UnitConverter
+import id.aktiadi.semi.core.model.UnitType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.datetime.LocalDate
+
+private class InventoryValidationException(val error: AppError.Validation) : Exception(error.message)
+
+private suspend fun <T> runInventoryCall(block: suspend () -> T): AppResult<T> = try {
+    AppResult.Success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: InventoryValidationException) {
+    AppResult.Failure(e.error)
+} catch (e: Exception) {
+    AppResult.Failure(e.toAppError())
+}
+
+class FirestoreInventoryRepository(
+    private val auth: FirebaseAuth,
+    private val firestore: FirebaseFirestore,
+    private val photoStorage: PhotoStorage,
+    private val computeFefo: ComputeFefoDeductionUseCase = ComputeFefoDeductionUseCase(),
+) : InventoryRepository {
+
+    override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> =
+        ingredientsRef(householdId)
+            .snapshots
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { it.toActiveIngredientOrNull() }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(emptyList())
+            }
+
+    override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> =
+        batchesRef(householdId)
+            .where { "ingredientId" equalTo ingredientId.value }
+            .snapshots
+            .map { snapshot ->
+                snapshot.documents
+                    .mapNotNull { it.toActiveBatchOrNull() }
+                    .sortedWith(compareBy(nullsLast()) { it.expiryDate })
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(emptyList())
+            }
+
+    override suspend fun createIngredient(
+        householdId: HouseholdId,
+        input: CreateIngredientInput,
+    ): AppResult<Ingredient> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        val baseUnit = input.baseUnit.baseUnit
+        val initialBatchInput = input.initialBatch
+        val lowStockThreshold = input.lowStockThreshold
+        val usualPackQty = input.usualPackQty
+        val usualPackUnit = input.usualPackUnit
+        InventoryValidation.validateLowStockThreshold(lowStockThreshold)?.let { return AppResult.Failure(it) }
+        InventoryValidation.validateUsualPack(usualPackQty, usualPackUnit, baseUnit)?.let { return AppResult.Failure(it) }
+        if (input.trackingMode == TrackingMode.EXACT && initialBatchInput != null) {
+            InventoryValidation.validateBatchQty(initialBatchInput.qty, allowZero = false)?.let { return AppResult.Failure(it) }
+            InventoryValidation.validateUnitCompatible(initialBatchInput.unit, baseUnit)?.let { return AppResult.Failure(it) }
+            InventoryValidation.validateUnitCostMinor(initialBatchInput.unitCostMinor)?.let { return AppResult.Failure(it) }
+        }
+
+        val cleanName = input.name.trim()
+        return runInventoryCall {
+            val activeIngredients = fetchActiveIngredients(householdId)
+            InventoryValidation.validateIngredientName(cleanName, activeIngredients.map { it.name }.toSet())?.let {
+                throw InventoryValidationException(it)
+            }
+
+            val ingRef = ingredientsRef(householdId).document
+            val ingId = IngredientId(ingRef.id)
+            val initial = if (input.trackingMode == TrackingMode.EXACT) initialBatchInput else null
+            val initialBaseQty = initial?.let { UnitConverter.toBase(Quantity(it.qty, it.unit)) } ?: 0.0
+            val initialStaple = if (input.trackingMode == TrackingMode.LEVEL) (input.stapleLevel ?: StapleLevel.FULL) else null
+
+            val ingData = mutableMapOf<String, Any>(
+                "name" to cleanName,
+                "trackingMode" to input.trackingMode.name,
+                "baseUnit" to baseUnit.name,
+                "unitFamily" to baseUnit.family.name,
+                "defaultZone" to input.defaultZone.name,
+                "cachedTotalQty" to initialBaseQty,
+                "needsReconciliation" to false,
+                "createdAt" to FieldValue.serverTimestamp,
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            if (initialStaple != null) ingData["stapleLevel"] = initialStaple.name
+            if (lowStockThreshold != null) ingData["lowStockThreshold"] = lowStockThreshold
+            if (usualPackQty != null && usualPackUnit != null) {
+                ingData["usualPackQty"] = usualPackQty
+                ingData["usualPackUnit"] = usualPackUnit.name
+            }
+            if (initial?.expiryDate != null) {
+                ingData["nearestExpiry"] = initial.expiryDate.toString()
+            }
+
+            val batch = firestore.batch()
+            batch.set(ingRef, ingData)
+
+            if (initial != null) {
+                val batchRef = batchesRef(householdId).document
+                batch.set(batchRef, buildBatchCreateData(ingId, initial))
+                val eventRef = eventsRef(householdId).document
+                batch.set(
+                    eventRef,
+                    buildStockEventData(
+                        ingredientId = ingId,
+                        batchId = BatchId(batchRef.id),
+                        type = StockEventType.ADJUST,
+                        deltaQty = initialBaseQty,
+                        unit = baseUnit,
+                        unitCostMinor = initial.unitCostMinor,
+                        note = "Initial stock",
+                        createdBy = uid,
+                    ),
+                )
+            }
+
+            batch.commit()
+
+            Ingredient(
+                id = ingId,
+                name = cleanName,
+                defaultZone = input.defaultZone,
+                trackingMode = input.trackingMode,
+                baseUnit = baseUnit,
+                cachedTotalQty = initialBaseQty,
+                stapleLevel = initialStaple,
+                lowStockThreshold = input.lowStockThreshold,
+                nearestExpiry = initial?.expiryDate,
+                usualPackQty = input.usualPackQty,
+                usualPackUnit = input.usualPackUnit,
+                needsReconciliation = false,
+            )
+        }
+    }
+
+    override suspend fun updateIngredient(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        input: UpdateIngredientInput,
+    ): AppResult<Unit> {
+        if (auth.currentUser == null) {
+            return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        }
+        val cleanName = input.name.trim()
+        InventoryValidation.validateLowStockThreshold(input.lowStockThreshold)?.let { return AppResult.Failure(it) }
+
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val snap = ingRef.get()
+            val existing = snap.toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            InventoryValidation.validateUsualPack(input.usualPackQty, input.usualPackUnit, existing.baseUnit)?.let {
+                throw InventoryValidationException(it)
+            }
+            val activeNames = fetchActiveIngredients(householdId).map { it.name }.toSet()
+            InventoryValidation.validateIngredientName(
+                name = cleanName,
+                existingActiveNames = activeNames,
+                excludeNormalized = InventoryValidation.normalizeName(existing.name),
+            )?.let {
+                throw InventoryValidationException(it)
+            }
+
+            val updates = mutableMapOf<String, Any?>(
+                "name" to cleanName,
+                "defaultZone" to input.defaultZone.name,
+                "lowStockThreshold" to (input.lowStockThreshold ?: FieldValue.delete),
+                "usualPackQty" to (input.usualPackQty ?: FieldValue.delete),
+                "usualPackUnit" to (input.usualPackUnit?.name ?: FieldValue.delete),
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            ingRef.update(updates)
+        }
+    }
+
+    override suspend fun setStapleLevel(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        level: StapleLevel,
+    ): AppResult<Unit> {
+        if (auth.currentUser == null) {
+            return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        }
+        return runFirebaseCall {
+            ingredientsRef(householdId).document(ingredientId.value).update(
+                mapOf<String, Any?>(
+                    "stapleLevel" to level.name,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+        }
+    }
+
+    override suspend fun softDeleteIngredient(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+    ): AppResult<Unit> {
+        if (auth.currentUser == null) {
+            return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        }
+        return runFirebaseCall {
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val photoIdsToDelete = activeBatches.flatMap { listOfNotNull(it.barcodePhotoId, it.expiryPhotoId) }.distinct()
+
+            // Chunk writes to stay safely under Firestore's 500-op WriteBatch cap.
+            val batchOps = mutableListOf<Pair<dev.gitlive.firebase.firestore.DocumentReference, Map<String, Any?>?>>()
+            for (b in activeBatches) {
+                batchOps.add(
+                    batchesRef(householdId).document(b.id.value) to mapOf<String, Any?>(
+                        "deletedAt" to FieldValue.serverTimestamp,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+            }
+            for (photoId in photoIdsToDelete) {
+                batchOps.add(photoBlobsRef(householdId).document(photoId.value) to null)
+            }
+            // Mark the ingredient deleted last so partial chunk failures leave it visible for retry.
+            batchOps.add(
+                ingredientsRef(householdId).document(ingredientId.value) to mapOf<String, Any?>(
+                    "deletedAt" to FieldValue.serverTimestamp,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            commitChunked(batchOps)
+        }
+    }
+
+    override suspend fun addBatch(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        input: BatchInput,
+    ): AppResult<StockBatch> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        InventoryValidation.validateBatchQty(input.qty, allowZero = false)?.let { return AppResult.Failure(it) }
+        InventoryValidation.validateUnitCostMinor(input.unitCostMinor)?.let { return AppResult.Failure(it) }
+
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            InventoryValidation.validateUnitCompatible(input.unit, ing.baseUnit)?.let {
+                throw InventoryValidationException(it)
+            }
+
+            val existingBatches = fetchActiveBatches(householdId, ingredientId)
+            val batchRef = batchesRef(householdId).document
+            val batchId = BatchId(batchRef.id)
+            val addedBaseQty = UnitConverter.toBase(Quantity(input.qty, input.unit))
+
+            val newBatch = StockBatch(
+                id = batchId,
+                ingredientId = ingredientId,
+                zone = input.zone,
+                remainingQty = input.qty,
+                unit = input.unit,
+                expiryDate = input.expiryDate,
+                unitCostMinor = input.unitCostMinor,
+                barcodePhotoId = input.barcodePhotoId,
+                expiryPhotoId = input.expiryPhotoId,
+            )
+
+            val allBatches = existingBatches + newBatch
+            val newTotalBase = computeTotalBaseQty(allBatches)
+            val newNearestExpiry = computeNearestExpiry(allBatches)
+
+            val wb = firestore.batch()
+            wb.set(batchRef, buildBatchCreateData(ingredientId, input))
+            wb.set(
+                eventsRef(householdId).document,
+                buildStockEventData(
+                    ingredientId = ingredientId,
+                    batchId = batchId,
+                    type = StockEventType.ADJUST,
+                    deltaQty = addedBaseQty,
+                    unit = ing.baseUnit,
+                    unitCostMinor = input.unitCostMinor,
+                    note = "Added batch",
+                    createdBy = uid,
+                ),
+            )
+            wb.update(
+                ingRef,
+                mapOf<String, Any?>(
+                    "cachedTotalQty" to newTotalBase,
+                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            wb.commit()
+            newBatch
+        }
+    }
+
+    override suspend fun updateBatch(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId,
+        input: BatchInput,
+    ): AppResult<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        InventoryValidation.validateBatchQty(input.qty, allowZero = true)?.let { return AppResult.Failure(it) }
+        InventoryValidation.validateUnitCostMinor(input.unitCostMinor)?.let { return AppResult.Failure(it) }
+
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            InventoryValidation.validateUnitCompatible(input.unit, ing.baseUnit)?.let {
+                throw InventoryValidationException(it)
+            }
+
+            val batches = fetchActiveBatches(householdId, ingredientId)
+            val oldBatch = batches.firstOrNull { it.id == batchId }
+                ?: throw IllegalStateException("NOT_FOUND: batch ${batchId.value}")
+
+            val oldBaseQty = UnitConverter.toBase(Quantity(oldBatch.remainingQty, oldBatch.unit))
+            val newBaseQty = UnitConverter.toBase(Quantity(input.qty, input.unit))
+            val deltaBase = newBaseQty - oldBaseQty
+
+            val updatedBatch = oldBatch.copy(
+                zone = input.zone,
+                remainingQty = input.qty,
+                unit = input.unit,
+                expiryDate = input.expiryDate,
+                unitCostMinor = input.unitCostMinor,
+                barcodePhotoId = input.barcodePhotoId,
+                expiryPhotoId = input.expiryPhotoId,
+            )
+            val nextBatches = batches.map { if (it.id == batchId) updatedBatch else it }
+            val newTotalBase = computeTotalBaseQty(nextBatches)
+            val newNearestExpiry = computeNearestExpiry(nextBatches)
+
+            val wb = firestore.batch()
+            wb.update(
+                batchesRef(householdId).document(batchId.value),
+                mapOf<String, Any?>(
+                    "zone" to input.zone.name,
+                    "remainingQty" to input.qty,
+                    "unit" to input.unit.name,
+                    "expiryDate" to (input.expiryDate?.toString() ?: FieldValue.delete),
+                    "unitCostMinor" to input.unitCostMinor,
+                    "barcodePhotoId" to (input.barcodePhotoId?.value ?: FieldValue.delete),
+                    "expiryPhotoId" to (input.expiryPhotoId?.value ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            if (kotlin.math.abs(deltaBase) > 1e-9) {
+                wb.set(
+                    eventsRef(householdId).document,
+                    buildStockEventData(
+                        ingredientId = ingredientId,
+                        batchId = batchId,
+                        type = StockEventType.ADJUST,
+                        deltaQty = deltaBase,
+                        unit = ing.baseUnit,
+                        unitCostMinor = input.unitCostMinor,
+                        note = "Edited batch",
+                        createdBy = uid,
+                    ),
+                )
+            }
+            wb.update(
+                ingRef,
+                mapOf<String, Any?>(
+                    "cachedTotalQty" to newTotalBase,
+                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            // Delete replaced or removed photo blobs atomically in the same WriteBatch.
+            oldBatch.barcodePhotoId?.takeIf { it != input.barcodePhotoId }?.let { staleId ->
+                wb.delete(photoBlobsRef(householdId).document(staleId.value))
+            }
+            oldBatch.expiryPhotoId?.takeIf { it != input.expiryPhotoId }?.let { staleId ->
+                wb.delete(photoBlobsRef(householdId).document(staleId.value))
+            }
+            wb.commit()
+        }
+    }
+
+    override suspend fun adjustStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId?,
+        signedDeltaQty: Double,
+        unit: UnitType,
+        eventType: StockEventType,
+        note: String?,
+    ): AppResult<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        if (!signedDeltaQty.isFinite() || kotlin.math.abs(signedDeltaQty) <= 1e-9) {
+            return AppResult.Failure(AppError.Validation("Adjustment amount must be non-zero.", field = "deltaQty"))
+        }
+        if ((eventType == StockEventType.WASTE || eventType == StockEventType.COOK) && signedDeltaQty > 0.0) {
+            return AppResult.Failure(
+                AppError.Validation("${eventType.name} adjustments must reduce stock (negative delta).", field = "deltaQty"),
+            )
+        }
+        InventoryValidation.validateNote(note)?.let { return AppResult.Failure(it) }
+
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            InventoryValidation.validateUnitCompatible(unit, ing.baseUnit)?.let {
+                throw InventoryValidationException(it)
+            }
+
+            val deltaBase = UnitConverter.toBase(Quantity(signedDeltaQty, unit))
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val wb = firestore.batch()
+            var needsReconciliation = ing.needsReconciliation
+            var updatedBatches = activeBatches
+
+            if (deltaBase > 0.0) {
+                val target = if (batchId != null) {
+                    activeBatches.firstOrNull { it.id == batchId }
+                        ?: throw IllegalStateException("NOT_FOUND: batch ${batchId.value}")
+                } else {
+                    // Quick '+' adds to the newest/latest-expiring batch (or creates one if none exist).
+                    activeBatches.lastOrNull()
+                }
+                if (target != null) {
+                    val addInBatchUnit = UnitConverter.convert(deltaBase, ing.baseUnit, target.unit)
+                    val newRemaining = (target.remainingQty + addInBatchUnit).coerceAtLeast(0.0)
+                    wb.update(
+                        batchesRef(householdId).document(target.id.value),
+                        mapOf<String, Any?>(
+                            "remainingQty" to newRemaining,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    )
+                    wb.set(
+                        eventsRef(householdId).document,
+                        buildStockEventData(
+                            ingredientId = ingredientId,
+                            batchId = target.id,
+                            type = eventType,
+                            deltaQty = deltaBase,
+                            unit = ing.baseUnit,
+                            unitCostMinor = target.unitCostMinor,
+                            note = note,
+                            createdBy = uid,
+                        ),
+                    )
+                    updatedBatches = activeBatches.map {
+                        if (it.id == target.id) it.copy(remainingQty = newRemaining) else it
+                    }
+                } else {
+                    val newBatchRef = batchesRef(householdId).document
+                    val input = BatchInput(
+                        zone = ing.defaultZone,
+                        qty = UnitConverter.convert(deltaBase, ing.baseUnit, ing.baseUnit),
+                        unit = ing.baseUnit,
+                    )
+                    wb.set(newBatchRef, buildBatchCreateData(ingredientId, input))
+                    wb.set(
+                        eventsRef(householdId).document,
+                        buildStockEventData(
+                            ingredientId = ingredientId,
+                            batchId = BatchId(newBatchRef.id),
+                            type = eventType,
+                            deltaQty = deltaBase,
+                            unit = ing.baseUnit,
+                            unitCostMinor = 0L,
+                            note = note,
+                            createdBy = uid,
+                        ),
+                    )
+                    updatedBatches = activeBatches + StockBatch(
+                        id = BatchId(newBatchRef.id),
+                        ingredientId = ingredientId,
+                        zone = ing.defaultZone,
+                        remainingQty = input.qty,
+                        unit = ing.baseUnit,
+                    )
+                }
+            } else {
+                val deductBase = -deltaBase
+                val candidates = if (batchId != null) {
+                    activeBatches.filter { it.id == batchId }
+                } else {
+                    activeBatches
+                }
+                val plan = computeFefo(candidates, deductBase)
+                val stepById = plan.steps.associateBy { it.batch.id }
+
+                for (step in plan.steps) {
+                    val newRemaining = (step.batch.remainingQty - step.deductQty).coerceAtLeast(0.0)
+                    wb.update(
+                        batchesRef(householdId).document(step.batch.id.value),
+                        mapOf<String, Any?>(
+                            "remainingQty" to newRemaining,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    )
+                    wb.set(
+                        eventsRef(householdId).document,
+                        buildStockEventData(
+                            ingredientId = ingredientId,
+                            batchId = step.batch.id,
+                            type = eventType,
+                            deltaQty = -step.deductBaseQty,
+                            unit = ing.baseUnit,
+                            unitCostMinor = step.batch.unitCostMinor,
+                            note = note,
+                            createdBy = uid,
+                        ),
+                    )
+                }
+                if (plan.needsReconciliation) {
+                    needsReconciliation = true
+                    wb.set(
+                        eventsRef(householdId).document,
+                        buildStockEventData(
+                            ingredientId = ingredientId,
+                            batchId = batchId,
+                            type = eventType,
+                            deltaQty = -plan.remainingShortfallBaseQty,
+                            unit = ing.baseUnit,
+                            unitCostMinor = 0L,
+                            note = note?.let { "$it (shortfall)" } ?: "Shortfall needs check",
+                            createdBy = uid,
+                        ),
+                    )
+                }
+                updatedBatches = activeBatches.map { b ->
+                    val step = stepById[b.id]
+                    if (step != null) b.copy(remainingQty = (b.remainingQty - step.deductQty).coerceAtLeast(0.0)) else b
+                }
+            }
+
+            val newTotalBase = computeTotalBaseQty(updatedBatches)
+            val newNearestExpiry = computeNearestExpiry(updatedBatches)
+            wb.update(
+                ingRef,
+                mapOf<String, Any?>(
+                    "cachedTotalQty" to newTotalBase,
+                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
+                    "needsReconciliation" to needsReconciliation,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            wb.commit()
+        }
+    }
+
+    override suspend fun reconcileStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        confirmedTotalBaseQty: Double,
+    ): AppResult<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        InventoryValidation.validateBatchQty(confirmedTotalBaseQty, allowZero = true)?.let {
+            return AppResult.Failure(it)
+        }
+
+        return runFirebaseCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val currentTotalBase = computeTotalBaseQty(activeBatches)
+            val deltaBase = confirmedTotalBaseQty - currentTotalBase
+            val wb = firestore.batch()
+            var nextBatches = activeBatches
+
+            if (deltaBase < -1e-9) {
+                val plan = computeFefo(activeBatches, -deltaBase)
+                val stepById = plan.steps.associateBy { it.batch.id }
+                for (step in plan.steps) {
+                    val newRemaining = (step.batch.remainingQty - step.deductQty).coerceAtLeast(0.0)
+                    wb.update(
+                        batchesRef(householdId).document(step.batch.id.value),
+                        mapOf<String, Any?>(
+                            "remainingQty" to newRemaining,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    )
+                }
+                nextBatches = activeBatches.map { b ->
+                    val step = stepById[b.id]
+                    if (step != null) b.copy(remainingQty = (b.remainingQty - step.deductQty).coerceAtLeast(0.0)) else b
+                }
+            } else if (deltaBase > 1e-9) {
+                val target = activeBatches.lastOrNull()
+                if (target != null) {
+                    val addInUnit = UnitConverter.convert(deltaBase, ing.baseUnit, target.unit)
+                    val newRemaining = (target.remainingQty + addInUnit).coerceAtLeast(0.0)
+                    wb.update(
+                        batchesRef(householdId).document(target.id.value),
+                        mapOf<String, Any?>(
+                            "remainingQty" to newRemaining,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    )
+                    nextBatches = activeBatches.map {
+                        if (it.id == target.id) it.copy(remainingQty = newRemaining) else it
+                    }
+                } else {
+                    val newBatchRef = batchesRef(householdId).document
+                    val input = BatchInput(
+                        zone = ing.defaultZone,
+                        qty = confirmedTotalBaseQty,
+                        unit = ing.baseUnit,
+                    )
+                    wb.set(newBatchRef, buildBatchCreateData(ingredientId, input))
+                    nextBatches = listOf(
+                        StockBatch(
+                            id = BatchId(newBatchRef.id),
+                            ingredientId = ingredientId,
+                            zone = ing.defaultZone,
+                            remainingQty = confirmedTotalBaseQty,
+                            unit = ing.baseUnit,
+                        ),
+                    )
+                }
+            }
+
+            if (kotlin.math.abs(deltaBase) > 1e-9) {
+                wb.set(
+                    eventsRef(householdId).document,
+                    buildStockEventData(
+                        ingredientId = ingredientId,
+                        batchId = null,
+                        type = StockEventType.ADJUST,
+                        deltaQty = deltaBase,
+                        unit = ing.baseUnit,
+                        unitCostMinor = 0L,
+                        note = "Reconciled stock",
+                        createdBy = uid,
+                    ),
+                )
+            }
+
+            wb.update(
+                ingRef,
+                mapOf<String, Any?>(
+                    "cachedTotalQty" to computeTotalBaseQty(nextBatches),
+                    "nearestExpiry" to (computeNearestExpiry(nextBatches)?.toString() ?: FieldValue.delete),
+                    "needsReconciliation" to false,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            wb.commit()
+        }
+    }
+
+    override suspend fun deleteBatch(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId,
+    ): AppResult<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        return runFirebaseCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val target = activeBatches.firstOrNull { it.id == batchId } ?: return@runFirebaseCall
+            val remainingBatches = activeBatches.filterNot { it.id == batchId }
+            val removedBase = UnitConverter.toBase(Quantity(target.remainingQty, target.unit))
+
+            val wb = firestore.batch()
+            wb.update(
+                batchesRef(householdId).document(batchId.value),
+                mapOf<String, Any?>(
+                    "remainingQty" to 0.0,
+                    "deletedAt" to FieldValue.serverTimestamp,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            if (removedBase > 1e-9) {
+                wb.set(
+                    eventsRef(householdId).document,
+                    buildStockEventData(
+                        ingredientId = ingredientId,
+                        batchId = batchId,
+                        type = StockEventType.ADJUST,
+                        deltaQty = -removedBase,
+                        unit = ing.baseUnit,
+                        unitCostMinor = target.unitCostMinor,
+                        note = "Deleted batch",
+                        createdBy = uid,
+                    ),
+                )
+            }
+            wb.update(
+                ingRef,
+                mapOf<String, Any?>(
+                    "cachedTotalQty" to computeTotalBaseQty(remainingBatches),
+                    "nearestExpiry" to (computeNearestExpiry(remainingBatches)?.toString() ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            target.barcodePhotoId?.let { wb.delete(photoBlobsRef(householdId).document(it.value)) }
+            target.expiryPhotoId?.let { wb.delete(photoBlobsRef(householdId).document(it.value)) }
+            wb.commit()
+        }
+    }
+
+    private fun photoBlobsRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("photoBlobs")
+
+    private suspend fun commitChunked(
+        updatesOrDeletes: List<Pair<dev.gitlive.firebase.firestore.DocumentReference, Map<String, Any?>?>>,
+        chunkSize: Int = 450,
+    ) {
+        for (chunk in updatesOrDeletes.chunked(chunkSize)) {
+            val wb = firestore.batch()
+            for ((ref, payload) in chunk) {
+                if (payload == null) wb.delete(ref) else wb.update(ref, payload)
+            }
+            wb.commit()
+        }
+    }
+
+    private fun ingredientsRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("ingredients")
+
+    private fun batchesRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("stockBatches")
+
+    private fun eventsRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("stockEvents")
+
+    private suspend fun fetchActiveIngredients(householdId: HouseholdId): List<Ingredient> =
+        ingredientsRef(householdId).get().documents.mapNotNull { it.toActiveIngredientOrNull() }
+
+    private suspend fun fetchActiveBatches(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+    ): List<StockBatch> =
+        batchesRef(householdId)
+            .where { "ingredientId" equalTo ingredientId.value }
+            .get()
+            .documents
+            .mapNotNull { it.toActiveBatchOrNull() }
+            .sortedWith(compareBy(nullsLast()) { it.expiryDate })
+
+    private suspend fun bestEffortDeletePhoto(householdId: HouseholdId, photoId: PhotoId) {
+        try {
+            photoStorage.deletePhoto(householdId, photoId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Blob may already be deleted or offline; don't block inventory mutation.
+        }
+    }
+
+    private fun buildBatchCreateData(ingredientId: IngredientId, input: BatchInput): Map<String, Any> {
+        val data = mutableMapOf<String, Any>(
+            "ingredientId" to ingredientId.value,
+            "zone" to input.zone.name,
+            "remainingQty" to input.qty,
+            "initialQty" to input.qty,
+            "unit" to input.unit.name,
+            "unitCostMinor" to input.unitCostMinor,
+            "createdAt" to FieldValue.serverTimestamp,
+            "updatedAt" to FieldValue.serverTimestamp,
+        )
+        input.expiryDate?.let { data["expiryDate"] = it.toString() }
+        input.barcodePhotoId?.let { data["barcodePhotoId"] = it.value }
+        input.expiryPhotoId?.let { data["expiryPhotoId"] = it.value }
+        return data
+    }
+
+    private fun buildStockEventData(
+        ingredientId: IngredientId,
+        batchId: BatchId?,
+        type: StockEventType,
+        deltaQty: Double,
+        unit: UnitType,
+        unitCostMinor: Long,
+        note: String?,
+        createdBy: String,
+    ): Map<String, Any> {
+        val data = mutableMapOf<String, Any>(
+            "ingredientId" to ingredientId.value,
+            "type" to type.name,
+            "deltaQty" to deltaQty,
+            "unit" to unit.name,
+            "unitCostMinor" to unitCostMinor.coerceAtLeast(0L),
+            "createdBy" to createdBy,
+            "createdAt" to FieldValue.serverTimestamp,
+        )
+        batchId?.let { data["batchId"] = it.value }
+        note?.trim()?.takeIf { it.isNotEmpty() }?.let { data["note"] = it.take(300) }
+        return data
+    }
+
+    private fun computeTotalBaseQty(batches: List<StockBatch>): Double =
+        batches
+            .filter { it.remainingQty > 0.0 && it.remainingQty.isFinite() }
+            .sumOf { UnitConverter.toBase(Quantity(it.remainingQty, it.unit)) }
+            .coerceAtLeast(0.0)
+
+    private fun computeNearestExpiry(batches: List<StockBatch>): LocalDate? =
+        batches
+            .filter { it.remainingQty > 0.0 && it.expiryDate != null }
+            .mapNotNull { it.expiryDate }
+            .minOrNull()
+
+    private fun DocumentSnapshot.toActiveIngredientOrNull(): Ingredient? {
+        if (!exists) return null
+        if (getOrNull<Timestamp>("deletedAt") != null) return null
+        val name = getOrNull<String>("name")?.takeIf { it.isNotBlank() } ?: return null
+        val zone = getOrNull<String>("defaultZone")
+            ?.let { raw -> StorageZone.entries.firstOrNull { it.name == raw } }
+            ?: StorageZone.FRIDGE
+        val mode = getOrNull<String>("trackingMode")
+            ?.let { raw -> TrackingMode.entries.firstOrNull { it.name == raw } }
+            ?: TrackingMode.EXACT
+        val baseUnit = parseUnitType(getOrNull<String>("baseUnit")) ?: UnitType.GRAM
+        val stapleLevel = getOrNull<String>("stapleLevel")
+            ?.let { raw -> StapleLevel.entries.firstOrNull { it.name == raw } }
+        val cachedTotal = getOrNull<Double>("cachedTotalQty")?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val lowThreshold = getOrNull<Double>("lowStockThreshold")?.takeIf { it.isFinite() && it >= 0.0 }
+        val nearestExpiry = parseOptionalDate(this, "nearestExpiry")
+        val packQty = getOrNull<Double>("usualPackQty")?.takeIf { it.isFinite() && it > 0.0 }
+        val packUnit = parseUnitType(getOrNull<String>("usualPackUnit"))
+        val bestStoreId = getOrNull<String>("bestKnownStoreId")?.takeIf { it.isNotBlank() }?.let(::StoreId)
+        val bestPrice = getOrNull<Long>("bestKnownUnitPriceMinor")?.takeIf { it >= 0L }
+        val latestPrice = getOrNull<Long>("latestUnitPriceMinor")?.takeIf { it >= 0L }
+        val needsRecon = getOrNull<Boolean>("needsReconciliation") ?: false
+
+        return Ingredient(
+            id = IngredientId(id),
+            name = name,
+            defaultZone = zone,
+            trackingMode = mode,
+            baseUnit = baseUnit.baseUnit,
+            cachedTotalQty = cachedTotal,
+            stapleLevel = stapleLevel,
+            lowStockThreshold = lowThreshold,
+            nearestExpiry = nearestExpiry,
+            bestKnownStoreId = bestStoreId,
+            bestKnownUnitPriceMinor = bestPrice,
+            latestUnitPriceMinor = latestPrice,
+            usualPackQty = packQty,
+            usualPackUnit = packUnit,
+            needsReconciliation = needsRecon,
+        )
+    }
+
+    private fun DocumentSnapshot.toActiveBatchOrNull(): StockBatch? {
+        if (!exists) return null
+        if (getOrNull<Timestamp>("deletedAt") != null) return null
+        val ingIdRaw = getOrNull<String>("ingredientId")?.takeIf { it.isNotBlank() } ?: return null
+        val zone = getOrNull<String>("zone")
+            ?.let { raw -> StorageZone.entries.firstOrNull { it.name == raw } }
+            ?: StorageZone.FRIDGE
+        val remaining = getOrNull<Double>("remainingQty")?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val unit = parseUnitType(getOrNull<String>("unit")) ?: UnitType.GRAM
+        val expiry = parseOptionalDate(this, "expiryDate")
+        val cost = getOrNull<Long>("unitCostMinor")?.takeIf { it >= 0L } ?: 0L
+        val barcodeId = getOrNull<String>("barcodePhotoId")?.takeIf { it.isNotBlank() }?.let(::PhotoId)
+        val expiryPhotoId = getOrNull<String>("expiryPhotoId")?.takeIf { it.isNotBlank() }?.let(::PhotoId)
+
+        return StockBatch(
+            id = BatchId(id),
+            ingredientId = IngredientId(ingIdRaw),
+            zone = zone,
+            remainingQty = remaining,
+            unit = unit,
+            expiryDate = expiry,
+            unitCostMinor = cost,
+            barcodePhotoId = barcodeId,
+            expiryPhotoId = expiryPhotoId,
+        )
+    }
+
+    private fun parseUnitType(raw: String?): UnitType? =
+        raw?.let { r -> UnitType.entries.firstOrNull { it.name == r || it.label.equals(r, ignoreCase = true) } }
+
+    private fun parseOptionalDate(snapshot: DocumentSnapshot, field: String): LocalDate? {
+        val raw = try {
+            snapshot.getOrNull<String>(field)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return try {
+            LocalDate.parse(raw.take(10))
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

@@ -7,15 +7,22 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.math.max
 
 @Composable
@@ -27,8 +34,9 @@ actual fun rememberPhotoPickerLauncher(
     val scope = rememberCoroutineScope()
     val latestOnSelected by rememberUpdatedState(onPhotoSelected)
     val latestOnError by rememberUpdatedState(onError)
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val picker = rememberLauncherForActivityResult(
+    val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -47,12 +55,70 @@ actual fun rememberPhotoPickerLauncher(
             }
         }
     }
-    return remember(picker) {
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val path = pendingCameraPath
+        pendingCameraPath = null
+        if (path == null) return@rememberLauncherForActivityResult
+        val file = File(path)
+        if (!success) {
+            try {
+                file.delete()
+            } catch (_: Exception) {
+                // Best-effort temp cleanup.
+            }
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            try {
+                val compressed = withContext(Dispatchers.IO) {
+                    val raw = file.readBytes()
+                    compressToJpeg(raw)
+                }
+                latestOnSelected(compressed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                latestOnError(e.message ?: "Failed to process camera photo")
+            } finally {
+                withContext(Dispatchers.IO) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    return remember(context, galleryPicker, cameraLauncher) {
         object : PhotoPickerLauncher {
             override fun launchGallery() {
-                picker.launch(
+                galleryPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                 )
+            }
+
+            override fun launchCamera() {
+                var tempFile: File? = null
+                try {
+                    val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+                    tempFile = File.createTempFile("semi_photo_", ".jpg", dir)
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        tempFile,
+                    )
+                    pendingCameraPath = tempFile.absolutePath
+                    cameraLauncher.launch(uri)
+                } catch (e: Exception) {
+                    pendingCameraPath = null
+                    try {
+                        tempFile?.delete()
+                    } catch (_: Exception) {
+                        // Best-effort temp cleanup.
+                    }
+                    latestOnError(e.message ?: "Camera is unavailable on this device")
+                }
             }
         }
     }
@@ -114,5 +180,14 @@ actual suspend fun compressToJpeg(
         )
     } finally {
         working.recycle()
+    }
+}
+
+actual fun decodeImageBitmap(bytes: ByteArray): ImageBitmap? {
+    if (bytes.isEmpty()) return null
+    return try {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    } catch (_: Exception) {
+        null
     }
 }

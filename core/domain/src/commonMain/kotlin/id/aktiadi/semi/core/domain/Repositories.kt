@@ -8,6 +8,7 @@ import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.Purchase
@@ -16,10 +17,17 @@ import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.ShoppingItemId
 import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.ShoppingListItem
+import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
+import id.aktiadi.semi.core.model.StockEventType
+import id.aktiadi.semi.core.model.StorageZone
+import id.aktiadi.semi.core.model.TrackingMode
+import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.UserId
 import id.aktiadi.semi.core.model.UserProfile
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.datetime.LocalDate
 
 interface AuthRepository {
     val currentUserId: Flow<UserId?>
@@ -56,11 +64,90 @@ interface HouseholdRepository {
     suspend fun deleteHousehold(householdId: HouseholdId): AppResult<Unit>
 }
 
+data class BatchInput(
+    val zone: StorageZone,
+    val qty: Double,
+    val unit: UnitType,
+    val expiryDate: LocalDate? = null,
+    val unitCostMinor: Long = 0L,
+    val barcodePhotoId: PhotoId? = null,
+    val expiryPhotoId: PhotoId? = null,
+)
+
+data class CreateIngredientInput(
+    val name: String,
+    val defaultZone: StorageZone,
+    val trackingMode: TrackingMode,
+    val baseUnit: UnitType,
+    val stapleLevel: StapleLevel? = null,
+    val lowStockThreshold: Double? = null,
+    val usualPackQty: Double? = null,
+    val usualPackUnit: UnitType? = null,
+    val initialBatch: BatchInput? = null,
+)
+
+data class UpdateIngredientInput(
+    val name: String,
+    val defaultZone: StorageZone,
+    val lowStockThreshold: Double? = null,
+    val usualPackQty: Double? = null,
+    val usualPackUnit: UnitType? = null,
+)
+
 interface InventoryRepository {
     fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>>
     fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>>
-    suspend fun upsertIngredient(householdId: HouseholdId, ingredient: Ingredient): AppResult<Unit>
-    suspend fun adjustStock(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId?, deltaQty: Double): AppResult<Unit>
+    suspend fun createIngredient(householdId: HouseholdId, input: CreateIngredientInput): AppResult<Ingredient>
+    suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput): AppResult<Unit>
+    suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit>
+    suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit>
+    suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch>
+    suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput): AppResult<Unit>
+    suspend fun adjustStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId?,
+        signedDeltaQty: Double,
+        unit: UnitType,
+        eventType: StockEventType = StockEventType.ADJUST,
+        note: String? = null,
+    ): AppResult<Unit>
+    suspend fun reconcileStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        confirmedTotalBaseQty: Double,
+    ): AppResult<Unit>
+    suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit>
+}
+
+object NoOpInventoryRepository : InventoryRepository {
+    override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = flowOf(emptyList())
+    override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> = flowOf(emptyList())
+    override suspend fun createIngredient(householdId: HouseholdId, input: CreateIngredientInput): AppResult<Ingredient> =
+        AppResult.Failure(AppError.Unknown("InventoryRepository not configured"))
+    override suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch> =
+        AppResult.Failure(AppError.Unknown("InventoryRepository not configured"))
+    override suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun adjustStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId?,
+        signedDeltaQty: Double,
+        unit: UnitType,
+        eventType: StockEventType,
+        note: String?,
+    ): AppResult<Unit> = AppResult.Success(Unit)
+    override suspend fun reconcileStock(householdId: HouseholdId, ingredientId: IngredientId, confirmedTotalBaseQty: Double): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit> =
+        AppResult.Success(Unit)
 }
 
 interface PurchaseRepository {

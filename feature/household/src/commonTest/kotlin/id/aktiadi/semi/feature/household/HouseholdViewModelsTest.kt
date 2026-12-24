@@ -339,4 +339,38 @@ class HouseholdViewModelsTest {
             }
         })
     }
+
+    @Test
+    fun homeViewModelComputesLiveExpiringSoonCount() = runTest(testDispatcher) {
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        households.householdsFlow.value = listOf(Household(HouseholdId("h1"), "Kitchen", "JPY", memberIds = listOf("u1")))
+        val today = id.aktiadi.semi.core.model.todayLocalDate()
+        val invFlow = MutableStateFlow(
+            listOf(
+                id.aktiadi.semi.core.model.Ingredient(
+                    id = id.aktiadi.semi.core.model.IngredientId("i1"),
+                    name = "Milk",
+                    defaultZone = id.aktiadi.semi.core.model.StorageZone.FRIDGE,
+                    trackingMode = id.aktiadi.semi.core.model.TrackingMode.EXACT,
+                    baseUnit = id.aktiadi.semi.core.model.UnitType.MILLILITER,
+                    nearestExpiry = today,
+                ),
+                id.aktiadi.semi.core.model.Ingredient(
+                    id = id.aktiadi.semi.core.model.IngredientId("i2"),
+                    name = "Rice",
+                    defaultZone = id.aktiadi.semi.core.model.StorageZone.PANTRY,
+                    trackingMode = id.aktiadi.semi.core.model.TrackingMode.EXACT,
+                    baseUnit = id.aktiadi.semi.core.model.UnitType.GRAM,
+                    nearestExpiry = kotlinx.datetime.LocalDate(today.year + 1, 1, 1),
+                ),
+            ),
+        )
+        val fakeInv = object : id.aktiadi.semi.core.domain.InventoryRepository by id.aktiadi.semi.core.domain.NoOpInventoryRepository {
+            override fun observeIngredients(householdId: HouseholdId): Flow<List<id.aktiadi.semi.core.model.Ingredient>> = invFlow
+        }
+        val vm = HomeViewModel(session, households, inventoryRepository = fakeInv)
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.expiringSoonCount)
+    }
 }
