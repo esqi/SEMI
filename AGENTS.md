@@ -18,3 +18,6 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 
 ## 4. Machine-Readable Knowledge Base
 - Start from `llms.txt` and `docs/kb/manifest.json` (`docs/kb/module-map.md`, `docs/kb/gotchas.md`) before modifying Gradle config, Firebase code, or module boundaries.
+
+## 5. Git Workflow
+- Maintain a linear git history: avoid merge commits whenever possible. Use **Rebase and merge** (or squash PR commits first, then rebase-and-merge) and pull with `--ff-only` or `--rebase`.
