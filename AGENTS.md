@@ -15,3 +15,6 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 ## 3. Security Rules & Architecture Boundaries
 - Always delegate `firestore.rules` edits to `firestore-rules-author` and validate with `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive`.
 - Follow the phased MVP scope in `docs/design-doc.md` (`:core:model`, `:core:domain`, `:core:data-firebase`, `:feature:*`) and keep `:feature:finance` decoupled from `:feature:inventory`.
+
+## 4. Machine-Readable Knowledge Base
+- Start from `llms.txt` and `docs/kb/manifest.json` (`docs/kb/module-map.md`, `docs/kb/gotchas.md`) before modifying Gradle config, Firebase code, or module boundaries.

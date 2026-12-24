@@ -1,0 +1,195 @@
+# SEMI — Engineering Knowledge Base & Runbook
+
+> **Audience:** Contributors & maintainers building SEMI on Android, iOS, and Firebase (Spark Free Plan)  
+> **Last Updated:** 2026-12-24  
+> **Related:** [System Design & Architecture (`docs/design-doc.md`)](design-doc.md) · [Shared Idea Board (`docs/ideas.md`)](ideas.md)  
+> **Machine-Readable Index:** [`llms.txt`](../llms.txt) · [`docs/kb/manifest.json`](kb/manifest.json) · [`docs/kb/module-map.md`](kb/module-map.md) · [`docs/kb/gotchas.md`](kb/gotchas.md)
+
+This document captures the verified toolchain, platform gotchas, Firebase Spark patterns, engineering standards, and everyday commands learned while scaffolding and hardening SEMI.
+
+---
+
+## 1. Local Toolchain & Environment
+
+| Tool | Requirement / Verified Version | Notes |
+| :--- | :--- | :--- |
+| **JDK** | OpenJDK **21** (ARM64 on Apple Silicon) | Avoid legacy x86 JDKs on Apple Silicon Macs. Ensure `JAVA_HOME` points to JDK 21 (e.g., `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home`). |
+| **Android SDK** | `compileSdk 37.2`, `minSdk 26`, `targetSdk 35` | Compose Multiplatform `1.13.0` requires `compileSdk >= 37.1`; SEMI pins `37.2` in `gradle/libs.versions.toml`. |
+| **Gradle Wrapper** | **9.9.4** | Always invoke `./gradlew`. |
+| **Firebase CLI** | `npx -y firebase-tools@latest` | Prefer `npx` over a global install to avoid stale versions. Use `--non-interactive` in scripts/CI. |
+| **Xcode (iOS)** | **Xcode 15+** (full app) | Full iOS app signing/running requires Xcode.app. Kotlin/Native compilation (`:composeApp:compileKotlinIosSimulatorArm64`) works with Apple Command Line Tools alone. |
+
+---
+
+## 2. Verified Dependency Stack (Dec 2026)
+
+Managed centrally in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml):
+
+| Component | Version |
+| :--- | :--- |
+| **Gradle** | `9.9.4` |
+| **Android Gradle Plugin (AGP)** | `9.5.3` |
+| **Google Services Plugin** | `4.6.0` |
+| **Kotlin** | `2.5.0` |
+| **Compose Multiplatform** | `1.13.0` (`material-icons-core` `1.7.3`) |
+| **GitLive Firebase KMP** | `3.0.0` (Auth + Firestore only) |
+| **Koin BOM** | `4.2.2` |
+| **JetBrains Navigation Compose** | `2.10.0` |
+| **JetBrains Lifecycle** | `2.11.0` |
+| **AndroidX Core KTX / Activity Compose** | `1.20.0` / `1.13.1` |
+| **kotlinx-coroutines** | `1.11.0` |
+| **kotlinx-serialization-json** | `1.13.0` |
+| **kotlinx-datetime** | `0.9.1` |
+
+---
+
+## 3. AGP 9.x & KMP Architecture Gotchas
+
+### 3.1 Split `:androidApp` from `:composeApp`
+AGP 9.0+ forbids applying `com.android.application` and `org.jetbrains.kotlin.multiplatform` in the same Gradle module.
+- **Solution:** Keep `:androidApp` as a thin Android-only module (`com.android.application`) containing `SemiApplication`, `MainActivity`, manifest, and `google-services.json`, depending on `:composeApp` (`com.android.kotlin.multiplatform.library`).
+
+### 3.2 `compileSdk 37.2` Minor API Syntax
+Compose Multiplatform `1.13.0` triggers `checkDebugAarMetadata` failures on `compileSdk < 37.1`. In AGP 9.5+, configure the minor API level with:
+```kotlin
+compileSdk {
+    version = release(37) { minorApiLevel = 2 }
+}
+```
+The values `android-compileSdk = "37"` and `android-compileSdkMinor = "2"` live in `gradle/libs.versions.toml` and are shared by `build-logic/`.
+
+### 3.3 Convention Plugins (`build-logic/`)
+All library and feature modules share three convention plugins to prevent Gradle boilerplate drift:
+- `semi.kmp.library` — KMP targets (Android library + `iosArm64` / `iosSimulatorArm64`), `commonTest` setup.
+- `semi.kmp.compose` — extends `semi.kmp.library` with Compose Multiplatform & compiler plugins.
+- `semi.kmp.feature` — extends `semi.kmp.compose` with `:core:model`, `:core:domain`, `:core:ui`, Koin, Navigation, and Lifecycle dependencies.
+
+### 3.4 Koin Initialization Lifecycle
+- **Never** call `startKoin { ... }` inside a `@Composable` function — recomposition or activity recreation causes duplicate Koin startup crashes.
+- Initialize Koin once in platform entry points:
+  - **Android:** `SemiApplication.onCreate()` (`androidApp/src/main/kotlin/id/aktiadi/semi/SemiApplication.kt`), invoking `SemiAndroidBootstrap`.
+  - **iOS:** `initSemiIos()` called from `iOSApp.swift` before presenting `MainViewController`.
+
+---
+
+## 4. Firebase Spark Plan & GitLive `3.0.0` Patterns
+
+### 4.1 Spark-Free Architecture (Auth + Firestore Only)
+- SEMI targets the **free Firebase Spark plan**. Do **not** add Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) without explicit approval.
+- Phase 1 photos (receipts, barcodes, expiry labels) are compressed to **`<= 150 KB` JPEG/WebP** (downscaled to `<= 1600 px` on `Dispatchers.Default`, with Android `Bitmap.recycle()` cleanup) and stored in `households/{householdId}/photoBlobs/{photoId}` behind the `:core:domain` `PhotoStorage` interface. Blobs are fetched **lazily on tap**, never inside list listeners.
+
+### 4.2 Persisting Firestore `bytes` via Native `Blob` (GitLive `3.0.0` Gotcha)
+Passing a `ByteArray` inside a Kotlin `Map` to GitLive `DocumentReference.set()` serializes it as a Firestore array/list, which fails `firestore.rules` `data.data is bytes`.
+- **Solution:** Use the `expect/actual` adapter in `NativePhotoBlobStore`:
+  - **Android (`NativePhotoBlobStore.android.kt`):** `docRef.compat.set(payload)` with `com.google.firebase.firestore.Blob.fromBytes(bytes)` and read back with `snapshot.getBlob("data")?.toBytes()`.
+  - **iOS (`NativePhotoBlobStore.ios.kt`):** `docRef.compat.setData(payload)` (via `com.google.firebase.serialization.setData`, avoiding the deprecated `set` overload) with `Blob.fromBytes(bytes)` and read back with `snapshot.getBlob("data")?.toBytes()`.
+  - Both bridge callbacks with `suspendCancellableCoroutine` and check `cont.isActive` before resuming.
+
+### 4.3 Coroutine Cancellation Safety in `runFirebaseCall`
+Always rethrow `CancellationException` before mapping exceptions to `AppError`:
+```kotlin
+internal suspend fun <T> runFirebaseCall(block: suspend () -> T): AppResult<T> = try {
+    AppResult.Success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    AppResult.Failure(e.toAppError())
+}
+```
+Swallowing `CancellationException` breaks structured concurrency when screens or `flatMapLatest` household listeners are cancelled.
+
+### 4.4 Thread-Safe Initialization & Debug Emulator Auto-Connect
+`FirebaseInitializer.configureIfNeeded()` guards one-time setup with a `@Volatile` flag + platform `withInitLock { ... }`.
+- In debug builds (`FirebaseEnvironment.isDebugBuild`), it automatically attaches:
+  - **Auth Emulator:** port `9099`
+  - **Firestore Emulator:** port `8080`
+  - **Host:** `10.0.2.2` (Android emulator) / `127.0.0.1` (iOS simulator)
+- Emulator configuration errors **fail loudly** in debug rather than silently falling back to live production Firestore.
+
+### 4.5 Firestore Security Rules Validation
+Always validate `firestore.rules` with a dry-run before deploying:
+```bash
+npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive
+```
+Security rules enforce `memberIds` isolation, role boundaries (`OWNER` / `MEMBER` / `VIEWER`), `preparedMeals` bounds, and `photoBlobs` immutability + size/MIME limits (`<= 160 KB`, `image/jpeg` or `image/webp`).
+
+---
+
+## 5. iOS SPM & Xcode Notes
+
+- `iosApp/iosApp.xcodeproj/project.pbxproj` uses **Swift Package Manager (SPM)** for `firebase-ios-sdk` (`FirebaseAuth` and `FirebaseFirestore`) targeting **iOS 15.0+**. No CocoaPods required.
+- **`ENABLE_USER_SCRIPT_SANDBOXING = NO`** is required in Xcode build settings so the Gradle `embedAndSignAppleFrameworkForXcode` Run Script phase can read/write framework outputs.
+- Always open `iosApp/iosApp.xcodeproj` in Xcode on macOS to resolve SPM packages and add your local git-ignored `iosApp/iosApp/GoogleService-Info.plist` (already referenced as a build resource).
+
+---
+
+## 6. Domain & UI Engineering Standards
+
+- **Strict MVI (`:core:ui`):** Every feature screen uses `MviViewModel<State, Intent, Effect>` with `StateFlow<UiState>`, sealed `UiIntent`, pure `Reducer`, and `Channel<UiEffect>`.
+- **Lifecycle-aware collection:** Use `collectAsStateWithLifecycle()` in Compose UI instead of `collectAsState()`.
+- **Android ActivityResult callbacks:** Capture latest lambdas via `rememberUpdatedState` inside `PhotoBridge.android.kt` so callbacks never invoke stale references after recomposition.
+- **Icons & Backup:** Prefer `Icons.AutoMirrored.Filled.List` for RTL readiness; keep `android:allowBackup="false"` in `AndroidManifest.xml` so auth/household data is not unexpectedly restored via cloud backup.
+- **Money & Currency (`:core:model`):** Store amounts as `Long` minor units paired with ISO-4217 `CurrencySpec`. Format magnitudes with `ULong` conversion so `Long.MIN_VALUE` never overflows `abs()`.
+- **Inventory & Recipe Math (`:core:domain`):**
+  - `ComputeFefoDeductionUseCase` converts quantities into the ingredient's base unit and sorts dated batches before undated batches.
+  - `CalculateRecipeMatchUseCase` aggregates duplicate ingredient rows in a recipe and flags incompatible `UnitFamily` mismatches instead of silently ignoring them.
+  - `PackSizeCalculator` guards against `NaN`, non-positive pack sizes, floating-point epsilon edge cases, and mismatched `baseUnit` values.
+  - `FoodSafetyGuidelines` accepts `FRIDGE` and `FREEZER` only (rejects `PANTRY` for cooked leftovers).
+  - `NutritionEvaluator` returns nullable `GglBadge?` (`null` when 0 ingredients carry nutrition data) so empty estimates are never falsely displayed as green/safe.
+
+---
+
+## 7. Public Repository Hygiene Checklist
+
+Never commit any of the following files or values:
+- `.firebaserc` (commit `.firebaserc.example` instead)
+- `androidApp/google-services.json`
+- `iosApp/iosApp/GoogleService-Info.plist`
+- `local.properties`, `.env*`
+- Personal Firebase project IDs, Firebase App IDs, or private Atlassian URLs
+
+Run this check before committing/pushing:
+```bash
+# 1. Confirm secret files are git-ignored
+git check-ignore -v .firebaserc androidApp/google-services.json iosApp/iosApp/GoogleService-Info.plist local.properties
+
+# 2. Confirm no private identifiers appear in non-ignored files (replace patterns with your own values)
+git ls-files -co --exclude-standard | xargs grep -nE 'your-private-project-id|your-org\.atlassian\.net' || echo "Clean"
+```
+
+---
+
+## 8. Common Commands Runbook
+
+```bash
+# Set JDK 21 (Apple Silicon Homebrew example)
+export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+
+# Run all unit tests + Android debug APK + iOS Kotlin/Native compile check
+./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
+
+# Start Firebase Auth (9099), Firestore (8080), and Emulator UI (4000)
+npx -y firebase-tools@latest emulators:start --only auth,firestore
+
+# Validate Firestore Security Rules without deploying
+npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive
+
+# Deploy Firestore rules & indexes (once .firebaserc is configured)
+npx -y firebase-tools@latest deploy --only firestore --non-interactive
+```
+
+### CI & Distribution Pipelines
+- **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
+  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, executing `./gradlew testAndroidHostTest :androidApp:assembleDebug`.
+  - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
+- **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**
+  - Manual (`workflow_dispatch`) only; currently restricted to `main` (commented pattern shows how to add `release/*` later).
+  - Builds APK or AAB (`release` or `debug`), retains it for 30 days as a GitHub Actions Artifact, and uploads it to **Firebase App Distribution** (free on Spark plan).
+  - **Required GitHub Actions Secrets:**
+    - `GOOGLE_SERVICES_JSON_B64` — base64-encoded `androidApp/google-services.json`.
+    - `FIREBASE_ANDROID_APP_ID` — Firebase Android App ID.
+    - `FIREBASE_SERVICE_ACCOUNT_JSON` — service account JSON with Firebase App Distribution Admin role.
+    - Release builds only: `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+- **iOS Firebase App Distribution Limitation:**
+  - Distributing an `.ipa` via Firebase App Distribution requires a paid **Apple Developer Program ($99/yr)** to register tester UDIDs and sign Ad Hoc provisioning profiles.
+  - Without a paid Apple Developer account, installing SEMI onto a physical iPhone is limited to local **Xcode sideloading** using a free Apple ID (7-day expiry, requires rebuilding from Xcode on macOS).

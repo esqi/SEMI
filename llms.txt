@@ -1,0 +1,24 @@
+# SEMI
+
+> SEMI (*Stock, Expenses, Menu & Inventory*) is a Kotlin Multiplatform (Android & iOS) + Compose Multiplatform household app backed by Firebase (Auth + Cloud Firestore, free Spark plan). It connects fridge/pantry inventory, recipes, leftovers, smart shopping lists, and future decoupled budgeting under package `id.aktiadi.semi`.
+
+## Non-Negotiable Invariants
+- **Firebase Spark Plan Only:** Use Firebase Auth and Cloud Firestore only. Never add Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) without explicit approval.
+- **Photos in Firestore `photoBlobs`:** Store compressed `<= 150 KB` (`<= 1600 px`) JPEG/WebP images as native Firestore `Blob`/bytes in `households/{householdId}/photoBlobs/{photoId}` behind `:core:domain` `PhotoStorage`, fetched lazily on tap.
+- **Public Repository Hygiene:** Never commit `.firebaserc`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, personal Firebase project/app IDs, or private `*.atlassian.net` URLs. Keep `.firebaserc.example`.
+- **Security Rules Workflow:** Always delegate `firestore.rules` edits to `firestore-rules-author` and validate with `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive`.
+- **Module Decoupling:** Keep `:feature:*` modules isolated from `:core:data-firebase` and keep future `:feature:finance` decoupled from `:feature:inventory`.
+
+## Machine-Readable Knowledge Base
+- [Project Rules (`AGENTS.md`)](AGENTS.md): Mandatory workspace guardrails for AI coding agents.
+- [Structured Manifest (`docs/kb/manifest.json`)](docs/kb/manifest.json): Canonical JSON facts (toolchain, exact versions, 10-module graph, Firestore collections, runnable commands, `KB-001`..`KB-010` pitfalls).
+- [Module Map (`docs/kb/module-map.md`)](docs/kb/module-map.md): Compact ownership table, entry points, and dependency boundaries.
+- [Pitfall & Gotcha Cards (`docs/kb/gotchas.md`)](docs/kb/gotchas.md): ID-indexed engineering rules (`KB-001`..`KB-010`) with symptom, root cause, fix, files, and check.
+
+## Human-Readable Documentation & Source Anchors
+- [Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](docs/knowledge-base.md): Detailed setup guide, patterns, and troubleshooting.
+- [System Design & Architecture (`docs/design-doc.md`)](docs/design-doc.md): Draft v0.5 system design, data model, MVP specs, and phased roadmap.
+- [Shared Idea Board (`docs/ideas.md`)](docs/ideas.md): Feature ideas and wishlist.
+- [Version Catalog (`gradle/libs.versions.toml`)](gradle/libs.versions.toml): Pinned dependency and plugin versions.
+- [Firestore Security Rules (`firestore.rules`)](firestore.rules): Multi-tenant household security rules and schema comments.
+- [Firebase Emulators (`firebase.json`)](firebase.json): Auth (`9099`), Firestore (`8080`), and Emulator UI (`4000`) ports.

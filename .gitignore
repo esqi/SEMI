@@ -26,13 +26,23 @@ replay_pid*
 # Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
 .kotlin/
 
+# Gradle & build outputs
+.gradle/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
 # macOS
 .DS_Store
 
-# IDEs
+# IDEs & Xcode
 .idea/
 *.iml
 .vscode/
+iosApp/.build/
+iosApp/Pods/
+*.xcuserdata/
+*.xcworkspace/xcuserdata/
 
 # Local secrets & environment
 .env

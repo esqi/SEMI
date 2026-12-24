@@ -1,10 +1,11 @@
 # SEMI — Draft System Design & Requirements Document
 
-> **Status:** Draft v0.4 (Phase 1 Requirements & KMP App Architecture Locked — Ready for `SEMI-6` Scaffold)  
+> **Status:** Draft v0.5 (`SEMI-6` Scaffold Complete — Ready for `SEMI-7`)  
 > **Project:** **SEMI** (*Stock, Expenses, Menu & Inventory*)  
 > **Platforms:** Android & iOS (Kotlin Multiplatform + Compose Multiplatform)  
 > **Backend:** Firebase (Auth + Cloud Firestore, via GitLive Firebase KMP SDK — Spark Free Plan compatible)  
-> **Last Updated:** 2026-12-23
+> **Last Updated:** 2026-12-24  
+> **Runbook:** [Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](knowledge-base.md)
 
 ---
 
@@ -37,16 +38,17 @@ Rather than building every feature (AI recipes, OCR, maps, full finance, billing
 ### 2.1 Technology Stack
 | Layer | Choice | Rationale |
 | :--- | :--- | :--- |
-| **Shared UI & Navigation** | Compose Multiplatform (Android + iOS) + **JetBrains Compose Navigation** (`@Serializable` routes) | Single declarative UI codebase with type-safe multiplatform navigation. |
+| **Shared UI & Navigation** | Compose Multiplatform `1.13.0` (Android + iOS, Fresh Kitchen Material 3 theme) + **JetBrains Compose Navigation `2.10.0`** (`@Serializable` routes) | Single declarative UI codebase with type-safe multiplatform navigation. |
 | **Presentation & State** | **Strict MVI** (`MviViewModel<State, Intent, Effect>`, `StateFlow`, pure `Reducer`, `Channel<UiEffect>`) | Uniform, testable, replayable state management across all `:feature:*` modules. |
-| **Language & Concurrency** | Kotlin Multiplatform, Coroutines & `Flow` | Reactive state streams across local cache and remote snapshots. |
-| **Dependency Injection** | **Koin** (`koin-compose-viewmodel`) | Lightweight multiplatform DI across shared modules and Android/iOS entry points. |
-| **iOS SDK Integration** | **Swift Package Manager (SPM)** for `firebase-ios-sdk` + `iosApp` Xcode project | Consumes shared `ComposeApp` static framework without CocoaPods. |
-| **Testing & CI** | `kotlin.test` + `kotlinx-coroutines-test`, Auth/Firestore Emulators, GitHub Actions | Fast `commonTest` unit coverage + automated Android build & test checks. |
-| **Date / Time** | `kotlinx-datetime` | Cross-platform expiry, UTC timestamps, and timezone-safe day calculations. |
-| **Money Representation** | `Long` minor units + `String` ISO currency code | Exact arithmetic; avoids floating-point drift across currencies. |
-| **Auth & Cloud Backend** | Firebase Auth + Cloud Firestore (**GitLive Firebase KMP SDK**) | Fastest MVP path to multi-user Android/iOS real-time sync on the **100% free Firebase Spark plan** without operating custom servers. |
-| **Photo Storage (Phase 1)** | Compressed `<= 150 KB` JPEG/WebP in Firestore `photoBlobs/{photoId}` behind `:core:domain` `PhotoStorage` | Keeps receipts, barcodes, and expiry photos synced to both phones on Spark (~7,000 photos in 1 GiB free tier), lazily fetched on tap and easily swappable to Firebase Storage / R2 later. |
+| **Language & Concurrency** | Kotlin `2.5.0`, Coroutines `1.11.0` & `Flow` | Reactive state streams across local cache and remote snapshots. |
+| **Dependency Injection** | **Koin BOM `4.2.2`** (`koin-compose-viewmodel`), initialized in `SemiApplication` / `initSemiIos()` | Lightweight multiplatform DI across shared modules and Android/iOS entry points. |
+| **Build & Android Tooling** | Gradle `9.9.4`, AGP `9.5.3` (`:androidApp` + `:composeApp` split), `compileSdk 37.2`, `build-logic/` convention plugins | Satisfies AGP 9.x KMP plugin split and Compose Multiplatform `1.13.0` SDK requirement. |
+| **iOS SDK Integration** | **Swift Package Manager (SPM)** for `firebase-ios-sdk` + `iosApp` Xcode project (`ENABLE_USER_SCRIPT_SANDBOXING = NO`) | Consumes shared `ComposeApp` static framework without CocoaPods. |
+| **Testing & CI** | `kotlin.test` + `kotlinx-coroutines-test` (`25/25` passing), Auth/Firestore Emulators (auto-connected in debug), GitHub Actions | Fast `commonTest` unit coverage + automated Android build & test checks. |
+| **Date / Time** | `kotlinx-datetime` `0.9.1` | Cross-platform expiry, UTC timestamps, and timezone-safe day calculations. |
+| **Money Representation** | `Long` minor units + `String` ISO currency code (`ULong`-safe formatting) | Exact arithmetic; avoids floating-point drift and `Long.MIN_VALUE` overflow. |
+| **Auth & Cloud Backend** | Firebase Auth + Cloud Firestore (**GitLive Firebase KMP SDK `3.0.0`**) | Fastest MVP path to multi-user Android/iOS real-time sync on the **100% free Firebase Spark plan** without operating custom servers. |
+| **Photo Storage (Phase 1)** | Compressed `<= 150 KB` JPEG/WebP in Firestore `photoBlobs/{photoId}` behind `:core:domain` `PhotoStorage` (`expect/actual` native `Blob` via `NativePhotoBlobStore`) | Keeps receipts, barcodes, and expiry photos synced as native Firestore `bytes` on Spark (~7,000 photos in 1 GiB free tier), lazily fetched on tap. |
 | **Future Cloud Compute** | Firebase Cloud Functions + Firebase AI Logic (Phase 2/3) | Server-side AI recipe generation, receipt OCR/barcode decoding over already-stored photos, and denormalized rollup consistency. |
 
 ### 2.2 Key Firebase Architectural Choice
@@ -58,11 +60,12 @@ For **Phase 1 (MVP)**, SEMI uses **Firestore's native offline persistence (local
 ### 2.3 Module Boundaries
 | Module | Responsibility |
 | :--- | :--- |
-| `:composeApp` | App shell, 4-tab bottom bar (`Home | Fridge | Recipes | Shopping`), type-safe `@Serializable` navigation graph, Koin root wiring. |
+| `:androidApp` | Thin Android application shell (`com.android.application`) with `SemiApplication` (Koin bootstrap), `MainActivity`, manifest (`allowBackup="false"`), and local `google-services.json`. |
+| `:composeApp` | Shared KMP app library (`com.android.kotlin.multiplatform.library`), 4-tab bottom bar (`Home | Fridge | Recipes | Shopping`), type-safe `@Serializable` navigation graph, and Koin root wiring (`initSemiIos()`). |
 | `:core:model` | Pure Kotlin domain models, value objects (`Money`, `CurrencySpec`, `Quantity`, `UnitType`), enums, and IDs. |
 | `:core:domain` | Use cases, `AppResult<T>` / `AppError`, `SessionManager`, `PhotoStorage`, and `Repository` interfaces. |
-| `:core:data-firebase` | GitLive Firebase Auth/Firestore implementations, `WriteBatch` + `FieldValue.increment` writers, DTO mappers, and compressed `photoBlobs` `PhotoStorage`. |
-| `:core:ui` | Material 3 light/dark theme, `MviViewModel` base class, shared components (`MoneyText`, `ExpiryBadge`, `UnitPicker`, `PhotoThumbnail`, Empty/Error states), and thin `expect/actual` bridges (camera/gallery + `<= 150 KB` JPEG compression, `DeepLinkHandler`). |
+| `:core:data-firebase` | GitLive Firebase Auth/Firestore implementations, `FirebaseInitializer` (debug emulator auto-connect), `WriteBatch` + `FieldValue.increment` writers, DTO mappers, and compressed `photoBlobs` `PhotoStorage` with native `Blob` adapter (`NativePhotoBlobStore`). |
+| `:core:ui` | Fresh Kitchen Material 3 light/dark theme, `MviViewModel` base class, shared components (`MoneyText`, `ExpiryBadge`, `UnitPicker`, `PhotoThumbnail`, Empty/Error states), and thin `expect/actual` bridges (camera/gallery + `<= 150 KB` JPEG compression, `DeepLinkHandler`). |
 | `:feature:household` | Authentication, onboarding, create/switch Household (`Home` / `Space`), member roles, and invites. |
 | `:feature:inventory` | Ingredients catalog, storage zones, expiry batches, quick adjustments, waste logging, and purchase entry. |
 | `:feature:recipes` | Recipe CRUD, Ready/Almost-Ready matcher, and *Cook This* flow. |
@@ -86,10 +89,10 @@ flowchart TD
 
 ### 2.5 KMP App Architecture & Project Configuration
 - **Package / Bundle ID:** `id.aktiadi.semi` (base Kotlin package, Android `applicationId`, iOS `bundleId`).
-- **Platform Targets:** Android `minSdk 26` / `targetSdk 35`; iOS `15.0+` (`iosArm64`, `iosSimulatorArm64`) via SPM `firebase-ios-sdk` + `iosApp` Xcode project consuming the shared `ComposeApp` static framework.
-- **Gradle Configuration:** 9-module Phase 1 graph (`:composeApp`, `:core:model`, `:core:domain`, `:core:data-firebase`, `:core:ui`, `:feature:household`, `:feature:inventory`, `:feature:recipes`, `:feature:shopping`) managed via `gradle/libs.versions.toml` (`:feature:finance` reserved for Phase 4).
-- **Strict MVI Contract (`:core:ui`):** Every feature screen implements `MviViewModel<State, Intent, Effect>` exposing `StateFlow<UiState>`, sealed `UiIntent`, pure `Reducer`, and a `Channel<UiEffect>` for one-shot navigation/snackbars.
-- **Typed Domain Results (`:core:domain`):** Repositories and use cases return `AppResult<out T>` (`Success` / `Failure(AppError)`) with exhaustive sealed `AppError` (`Validation`, `PermissionDenied`, `OfflineRequired`, `NotFound`, `Unknown`).
+- **Platform Targets:** Android `compileSdk 37.2` / `minSdk 26` / `targetSdk 35`; iOS `15.0+` (`iosArm64`, `iosSimulatorArm64`) via SPM `firebase-ios-sdk` + `iosApp` Xcode project (`ENABLE_USER_SCRIPT_SANDBOXING = NO`) consuming the shared `ComposeApp` static framework.
+- **Gradle Configuration:** 10-module Phase 1 graph (`:androidApp`, `:composeApp`, `:core:model`, `:core:domain`, `:core:data-firebase`, `:core:ui`, `:feature:household`, `:feature:inventory`, `:feature:recipes`, `:feature:shopping`) + `build-logic/` convention plugins (`semi.kmp.library`, `semi.kmp.compose`, `semi.kmp.feature`) managed via `gradle/libs.versions.toml` (`Gradle 9.9.4`, `AGP 9.5.3`, `Kotlin 2.5.0`, `Compose 1.13.0`, `GitLive 3.0.0`, `Koin 4.2.2`; `:feature:finance` reserved for Phase 4).
+- **Strict MVI Contract (`:core:ui`):** Every feature screen implements `MviViewModel<State, Intent, Effect>` exposing `StateFlow<UiState>`, sealed `UiIntent`, pure `Reducer`, and a `Channel<UiEffect>` for one-shot navigation/snackbars, collected via `collectAsStateWithLifecycle()`.
+- **Typed Domain Results (`:core:domain`):** Repositories and use cases return `AppResult<out T>` (`Success` / `Failure(AppError)`) with exhaustive sealed `AppError` (`Validation`, `PermissionDenied`, `OfflineRequired`, `NotFound`, `Unknown`). `runFirebaseCall` explicitly rethrows `CancellationException`.
 - **Thin Native `expect/actual` Bridges (`:core:ui`):** Camera/gallery picker + `<= 150 KB` JPEG compression (Android `ActivityResult`/`Bitmap`, iOS `PHPicker`/`UIImagePicker`/`jpegData`) and `DeepLinkHandler` flow—avoiding brittle third-party KMP camera plugins.
 - **Hybrid Multi-Household Session (`:core:domain`):** `SessionManager` exposes `StateFlow<HouseholdId?>` (persisted locally + synced to `users/{uid}.defaultHouseholdId`). Repositories and use cases accept explicit `HouseholdId` parameters; ViewModels `flatMapLatest` on `activeHouseholdId` so switching homes re-subscribes listeners cleanly without hidden global state in tests.
 - **Offline-First Firestore Write Policy (`:core:data-firebase`):** Default to `WriteBatch` + `FieldValue.increment` for all offline-capable kitchen mutations (*Log Purchase*, *Cook This*, *Complete Trip*, quick `+/-`); reserve online-required checks/batches for *Invite Redemption* and *Ownership Transfer* (returning `AppError.OfflineRequired` when offline).
@@ -235,7 +238,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
 - **Acceptance criteria:**
   - Level-mode pantry staples marked `FULL` or `LOW` satisfy recipe availability checks without requiring gram math; `OUT` flags them as missing.
   - Insufficient stock gracefully warns before deduction and never silently displays negative totals.
-  - `match /preparedMeals/{mealId}` will be added to `firestore.rules` during implementation.
+  - `match /preparedMeals/{mealId}` and `nutritionPer100Unit` are deployed and enforced in `firestore.rules`.
 
 #### E. Smart Shopping List & Phase 1 Grocery Budgeting (`:feature:shopping` & Home)
 - **Lifecycle:** **One active rolling Shopping List** per household (`shoppingListConfig/active` + `shoppingListItems/{itemId}`), grouped by **Suggested Store** or **Category**.
@@ -358,8 +361,8 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Navigation:** 4-tab bottom bar (`Home | Fridge | Recipes | Shopping`).
 
 **Resolved in Draft v0.3 (`/grill-me` & Follow-Up):**
-- **Purchase Entry & Receipt Photos:** Total price paid + qty/unit (optional pack count creating combined/separate batches) + manual **receipt/invoice photo attachments** (Firebase Storage, no OCR yet).
-- **Expiry, Quick `+/-` & Item Photos:** Optional expiry dates (dated before undated in FEFO); quick `-` (FEFO) / `+` (newest batch); manual **barcode & expiry-label photo capture** per batch (Firebase Storage, no OCR yet).
+- **Purchase Entry & Receipt Photos:** Total price paid + qty/unit (optional pack count creating combined/separate batches) + manual **receipt/invoice photo attachments** (Firestore `photoBlobs <= 150 KB`, Spark-compatible, no OCR yet).
+- **Expiry, Quick `+/-` & Item Photos:** Optional expiry dates (dated before undated in FEFO); quick `-` (FEFO) / `+` (newest batch); manual **barcode & expiry-label photo capture** per batch (Firestore `photoBlobs <= 150 KB`, Spark-compatible, no OCR yet).
 - **Offline Negative Stock:** Clamp displayed stock at `0` with a **`Needs Check`** badge (`needsReconciliation = true`) while preserving true deltas in `stockEvents`.
 - **Recipe Unit Families & Pack-Size Rounding:** Enforce matching `UnitFamily` (`MASS`/`VOLUME`/`COUNT`); partial stock counts toward *Almost Ready*; Shopping List rounds deficits up (`ceil`) to the usual pack size (e.g., missing `350 mL` milk → `1 × 1 L` carton with `"Need 350 mL"` subtitle).
 - **Shopping List Lifecycle:** One active rolling list per household; *Complete Shopping Trip* converts only **checked** items and leaves unchecked items on the list.
@@ -371,6 +374,12 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **App Architecture:** Strict MVI (`MviViewModel`, `StateFlow`, sealed `UiIntent`, pure `Reducer`, `Channel<UiEffect>`), JetBrains Compose Navigation (`@Serializable` routes), Koin DI, typed `AppResult<T>`/`AppError`, thin `expect/actual` native photo/deep-link bridges in `:core:ui`, Hybrid `SessionManager` (`flatMapLatest` on `activeHouseholdId`), and `WriteBatch` + `FieldValue.increment` for offline kitchen mutations (online-required for invite redemption & ownership transfer).
 - **Tooling:** `kotlin.test` + `kotlinx-coroutines-test` unit tests (`:core:model`, `:core:domain`), Auth + Firestore Emulators in `firebase.json`, and GitHub Actions CI.
 
+**Resolved in Draft v0.5 (`SEMI-6` Scaffold & Independent Code Review):**
+- **10-Module Scaffold Complete:** Implemented `:androidApp`, `:composeApp`, `:core:model`, `:core:domain`, `:core:data-firebase`, `:core:ui`, `:feature:household`, `:feature:inventory`, `:feature:recipes`, `:feature:shopping`, `build-logic/` convention plugins, and `iosApp/` SPM Xcode project (`ENABLE_USER_SCRIPT_SANDBOXING = NO`).
+- **Verified Dec 2026 Stack:** `Gradle 9.9.4`, `AGP 9.5.3` (`compileSdk 37.2`), `Kotlin 2.5.0`, `Compose Multiplatform 1.13.0` (Fresh Kitchen theme), `GitLive Firebase 3.0.0`, `Koin BOM 4.2.2`, `JetBrains Navigation 2.10.0`, `Lifecycle 2.11.0`, `Coroutines 1.11.0`, `Serialization 1.13.0`, `Datetime 0.9.1`.
+- **Hardening & Verification:** Independent code review completed with all 24 findings resolved (`NativePhotoBlobStore` native `Blob`, `CancellationException` rethrow, thread-safe `FirebaseInitializer` with debug emulator auto-connect, `SemiApplication`/`initSemiIos()` Koin bootstrap, `<= 1600px` image downscaling + `recycle()`, `ULong` money formatting, FEFO unit conversions, duplicate recipe aggregation, nullable `GglBadge?`, `FoodSafetyGuidelines` `PANTRY` guard, `PackSizeCalculator` epsilon/`NaN` guards). Verified with `25/25` passing unit tests, Android debug APK build, and iOS Kotlin/Native compilation.
+- **Knowledge Base:** Operational runbook and platform gotchas captured in [`docs/knowledge-base.md`](knowledge-base.md).
+
 **Remaining Next Steps:**
 1. **Phase 4 Auto-Posting:** Decide whether a grocery trip auto-posts a summary `EXPENSE` into `households/{id}/financeTransactions` by default or uses an opt-in toggle.
-2. **Kickoff:** Scaffold **`SEMI-6`** (9-module KMP + Compose Multiplatform + Firebase Android/iOS project).
+2. **Next Milestone:** Start **`SEMI-7`** (Auth, onboarding, and multi-household management in `:feature:household`).
