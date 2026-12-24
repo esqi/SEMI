@@ -122,6 +122,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
   ├── photoBlobs/{photoId}                     # Immutable compressed <=150KB JPEG/WebP (ownerEntityType, ownerEntityId, mimeType, data bytes, byteSize)
   ├── priceHistory/{priceId}                   # ingredientId, storeId, unitPriceMinor, packQty, unit, purchasedAt
   ├── recipes/{recipeId}                       # title, servings, source ("USER"|"AI"), ingredients[], steps[]
+  ├── preparedMeals/{mealId}                   # Leftovers: recipeId?, title, servingsInitial, servingsRemaining, zone (FRIDGE|FREEZER), foodCategory, cookedAt, recommendedEatBy, costPerServingMinor, status (AVAILABLE|EATEN|DISCARDED)
   ├── shoppingListConfig/active                # Single rolling list config: budgetCapMinor?, priceMode ("LOWEST"|"RECENT"), updatedAt
   ├── shoppingListItems/{itemId}               # ingredientId?, label, deficitQty, suggestedPackCount?, suggestedPackQty?, unit, estCostMinor, suggestedStoreId?, priority, checked
   ├── financeTransactions/{txId}               # Shared household budget (INCOME | EXPENSE, linkedPurchaseId?)
@@ -152,7 +153,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
 
 | Phase | Goal | Key Capabilities |
 | :--- | :--- | :--- |
-| **Phase 1 (MVP)** | Validate daily closed-loop kitchen habit between partners | Auth (Google, Apple, Email/Password) & neutral onboarding (currency picker + empty catalog); multi-household switcher + **deep-link (`semi://` + Universal/App Links) & 6-char 7-day invites** (`OWNER`/`MEMBER`/`VIEWER`); 4-tab UI (`Home \| Fridge \| Recipes \| Shopping`); batch-aware Fridge/Freezer/Pantry stock (`Exact` with standard conversions + `Level`, optional expiry, `Needs Check` reconciliation badge, **manual item barcode & expiry-label photo capture** — no OCR yet); purchase logging (total price + qty/unit + optional pack count + **manual receipt/invoice photo capture** — no OCR yet) building a self-learning Price Book; user-authored recipes enforcing matching `UnitFamily` with local **Ready** / **Almost Ready** matching & *Cook This* FEFO deduction; Monthly Groceries Budget tracker with configurable `budgetCycleStartDay` (1–28); **one active rolling Shopping List** defaulting to **lowest historical price** (toggle to *Most recent*), **smart pack-size round-up** (`ceil(deficit / usualPackSize)`), Trip Budget Cap (`Must-Have` / `Nice-to-Have` + live basket meter), & *Complete Shopping Trip*. |
+| **Phase 1 (MVP)** | Validate daily closed-loop kitchen habit between partners | Auth (Google, Apple, Email/Password) & neutral onboarding (currency picker + empty catalog); multi-household switcher + **deep-link (`semi://` + Universal/App Links) & 6-char 7-day invites** (`OWNER`/`MEMBER`/`VIEWER`); 4-tab UI (`Home \| Fridge \| Recipes \| Shopping`); batch-aware Fridge/Freezer/Pantry stock (`Exact` with standard conversions + `Level`, optional expiry, `Needs Check` reconciliation badge, **manual item barcode & expiry-label photo capture** — no OCR yet); purchase logging (total price + qty/unit + optional pack count + **manual receipt/invoice photo capture** — no OCR yet) building a self-learning Price Book; user-authored recipes enforcing matching `UnitFamily` with local **Ready** / **Almost Ready** matching & *Cook This* FEFO deduction + **refrigerated leftovers (`preparedMeals`) with safe shelf-life defaults & next-day menu suggestions**; Monthly Groceries Budget tracker with configurable `budgetCycleStartDay` (1–28); **one active rolling Shopping List** defaulting to **lowest historical price** (toggle to *Most recent*), **smart pack-size round-up** (`ceil(deficit / usualPackSize)`), Trip Budget Cap (`Must-Have` / `Nice-to-Have` + live basket meter), & *Complete Shopping Trip*. |
 | **Phase 2** | Store intelligence & automated capture | `StoreLocation` coordinates; Maps deep-links upgrading to embedded `expect/actual` map pins showing estimated basket cost per store; *Nearest* vs. *Cheapest* list sorting; **automated barcode decoding & receipt/expiry OCR** (ML Kit / Apple Vision, building on Phase 1 photos); custom per-ingredient unit density overrides; push notifications for expiring items. |
 | **Phase 3** | AI meal assistance & planning | Structured AI recipe generation (Gemini via Firebase AI Logic / Cloud Functions) grounded in live fridge stock + expiring items, routed directly through the deficit checker; weekly meal plan calendar aggregating multi-day ingredient requirements into one shopping trip. |
 | **Phase 4** | Full Finance, Forecasting & SaaS commercialization | Decoupled income & general expense ledger (shared household + private personal scopes); category/envelope budgets; recurring income & fixed-bill **cash-flow forecasting**; **"Safe-to-Spend"** remaining balance & pre-purchase affordability check feeding remaining grocery budget into Shopping List; home-cooked vs. dining-out savings insights via `linkedPurchaseId`; subscription tier gating (`FREE`: 1 household / basic limits vs. `PRO`: multi-household cloud sync, family members, AI & OCR). |
@@ -204,9 +205,24 @@ households/{householdId}                       # UI label: "Home" or "Space"
   - Lets user adjust servings (scales ingredient amounts proportionally using built-in standard unit conversions).
   - Deducts stock across batches using **FEFO** (*First Expired, First Out*; dated batches before undated), writing `-COOK` events to `stockEvents`.
   - Calculates and displays real **cost per serving** based on consumed batches' `unitCostMinor`.
+- **Leftovers & Next-Day Menu Suggestions (`preparedMeals`):**
+  - At the end of *Cook This*, an optional prompt *"Save leftovers to Fridge/Freezer?"* creates a `preparedMeals/{mealId}` record carrying real `costPerServingMinor`, `servingsInitial`/`servingsRemaining`, `zone` (`FRIDGE` | `FREEZER`), `foodCategory`, `cookedAt`, and an auto-filled (user-editable) `recommendedEatBy`.
+  - The next day, active refrigerated leftovers automatically surface at the top of **Home** and **Recipes** as **"Eat Leftovers First / Next-Day Menu Suggestions"**, sorted by earliest `recommendedEatBy`, with freshness badges (`Safe`, `Eat Today`, `Past Safe Window`) and one-tap **Mark Eaten** (decrements servings) or **Discard** (logs waste cost).
+- **Safe Cooked-Food Storage Guidelines (USDA / FoodSafety.gov defaults, Fridge `≤ 4°C`, user-editable):**
+
+| Cooked Food Category | Safe Window | Auto-Fill Default |
+| :--- | :--- | :--- |
+| Cooked seafood / fish | 1–2 days | `+2 days` |
+| Cooked eggs, creamy sauces, or coconut-milk (*santan*) dishes | 2–3 days | `+2 days` |
+| Cooked rice / pasta / noodles | 1–3 days | `+2 days` |
+| Cooked meat, poultry, stir-fries, soups, stews & general dishes | 3–4 days | `+3 days` |
+| Freezer (`FREEZER` zone) | 2–3 months *(quality)* | `+60 days` |
+
+  *Handling reminder:* Refrigerate within **2 hours** of cooking (`≤ 1 hour` in hot `> 32°C` kitchens), reheat thoroughly (`74°C`), and treat dates as general food-safety guidance (items past `recommendedEatBy` display a discard warning).
 - **Acceptance criteria:**
   - Level-mode pantry staples marked `FULL` or `LOW` satisfy recipe availability checks without requiring gram math; `OUT` flags them as missing.
   - Insufficient stock gracefully warns before deduction and never silently displays negative totals.
+  - `match /preparedMeals/{mealId}` will be added to `firestore.rules` during implementation.
 
 #### E. Smart Shopping List & Phase 1 Grocery Budgeting (`:feature:shopping` & Home)
 - **Lifecycle:** **One active rolling Shopping List** per household (`shoppingListConfig/active` + `shoppingListItems/{itemId}`), grouped by **Suggested Store** or **Category**.
@@ -228,9 +244,9 @@ households/{householdId}                       # UI label: "Home" or "Space"
 #### G. Phase 1 Navigation & Screen Map (4-Tab Bottom Bar)
 | Tab | Primary Focus & Key Actions |
 | :--- | :--- |
-| **Home** | Expiring-soon alerts, **Monthly Groceries Budget** progress bar, quick actions (*Log Purchase*, *Cook Now*), and Household switcher in top bar. |
+| **Home** | **Leftovers / Next-Day Menu Suggestions**, expiring-soon alerts, **Monthly Groceries Budget** progress bar, quick actions (*Log Purchase*, *Cook Now*), and Household switcher in top bar. |
 | **Fridge** | Zone tabs (`All` / `Fridge` / `Freezer` / `Pantry`), batch expiry badges, `Exact` & `Level` modes, quick `+/-` and waste logging. |
-| **Recipes** | *Ready to Cook* (expiring first) & *Almost Ready* (1–3 missing items with lowest-price deficit cost), recipe CRUD, and *Cook This* FEFO flow. |
+| **Recipes** | **Leftovers (Eat First)**, *Ready to Cook* (expiring first) & *Almost Ready* (1–3 missing items with lowest-price deficit cost), recipe CRUD, and *Cook This* FEFO flow. |
 | **Shopping** | Active list with *Lowest / Most Recent* price toggle, *By Store / By Category* grouping, Trip Budget Cap + `Must-Have` / `Nice-to-Have` meter, and *Complete Shopping Trip*. |
 
 #### F. Finance, Budgeting & Cash-Flow Forecasting (`:feature:finance` — Phase 4 Preview)
@@ -311,10 +327,9 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 2. **Expiry-First "Rescue Meal" Prompt:** Afternoon local/push notification highlighting ingredients expiring within 48 hours paired with one tap to open a matching recipe.
 3. **Price Inflation & Deal Radar:** Compare each newly logged purchase unit price against that ingredient's rolling historical average and flag deals or spikes (e.g., `>15%` below or above normal).
 4. **Live Co-Shopping Mode:** Focused full-screen supermarket view with large check targets, instant aisle/category progress, and live checkoff sync so two partners can split aisles simultaneously without buying duplicates.
-5. **Leftovers / Meal-Prep Tracking:** At the end of *Cook This*, offer *"Save leftover servings to Fridge"*, creating a short-lived `PreparedMeal` batch (e.g., 3-day default expiry) that carries forward its real per-serving cost.
-6. **Voice / Natural-Language Quick Add:** Paste or dictate messy notes (e.g., *"2L milk 35k, 1 dozen eggs 30k at IndoMart"*) and parse them into draft `Purchase` line items for one-tap review and confirmation.
+5. **Voice / Natural-Language Quick Add:** Paste or dictate messy notes (e.g., *"2L milk 35k, 1 dozen eggs 30k at IndoMart"*) and parse them into draft `Purchase` line items for one-tap review and confirmation.
 
-*(Note: **Smart Pack-Size Rounding** was promoted into Phase 1 in Draft v0.3.)*
+*(Note: **Smart Pack-Size Rounding** was promoted into Phase 1 in Draft v0.3; **Leftovers & Next-Day Menu Suggestions** with safe cooked-food storage guidelines was promoted into Phase 1 after Draft v0.4.)*
 
 ---
 
