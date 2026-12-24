@@ -19,7 +19,8 @@
       "firebase-auth",
       "cloud-firestore",
       "firebase-analytics",
-      "firebase-crashlytics"
+      "firebase-crashlytics",
+      "firebase-app-distribution"
     ],
     "forbiddenServices": [
       "firebase-storage",
