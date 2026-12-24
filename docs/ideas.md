@@ -35,13 +35,14 @@ Pick whichever way is easiest for you:
 | **Smart Shopping List** | Missing recipe items and low-stock items go straight to the list with estimated cost and which store is best. | Proposed |
 | **Trip Budget Meter** | Set how much money you want to spend on a grocery run and mark items **Must-Have** vs. **Nice-to-Have** to stay on budget. | Proposed |
 | **Leftovers & Next-Day Menu Ideas** | After cooking, save any unfinished food to the fridge or freezer—the next day it pops up at the top of **Home** & **Recipes** with safe fridge storage guidelines (seafood 1–2 days, rice/egg/santan 2–3 days, meat/general dishes 3–4 days, freezer 2–3 months) and quick **Mark Eaten / Discard** buttons. | Proposed |
+| **Nutrition & GGL Estimate (Simple)** | Optionally record calories, sugar, and salt/sodium per ingredient; SEMI estimates nutrition per serving with a simple **Green / Yellow / Red** badge based on Kemenkes GGL & WHO daily limits. | Proposed |
 
 ### Later Ideas (Phases 2–4)
 
 | Feature | What It Does in Plain English | Status / Your Thoughts? |
 | :--- | :--- | :--- |
 | **Store Map & Best Price** | See saved stores on a map and sort your shopping list by **Nearest** or **Cheapest** store. | Later |
-| **Barcode & Receipt Scan** | Snap a photo of a receipt or scan a barcode instead of typing items one by one. | Later |
+| **Barcode, Receipt & Nutrition Lookup** | Snap a photo of a receipt or scan a barcode instead of typing items one by one, plus automatic **TKPI / USDA / Open Food Facts** nutrition lookup. | Later |
 | **AI Meal Ideas** | Ask AI to invent a meal using whatever is currently left in the fridge. | Later |
 | **Weekly Meal Planner** | Plan meals for the week and generate one combined grocery list. | Later |
 | **Full Budget & Forecasting** | Track income, bills, and remaining *"Safe-to-Spend"* money so you know what's available before shopping. | Later |

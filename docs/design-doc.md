@@ -114,7 +114,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
   ├── name, currencyCode, monthlyGroceryBudgetMinor?, budgetCycleStartDay (1-28, default 1), plan ("FREE"|"PRO"), memberIds[], createdAt, updatedAt
   ├── members/{userId}                         # role: "OWNER" | "MEMBER" | "VIEWER", joinedAt
   ├── invites/{inviteCode}                     # 6-char code, deepLinkUrl, role, expiresAt (7d), maxUses, createdBy
-  ├── ingredients/{ingredientId}               # Canonical item + denormalized summaries (usualPackQty?, usualPackUnit?, needsReconciliation)
+  ├── ingredients/{ingredientId}               # Canonical item + denormalized summaries (usualPackQty?, usualPackUnit?, nutritionPer100Unit?, needsReconciliation)
   ├── stockBatches/{batchId}                   # ingredientId, zone, remainingQty, expiryDate?, unitCostMinor, barcodePhotoId?, expiryPhotoId?
   ├── stockEvents/{eventId}                    # Append-only audit/delta log (+BUY, -COOK, -WASTE, ±ADJUST)
   ├── stores/{storeId}                         # name, type, address, lat/lng (Phase 2 maps)
@@ -122,7 +122,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
   ├── photoBlobs/{photoId}                     # Immutable compressed <=150KB JPEG/WebP (ownerEntityType, ownerEntityId, mimeType, data bytes, byteSize)
   ├── priceHistory/{priceId}                   # ingredientId, storeId, unitPriceMinor, packQty, unit, purchasedAt
   ├── recipes/{recipeId}                       # title, servings, source ("USER"|"AI"), ingredients[], steps[]
-  ├── preparedMeals/{mealId}                   # Leftovers: recipeId?, title, servingsInitial, servingsRemaining, zone (FRIDGE|FREEZER), foodCategory, cookedAt, recommendedEatBy, costPerServingMinor, status (AVAILABLE|EATEN|DISCARDED)
+  ├── preparedMeals/{mealId}                   # Leftovers: recipeId?, title, servingsInitial, servingsRemaining, zone (FRIDGE|FREEZER), foodCategory, cookedAt, recommendedEatBy, costPerServingMinor, nutritionPerServing?, status (AVAILABLE|EATEN|DISCARDED)
   ├── shoppingListConfig/active                # Single rolling list config: budgetCapMinor?, priceMode ("LOWEST"|"RECENT"), updatedAt
   ├── shoppingListItems/{itemId}               # ingredientId?, label, deficitQty, suggestedPackCount?, suggestedPackQty?, unit, estCostMinor, suggestedStoreId?, priority, checked
   ├── financeTransactions/{txId}               # Shared household budget (INCOME | EXPENSE, linkedPurchaseId?)
@@ -153,8 +153,8 @@ households/{householdId}                       # UI label: "Home" or "Space"
 
 | Phase | Goal | Key Capabilities |
 | :--- | :--- | :--- |
-| **Phase 1 (MVP)** | Validate daily closed-loop kitchen habit between partners | Auth (Google, Apple, Email/Password) & neutral onboarding (currency picker + empty catalog); multi-household switcher + **deep-link (`semi://` + Universal/App Links) & 6-char 7-day invites** (`OWNER`/`MEMBER`/`VIEWER`); 4-tab UI (`Home \| Fridge \| Recipes \| Shopping`); batch-aware Fridge/Freezer/Pantry stock (`Exact` with standard conversions + `Level`, optional expiry, `Needs Check` reconciliation badge, **manual item barcode & expiry-label photo capture** — no OCR yet); purchase logging (total price + qty/unit + optional pack count + **manual receipt/invoice photo capture** — no OCR yet) building a self-learning Price Book; user-authored recipes enforcing matching `UnitFamily` with local **Ready** / **Almost Ready** matching & *Cook This* FEFO deduction + **refrigerated leftovers (`preparedMeals`) with safe shelf-life defaults & next-day menu suggestions**; Monthly Groceries Budget tracker with configurable `budgetCycleStartDay` (1–28); **one active rolling Shopping List** defaulting to **lowest historical price** (toggle to *Most recent*), **smart pack-size round-up** (`ceil(deficit / usualPackSize)`), Trip Budget Cap (`Must-Have` / `Nice-to-Have` + live basket meter), & *Complete Shopping Trip*. |
-| **Phase 2** | Store intelligence & automated capture | `StoreLocation` coordinates; Maps deep-links upgrading to embedded `expect/actual` map pins showing estimated basket cost per store; *Nearest* vs. *Cheapest* list sorting; **automated barcode decoding & receipt/expiry OCR** (ML Kit / Apple Vision, building on Phase 1 photos); custom per-ingredient unit density overrides; push notifications for expiring items. |
+| **Phase 1 (MVP)** | Validate daily closed-loop kitchen habit between partners | Auth (Google, Apple, Email/Password) & neutral onboarding (currency picker + empty catalog); multi-household switcher + **deep-link (`semi://` + Universal/App Links) & 6-char 7-day invites** (`OWNER`/`MEMBER`/`VIEWER`); 4-tab UI (`Home \| Fridge \| Recipes \| Shopping`); batch-aware Fridge/Freezer/Pantry stock (`Exact` with standard conversions + `Level`, optional expiry, `Needs Check` reconciliation badge, **manual item barcode & expiry-label photo capture** — no OCR yet); purchase logging (total price + qty/unit + optional pack count + **manual receipt/invoice photo capture** — no OCR yet) building a self-learning Price Book; user-authored recipes enforcing matching `UnitFamily` with local **Ready** / **Almost Ready** matching & *Cook This* FEFO deduction + **refrigerated leftovers (`preparedMeals`) with safe shelf-life defaults & next-day menu suggestions** + **lowest-hanging fruit nutrition & GGL per-serving estimate** (optional `nutritionPer100Unit`, Kemenkes G4-G1-L5/WHO badge); Monthly Groceries Budget tracker with configurable `budgetCycleStartDay` (1–28); **one active rolling Shopping List** defaulting to **lowest historical price** (toggle to *Most recent*), **smart pack-size round-up** (`ceil(deficit / usualPackSize)`), Trip Budget Cap (`Must-Have` / `Nice-to-Have` + live basket meter), & *Complete Shopping Trip*. |
+| **Phase 2** | Store intelligence & automated capture | `StoreLocation` coordinates; Maps deep-links upgrading to embedded `expect/actual` map pins showing estimated basket cost per store; *Nearest* vs. *Cheapest* list sorting; **automated barcode decoding (with Open Food Facts nutrition auto-fill) & receipt/expiry OCR** (ML Kit / Apple Vision, building on Phase 1 photos); **bundled offline TKPI (Kemenkes RI) & USDA nutrition lookup**; custom per-ingredient unit density overrides; push notifications for expiring items. |
 | **Phase 3** | AI meal assistance & planning | Structured AI recipe generation (Gemini via Firebase AI Logic / Cloud Functions) grounded in live fridge stock + expiring items, routed directly through the deficit checker; weekly meal plan calendar aggregating multi-day ingredient requirements into one shopping trip. |
 | **Phase 4** | Full Finance, Forecasting & SaaS commercialization | Decoupled income & general expense ledger (shared household + private personal scopes); category/envelope budgets; recurring income & fixed-bill **cash-flow forecasting**; **"Safe-to-Spend"** remaining balance & pre-purchase affordability check feeding remaining grocery budget into Shopping List; home-cooked vs. dining-out savings insights via `linkedPurchaseId`; subscription tier gating (`FREE`: 1 household / basic limits vs. `PRO`: multi-household cloud sync, family members, AI & OCR). |
 
@@ -219,6 +219,19 @@ households/{householdId}                       # UI label: "Home" or "Space"
 | Freezer (`FREEZER` zone) | 2–3 months *(quality)* | `+60 days` |
 
   *Handling reminder:* Refrigerate within **2 hours** of cooking (`≤ 1 hour` in hot `> 32°C` kitchens), reheat thoroughly (`74°C`), and treat dates as general food-safety guidance (items past `recommendedEatBy` display a discard warning).
+- **Nutrition & GGL Estimate (Lowest-Hanging Fruit in Phase 1):**
+  - Ingredients carry an optional `nutritionPer100Unit?` (`kcal`, `sugarGrams`, `sodiumMg`, `fatGrams`, `proteinGrams`, `carbsGrams`) with zero mandatory entry friction.
+  - Recipe Detail, *Cook This*, and `preparedMeals` automatically compute per-serving nutrition (`Σ (qtyInBaseUnit / 100 × nutritionPer100Unit) ÷ servings`), including `Level`-mode seasonings (`1 sdt garam`, `2 sdm kecap`) when a recipe specifies a quantity.
+  - Displays a **Kemenkes RI G4-G1-L5 & WHO daily-limit badge** (`Green` Safe / `Yellow` Moderate / `Red` High, e.g., `>30%` daily sugar or sodium limit in one serving) plus an honest partial-estimate indicator (`Estimated from X of Y ingredients`) and a brief general-guidance (non-medical) disclaimer:
+
+| Nutrient | Adult Daily Limit (Kemenkes RI G4-G1-L5 / WHO) | Phase 1 Per-Serving Check |
+| :--- | :--- | :--- |
+| **Calories (AKG)** | ~`2,000–2,150 kcal/day` | `kcal / serving` + `% AKG` |
+| **Sugar (G4)** | Max `50 g/day` *(WHO target `< 25 g`)* | Green / Yellow / Red badge |
+| **Salt / Sodium (G1)** | Max `5 g salt/day` (`2,000 mg sodium`) | High-sodium flag if `> 30%` daily limit |
+| **Total Fat (L5)** | Max `67 g/day` | Optional alongside protein & carbs |
+
+  *(Phase 2/3 adds bundled offline TKPI & USDA lookup + Open Food Facts barcode auto-fill + daily intake log.)*
 - **Acceptance criteria:**
   - Level-mode pantry staples marked `FULL` or `LOW` satisfy recipe availability checks without requiring gram math; `OUT` flags them as missing.
   - Insufficient stock gracefully warns before deduction and never silently displays negative totals.
