@@ -1,6 +1,6 @@
 # SEMI — Draft System Design & Requirements Document
 
-> **Status:** Draft v0.3 (Phase 1 Refined: Spark-Compatible PhotoBlobs, Pack-Size Round-Up & Deep-Link Invites — No implementation code yet)  
+> **Status:** Draft v0.4 (Phase 1 Requirements & KMP App Architecture Locked — Ready for `SEMI-6` Scaffold)  
 > **Project:** **SEMI** (*Stock, Expenses, Menu & Inventory*)  
 > **Platforms:** Android & iOS (Kotlin Multiplatform + Compose Multiplatform)  
 > **Backend:** Firebase (Auth + Cloud Firestore, via GitLive Firebase KMP SDK — Spark Free Plan compatible)  
@@ -37,9 +37,12 @@ Rather than building every feature (AI recipes, OCR, maps, full finance, billing
 ### 2.1 Technology Stack
 | Layer | Choice | Rationale |
 | :--- | :--- | :--- |
-| **Shared UI** | Compose Multiplatform (Android + iOS) | Single declarative UI codebase across both mobile clients. |
+| **Shared UI & Navigation** | Compose Multiplatform (Android + iOS) + **JetBrains Compose Navigation** (`@Serializable` routes) | Single declarative UI codebase with type-safe multiplatform navigation. |
+| **Presentation & State** | **Strict MVI** (`MviViewModel<State, Intent, Effect>`, `StateFlow`, pure `Reducer`, `Channel<UiEffect>`) | Uniform, testable, replayable state management across all `:feature:*` modules. |
 | **Language & Concurrency** | Kotlin Multiplatform, Coroutines & `Flow` | Reactive state streams across local cache and remote snapshots. |
-| **Dependency Injection** | Koin | Lightweight multiplatform DI across shared modules and platform entry points. |
+| **Dependency Injection** | **Koin** (`koin-compose-viewmodel`) | Lightweight multiplatform DI across shared modules and Android/iOS entry points. |
+| **iOS SDK Integration** | **Swift Package Manager (SPM)** for `firebase-ios-sdk` + `iosApp` Xcode project | Consumes shared `ComposeApp` static framework without CocoaPods. |
+| **Testing & CI** | `kotlin.test` + `kotlinx-coroutines-test`, Auth/Firestore Emulators, GitHub Actions | Fast `commonTest` unit coverage + automated Android build & test checks. |
 | **Date / Time** | `kotlinx-datetime` | Cross-platform expiry, UTC timestamps, and timezone-safe day calculations. |
 | **Money Representation** | `Long` minor units + `String` ISO currency code | Exact arithmetic; avoids floating-point drift across currencies. |
 | **Auth & Cloud Backend** | Firebase Auth + Cloud Firestore (**GitLive Firebase KMP SDK**) | Fastest MVP path to multi-user Android/iOS real-time sync on the **100% free Firebase Spark plan** without operating custom servers. |
@@ -55,14 +58,16 @@ For **Phase 1 (MVP)**, SEMI uses **Firestore's native offline persistence (local
 ### 2.3 Module Boundaries
 | Module | Responsibility |
 | :--- | :--- |
-| `:core:model` | Pure Kotlin domain models, value objects (`Money`, `Quantity`, `UnitType`), enums, and IDs. |
-| `:core:domain` | Use cases (recipe matching, FEFO deduction, price comparison) and `Repository` interfaces. |
-| `:core:data-firebase` | GitLive Firebase Auth/Firestore implementations, DTO mappers, batch writes, transactions, and compressed `photoBlobs` `PhotoStorage` implementation. |
+| `:composeApp` | App shell, 4-tab bottom bar (`Home | Fridge | Recipes | Shopping`), type-safe `@Serializable` navigation graph, Koin root wiring. |
+| `:core:model` | Pure Kotlin domain models, value objects (`Money`, `CurrencySpec`, `Quantity`, `UnitType`), enums, and IDs. |
+| `:core:domain` | Use cases, `AppResult<T>` / `AppError`, `SessionManager`, `PhotoStorage`, and `Repository` interfaces. |
+| `:core:data-firebase` | GitLive Firebase Auth/Firestore implementations, `WriteBatch` + `FieldValue.increment` writers, DTO mappers, and compressed `photoBlobs` `PhotoStorage`. |
+| `:core:ui` | Material 3 light/dark theme, `MviViewModel` base class, shared components (`MoneyText`, `ExpiryBadge`, `UnitPicker`, `PhotoThumbnail`, Empty/Error states), and thin `expect/actual` bridges (camera/gallery + `<= 150 KB` JPEG compression, `DeepLinkHandler`). |
 | `:feature:household` | Authentication, onboarding, create/switch Household (`Home` / `Space`), member roles, and invites. |
 | `:feature:inventory` | Ingredients catalog, storage zones, expiry batches, quick adjustments, waste logging, and purchase entry. |
-| `:feature:recipes` | Recipe CRUD, starter seed recipes, Ready/Almost-Ready matcher, and *Cook This* flow. |
+| `:feature:recipes` | Recipe CRUD, Ready/Almost-Ready matcher, and *Cook This* flow. |
 | `:feature:shopping` | Deficit & low-stock list generation, store/cost estimates, grouping, and *Complete Shopping Trip*. |
-| `:feature:finance` | Decoupled income & general expense ledger (shared household + private personal scopes), linked via optional `linkedPurchaseId`. |
+| `:feature:finance` | *(Phase 4, decoupled)* Income & general expense ledger (shared household + private personal scopes), linked via optional `linkedPurchaseId`. |
 
 ### 2.4 High-Level Architecture Diagram
 
@@ -78,6 +83,17 @@ flowchart TD
     SDK --> FS["Cloud Firestore (Multi-Tenant Rules + photoBlobs)"]
     FS -. "Phase 2/3 triggers" .-> CF["Cloud Functions (AI Recipes, Receipt OCR, Rollups)"]
 ```
+
+### 2.5 KMP App Architecture & Project Configuration
+- **Package / Bundle ID:** `id.aktiadi.semi` (base Kotlin package, Android `applicationId`, iOS `bundleId`).
+- **Platform Targets:** Android `minSdk 26` / `targetSdk 35`; iOS `15.0+` (`iosArm64`, `iosSimulatorArm64`) via SPM `firebase-ios-sdk` + `iosApp` Xcode project consuming the shared `ComposeApp` static framework.
+- **Gradle Configuration:** 9-module Phase 1 graph (`:composeApp`, `:core:model`, `:core:domain`, `:core:data-firebase`, `:core:ui`, `:feature:household`, `:feature:inventory`, `:feature:recipes`, `:feature:shopping`) managed via `gradle/libs.versions.toml` (`:feature:finance` reserved for Phase 4).
+- **Strict MVI Contract (`:core:ui`):** Every feature screen implements `MviViewModel<State, Intent, Effect>` exposing `StateFlow<UiState>`, sealed `UiIntent`, pure `Reducer`, and a `Channel<UiEffect>` for one-shot navigation/snackbars.
+- **Typed Domain Results (`:core:domain`):** Repositories and use cases return `AppResult<out T>` (`Success` / `Failure(AppError)`) with exhaustive sealed `AppError` (`Validation`, `PermissionDenied`, `OfflineRequired`, `NotFound`, `Unknown`).
+- **Thin Native `expect/actual` Bridges (`:core:ui`):** Camera/gallery picker + `<= 150 KB` JPEG compression (Android `ActivityResult`/`Bitmap`, iOS `PHPicker`/`UIImagePicker`/`jpegData`) and `DeepLinkHandler` flow—avoiding brittle third-party KMP camera plugins.
+- **Hybrid Multi-Household Session (`:core:domain`):** `SessionManager` exposes `StateFlow<HouseholdId?>` (persisted locally + synced to `users/{uid}.defaultHouseholdId`). Repositories and use cases accept explicit `HouseholdId` parameters; ViewModels `flatMapLatest` on `activeHouseholdId` so switching homes re-subscribes listeners cleanly without hidden global state in tests.
+- **Offline-First Firestore Write Policy (`:core:data-firebase`):** Default to `WriteBatch` + `FieldValue.increment` for all offline-capable kitchen mutations (*Log Purchase*, *Cook This*, *Complete Trip*, quick `+/-`); reserve online-required checks/batches for *Invite Redemption* and *Ownership Transfer* (returning `AppError.OfflineRequired` when offline).
+- **Testing, Emulators & CI:** `kotlin.test` + `kotlinx-coroutines-test` unit tests in `:core:model` and `:core:domain`, Firebase Auth + Firestore Emulator Suite configured in `firebase.json`, and GitHub Actions CI running Android build + `commonTest`.
 
 ---
 
@@ -322,6 +338,11 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Budget Cycle:** Configurable `budgetCycleStartDay` (`1`–`28`, default `1`, clean monthly reset with no rollover in Phase 1).
 - **Invites & Sole-`OWNER` Exit:** Shareable **deep link** (`https://semi.app/join/{code}` + `semi://join/{code}`) alongside a 6-character 7-day code; sole `OWNER` must transfer ownership before leaving or delete the Household.
 
+**Resolved in Draft v0.4 (KMP Architecture `/grill-me`):**
+- **Project Config:** `id.aktiadi.semi`, Android `minSdk 26` / `targetSdk 35`, iOS `15.0+` via SPM `firebase-ios-sdk` + `iosApp` Xcode project, 9-module Gradle graph (`gradle/libs.versions.toml`) with `:core:ui`.
+- **App Architecture:** Strict MVI (`MviViewModel`, `StateFlow`, sealed `UiIntent`, pure `Reducer`, `Channel<UiEffect>`), JetBrains Compose Navigation (`@Serializable` routes), Koin DI, typed `AppResult<T>`/`AppError`, thin `expect/actual` native photo/deep-link bridges in `:core:ui`, Hybrid `SessionManager` (`flatMapLatest` on `activeHouseholdId`), and `WriteBatch` + `FieldValue.increment` for offline kitchen mutations (online-required for invite redemption & ownership transfer).
+- **Tooling:** `kotlin.test` + `kotlinx-coroutines-test` unit tests (`:core:model`, `:core:domain`), Auth + Firestore Emulators in `firebase.json`, and GitHub Actions CI.
+
 **Remaining Next Steps:**
 1. **Phase 4 Auto-Posting:** Decide whether a grocery trip auto-posts a summary `EXPENSE` into `households/{id}/financeTransactions` by default or uses an opt-in toggle.
-2. **Rules & Kickoff:** Deploy `firestore.rules` once Cloud Firestore is initialized in `<your-firebase-project-id>`, or begin **`SEMI-6` (KMP + Compose Multiplatform + Firebase scaffold)**.
+2. **Kickoff:** Scaffold **`SEMI-6`** (9-module KMP + Compose Multiplatform + Firebase Android/iOS project).

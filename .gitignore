@@ -38,6 +38,7 @@ replay_pid*
 .env
 .env.*
 .firebaserc
+.agents/rules/local-anchors.md
 local.properties
 google-services.json
 GoogleService-Info.plist
