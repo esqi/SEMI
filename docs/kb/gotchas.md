@@ -1,10 +1,10 @@
 ---
 id: semi-gotchas
 audience: ai-agents
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
-# SEMI Engineering Gotchas (`KB-001`–`KB-011`)
+# SEMI Engineering Gotchas (`KB-001`–`KB-014`)
 
 Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equivalent lives in [`manifest.json`](manifest.json).
 
@@ -71,5 +71,23 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 ## KB-011 — `GIT_DEFAULT_HASH: sha256` in GitHub Actions
 - **Rule:** Keep `env: GIT_DEFAULT_HASH: sha256` at workflow scope in `.github/workflows/ci.yml`.
 - **Why:** This repository uses Git's SHA-256 object format; without it, `actions/checkout@v4` initializes a SHA-1 repo and fails with `fatal: couldn't find remote ref`.
-- **Files:** `.github/workflows/ci.yml`
+- **Files:** `.github/workflows/ci.yml`, `.github/workflows/distribute-android.yml`
 - **Check:** Verify `CI/android-and-common-tests` and `CI/ios-compile` pass the Checkout step on PRs.
+
+## KB-012 — Compose Edge-to-Edge Nested `Scaffold`, `IME` & Display Cutouts
+- **Rule:** Set `contentWindowInsets = WindowInsets(0, 0, 0, 0)` on the outer tab shell `Scaffold` and pass `.padding(innerPadding).consumeWindowInsets(innerPadding)` to `NavHost`; scrollable screens using `imePadding()` must call `.consumeWindowInsets(innerPadding)` first; screens without a `TopAppBar` should use `WindowInsets.safeDrawing.only(Top + Horizontal)`.
+- **Why:** Prevents double status-bar gaps above `TopAppBar`, dead bottom-bar gaps above the keyboard, and landscape/foldable display-cutout clipping.
+- **Files:** `composeApp/src/commonMain/kotlin/id/aktiadi/semi/App.kt`, `feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/ManageHomeScreen.kt`, `OnboardingScreen.kt`, `feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt`, `IngredientDetailScreen.kt`
+- **Check:** Inspect portrait, landscape, and open-keyboard layouts on Android.
+
+## KB-013 — Firestore 500-op `WriteBatch`, Atomic `photoBlobs` & UTF-8 Byte Caps
+- **Rule:** Chunk bulk `WriteBatch` ops (`<= 450`), delete removed/replaced `photoBlobs` inside the same `WriteBatch`, wrap ViewModel photo rollback deletes in `withContext(NonCancellable)`, guard `WASTE`/`COOK` to negative deltas, and validate `name`/`note` lengths by UTF-8 bytes (`encodeToByteArray().size`).
+- **Why:** Prevents 500-op batch failures, Spark storage blob leaks on cancellation/offline, positive waste audit events, and CJK/emoji rejections under Firestore `string.size()`.
+- **Files:** `core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt`, `core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/InventoryValidation.kt`, `feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt`, `IngredientDetailScreen.kt`
+- **Check:** `./gradlew testAndroidHostTest`
+
+## KB-014 — KMP Camera/Photo State, Temp Cleanup & Off-Main iOS Decoding
+- **Rule:** Persist sheet visibility, editing batch ID, and active photo target with `rememberSaveable`; delete Android `FileProvider` temp files on cancel and launch error; run iOS `UIImageJPEGRepresentation`, `NSData.toByteArray()`, and `decodeImageBitmap` on `Dispatchers.Default`, retain UIKit picker delegates in a set, and resolve presenters via `connectedScenes` (never deprecated `keyWindow`).
+- **Why:** Prevents lost camera captures on Activity recreation, orphaned cache files, main-thread UI freezes, and dropped iOS picker callbacks.
+- **Files:** `core/ui/src/androidMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.android.kt`, `core/ui/src/iosMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.ios.kt`, `core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CommonComponents.kt`, `feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt`, `IngredientDetailScreen.kt`
+- **Check:** `./gradlew :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64`

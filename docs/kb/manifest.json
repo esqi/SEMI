@@ -574,7 +574,49 @@
       "rootCause": "actions/checkout@v4 initializes Git with the default SHA-1 object format, which mismatches SHA-256 remotes.",
       "fix": "Set GIT_DEFAULT_HASH: sha256 in the workflow env so Git initializes with SHA-256 before actions/checkout runs.",
       "files": [
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        ".github/workflows/distribute-android.yml"
+      ]
+    },
+    {
+      "id": "KB-012",
+      "category": "ui",
+      "symptom": "Double status-bar gap above TopAppBar, dead bottom-bar gap above IME, or cutout clipping in landscape.",
+      "rootCause": "Nested Scaffolds apply systemBars twice, imePadding() runs without consumeWindowInsets(innerPadding), and systemBars omits displayCutout.",
+      "fix": "Set contentWindowInsets = WindowInsets(0, 0, 0, 0) on the outer shell Scaffold, chain consumeWindowInsets(innerPadding) before imePadding(), and use WindowInsets.safeDrawing for cutout safety.",
+      "files": [
+        "composeApp/src/commonMain/kotlin/id/aktiadi/semi/App.kt",
+        "feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/ManageHomeScreen.kt",
+        "feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/OnboardingScreen.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/IngredientDetailScreen.kt"
+      ]
+    },
+    {
+      "id": "KB-013",
+      "category": "firebase",
+      "symptom": "Bulk WriteBatch fails at 500 ops, cancelled photo uploads leak photoBlobs, positive WASTE events slip through, or CJK/emoji strings fail rules.",
+      "rootCause": "Unchunked WriteBatch, post-commit blob deletion without NonCancellable rollback, missing event sign guard, and UTF-16 char checks instead of Firestore UTF-8 byte checks.",
+      "fix": "Chunk bulk WriteBatch ops (<=450), delete removed/replaced photoBlobs inside the same WriteBatch, wrap ViewModel rollback deletes in withContext(NonCancellable), enforce negative deltas on WASTE/COOK, and check encodeToByteArray().size.",
+      "files": [
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/InventoryValidation.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/IngredientDetailScreen.kt"
+      ]
+    },
+    {
+      "id": "KB-014",
+      "category": "camera",
+      "symptom": "Android camera capture drops photos on rotation/process death, leaks temp files, or iOS picker freezes Main / drops callbacks.",
+      "rootCause": "Sheet/target state uses plain remember, launch errors skip temp-file cleanup, iOS encodes/decodes on Main with a single delegate slot and deprecated keyWindow.",
+      "fix": "Use rememberSaveable for sheet visibility/editingBatchId/activePhotoTarget, delete Android FileProvider temp files on cancel/error, run iOS encoding/decoding on Dispatchers.Default, retain delegates in a set, and use connectedScenes.",
+      "files": [
+        "core/ui/src/androidMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.android.kt",
+        "core/ui/src/iosMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.ios.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CommonComponents.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/IngredientDetailScreen.kt"
       ]
     }
   ]

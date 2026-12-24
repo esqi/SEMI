@@ -329,4 +329,27 @@ class InventoryViewModelsTest {
         assertEquals(milk.id, inventory.deletedIngredientId)
         assertTrue(analytics.events.any { it.first == "ingredient_deleted" })
     }
+
+    @Test
+    fun inventoryModuleResolvesBothViewModelsViaKoin() = runTest(testDispatcher) {
+        val koinApp = org.koin.dsl.koinApplication {
+            modules(
+                org.koin.dsl.module {
+                    single<id.aktiadi.semi.core.domain.SessionManager> { InMemorySessionManager(UserId("u1"), HouseholdId("h1")) }
+                    single<HouseholdRepository> { FakeHouseholdRepo() }
+                    single<InventoryRepository> { FakeInventoryRepo() }
+                    single<PhotoStorage> { FakePhotoStorage() }
+                    single<AnalyticsTracker> { FakeAnalytics() }
+                    single<ErrorReporter> { FakeErrors() }
+                },
+                inventoryModule,
+            )
+        }
+        try {
+            assertNotNull(koinApp.koin.get<FridgeViewModel>())
+            assertNotNull(koinApp.koin.get<IngredientDetailViewModel>())
+        } finally {
+            koinApp.close()
+        }
+    }
 }
