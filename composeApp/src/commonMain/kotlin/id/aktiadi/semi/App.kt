@@ -31,12 +31,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import id.aktiadi.semi.core.data.firebase.firebaseModule
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AuthState
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.domainModule
+import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
@@ -48,6 +50,8 @@ import id.aktiadi.semi.feature.household.OnboardingScreen
 import id.aktiadi.semi.feature.household.householdModule
 import id.aktiadi.semi.feature.inventory.FridgeRoute
 import id.aktiadi.semi.feature.inventory.FridgeScreen
+import id.aktiadi.semi.feature.inventory.IngredientDetailRoute
+import id.aktiadi.semi.feature.inventory.IngredientDetailScreen
 import id.aktiadi.semi.feature.inventory.inventoryModule
 import id.aktiadi.semi.feature.recipes.RecipesRoute
 import id.aktiadi.semi.feature.recipes.RecipesScreen
@@ -173,6 +177,7 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
         destination?.hasRoute(HomeRoute::class) == true -> "home"
         destination?.hasRoute(ManageHomeRoute::class) == true -> "manage_home"
         destination?.hasRoute(FridgeRoute::class) == true -> "fridge"
+        destination?.hasRoute(IngredientDetailRoute::class) == true -> "ingredient_detail"
         destination?.hasRoute(RecipesRoute::class) == true -> "recipes"
         destination?.hasRoute(ShoppingRoute::class) == true -> "shopping"
         else -> null
@@ -225,7 +230,18 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
                     onBack = { navController.popBackStack<ManageHomeRoute>(inclusive = true) },
                 )
             }
-            composable<FridgeRoute> { FridgeScreen() }
+            composable<FridgeRoute> {
+                FridgeScreen(
+                    onOpenIngredient = { id -> navController.navigate(IngredientDetailRoute(id.value)) },
+                )
+            }
+            composable<IngredientDetailRoute> { entry ->
+                val route = entry.toRoute<IngredientDetailRoute>()
+                IngredientDetailScreen(
+                    ingredientId = IngredientId(route.ingredientId),
+                    onBack = { navController.popBackStack<IngredientDetailRoute>(inclusive = true) },
+                )
+            }
             composable<RecipesRoute> { RecipesScreen() }
             composable<ShoppingRoute> { ShoppingScreen() }
         }

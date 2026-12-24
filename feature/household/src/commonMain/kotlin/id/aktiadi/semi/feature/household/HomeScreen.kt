@@ -49,15 +49,19 @@ import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.NoOpInventoryRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
+import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Money
+import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
@@ -69,6 +73,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
@@ -113,6 +118,7 @@ class HomeViewModel(
     private val householdRepository: HouseholdRepository,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
+    private val inventoryRepository: InventoryRepository = NoOpInventoryRepository,
 ) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState()) {
 
     init {
@@ -133,13 +139,30 @@ class HomeViewModel(
                     val active = households.firstOrNull { it.id == activeId } ?: households.firstOrNull()
                     households to active
                 }
-                .collect { (households, active) ->
+                .flatMapLatest { (households, active) ->
+                    if (active == null) {
+                        flowOf(Triple(households, null as Household?, 0))
+                    } else {
+                        inventoryRepository.observeIngredients(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                            .map { ingredients ->
+                                val today = todayLocalDate()
+                                val count = ingredients.count { ExpiryEvaluator.isExpiringOrExpired(it.nearestExpiry, today) }
+                                Triple(households, active, count)
+                            }
+                    }
+                }
+                .collect { (households, active, expiringSoonCount) ->
                     updateState { state ->
                         val currency = active?.currencyCode ?: "IDR"
                         state.copy(
                             households = households,
                             activeHousehold = active,
                             monthlySpent = Money(0L, currency),
+                            expiringSoonCount = expiringSoonCount,
                         )
                     }
                 }

@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "SEMI-7 complete, ready for SEMI-8",
+    "status": "SEMI-8 & SEMI-9 implemented, ready for SEMI-10",
     "platforms": [
       "android",
       "ios"
@@ -155,6 +155,7 @@
       "role": "Pure Kotlin domain models, value objects (Money, CurrencySpec, Quantity, UnitType), food safety, nutrition, and pack-size helpers.",
       "keyFiles": [
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Entities.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/ExpiryStatus.kt",
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Money.kt",
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Units.kt",
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/FoodSafetyGuidelines.kt",
@@ -178,6 +179,7 @@
       "role": "Repository interfaces, PhotoStorage, SessionManager, AppResult/AppError, and pure domain use cases.",
       "keyFiles": [
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/AppResult.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/InventoryValidation.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/PhotoStorage.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Repositories.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/SessionManager.kt",
@@ -204,6 +206,7 @@
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseInitializer.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseModule.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseTelemetry.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePhotoStorage.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.kt",
         "core/data-firebase/src/androidMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.android.kt",
@@ -266,7 +269,8 @@
       "plugin": "semi.kmp.feature",
       "role": "Fridge tab, ingredients catalog, storage zones, expiry batches, quick adjustments, waste logging, and purchase logging.",
       "keyFiles": [
-        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt"
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/IngredientDetailScreen.kt"
       ],
       "allowedDependencies": [
         ":core:model",

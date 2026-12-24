@@ -1,6 +1,7 @@
 package id.aktiadi.semi.core.ui.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.ImageBitmap
 import id.aktiadi.semi.core.domain.PhotoStorage
 
 /**
@@ -8,6 +9,7 @@ import id.aktiadi.semi.core.domain.PhotoStorage
  */
 interface PhotoPickerLauncher {
     fun launchGallery()
+    fun launchCamera()
 }
 
 const val DEFAULT_MAX_PHOTO_DIMENSION_PX = 1600
@@ -23,3 +25,5 @@ expect suspend fun compressToJpeg(
     maxBytes: Int = PhotoStorage.MAX_CLIENT_BYTES,
     maxDimensionPx: Int = DEFAULT_MAX_PHOTO_DIMENSION_PX,
 ): ByteArray
+
+expect fun decodeImageBitmap(bytes: ByteArray): ImageBitmap?
