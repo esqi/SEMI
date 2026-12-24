@@ -99,6 +99,7 @@ rules_version = '2';
 //   - lastPurchasedAt: timestamp (optional)
 //   - usualPackQty: number (optional, > 0)
 //   - usualPackUnit: string (optional, 1..16)
+//   - nutritionPer100Unit: map (optional, nutrition metrics: kcal, sugarGrams, sodiumMg, fatGrams, proteinGrams, carbsGrams)
 //   - needsReconciliation: bool (optional)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
@@ -184,6 +185,22 @@ rules_version = '2';
 //   - cookMinutes: int (optional, >= 0)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional)
+//
+// Subcollection: households/{householdId}/preparedMeals/{mealId}
+//   - recipeId: string (optional, 1..128)
+//   - title: string (required, 1..120)
+//   - servingsInitial: number (required, > 0)
+//   - servingsRemaining: number (required, >= 0, <= servingsInitial)
+//   - zone: string (required, 'FRIDGE' | 'FREEZER')
+//   - foodCategory: string (required, 'GENERAL' | 'MEAT_POULTRY' | 'SEAFOOD' | 'RICE_PASTA' | 'EGG_CREAMY_SANTAN' | 'SOUP_STEW')
+//   - cookedAt: timestamp (required)
+//   - recommendedEatBy: timestamp | string (required)
+//   - costPerServingMinor: int (required, >= 0)
+//   - nutritionPerServing: map (optional, nutrition metrics: kcal, sugarGrams, sodiumMg, fatGrams, proteinGrams, carbsGrams)
+//   - status: string (required, 'AVAILABLE' | 'EATEN' | 'DISCARDED')
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
 //   - deletedAt: timestamp (optional)
 //
 // Subcollection: households/{householdId}/shoppingListConfig/{configId}
@@ -326,6 +343,24 @@ service cloud.firestore {
 
     function isValidList(val, maxSize) {
       return val is list && val.size() <= maxSize;
+    }
+
+    function isValidNutritionMetric(m, key, maxVal) {
+      return !(key in m)
+        || ((m[key] is int || m[key] is float) && m[key] >= 0 && m[key] <= maxVal);
+    }
+
+    function isValidNutritionMap(m) {
+      return m is map
+        && m.keys().hasOnly([
+          'kcal', 'sugarGrams', 'sodiumMg', 'fatGrams', 'proteinGrams', 'carbsGrams'
+        ])
+        && isValidNutritionMetric(m, 'kcal', 100000)
+        && isValidNutritionMetric(m, 'sugarGrams', 10000)
+        && isValidNutritionMetric(m, 'sodiumMg', 1000000)
+        && isValidNutritionMetric(m, 'fatGrams', 10000)
+        && isValidNutritionMetric(m, 'proteinGrams', 10000)
+        && isValidNutritionMetric(m, 'carbsGrams', 10000);
     }
 
     // ========================================================================
@@ -523,8 +558,8 @@ service cloud.firestore {
           'name', 'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
           'cachedTotalQty', 'stapleLevel', 'lowStockThreshold', 'nearestExpiry',
           'bestKnownStoreId', 'bestKnownUnitPriceMinor', 'latestUnitPriceMinor',
-          'lastPurchasedAt', 'usualPackQty', 'usualPackUnit', 'needsReconciliation',
-          'createdAt', 'updatedAt', 'deletedAt'
+          'lastPurchasedAt', 'usualPackQty', 'usualPackUnit', 'nutritionPer100Unit',
+          'needsReconciliation', 'createdAt', 'updatedAt', 'deletedAt'
         ])
         && isValidString(data.name, 1, 120)
         && (!('trackingMode' in data) || data.trackingMode == null || data.trackingMode in ['EXACT', 'LEVEL'])
@@ -541,6 +576,7 @@ service cloud.firestore {
         && isOptionalTimestamp(data, 'lastPurchasedAt')
         && isOptionalNumberGtZero(data, 'usualPackQty')
         && isOptionalString(data, 'usualPackUnit', 1, 16)
+        && (!('nutritionPer100Unit' in data) || data.nutritionPer100Unit == null || isValidNutritionMap(data.nutritionPer100Unit))
         && isOptionalBool(data, 'needsReconciliation')
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt')
@@ -673,6 +709,38 @@ service cloud.firestore {
         && isOptionalIntMin(data, 'cookMinutes', 0)
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
+    function isValidPreparedMeal(data) {
+      return hasRequiredFields(data, [
+          'title', 'servingsInitial', 'servingsRemaining', 'zone', 'foodCategory',
+          'cookedAt', 'recommendedEatBy', 'costPerServingMinor', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'recipeId', 'title', 'servingsInitial', 'servingsRemaining', 'zone',
+          'foodCategory', 'cookedAt', 'recommendedEatBy', 'costPerServingMinor',
+          'nutritionPerServing', 'status', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isOptionalString(data, 'recipeId', 1, 128)
+        && isValidString(data.title, 1, 120)
+        && data.servingsInitial is number && data.servingsInitial > 0
+        && data.servingsRemaining is number
+        && data.servingsRemaining >= 0
+        && data.servingsRemaining <= data.servingsInitial
+        && data.zone in ['FRIDGE', 'FREEZER']
+        && data.foodCategory in [
+          'GENERAL', 'MEAT_POULTRY', 'SEAFOOD', 'RICE_PASTA',
+          'EGG_CREAMY_SANTAN', 'SOUP_STEW'
+        ]
+        && data.cookedAt is timestamp
+        && (data.recommendedEatBy is timestamp || isValidString(data.recommendedEatBy, 8, 32))
+        && data.costPerServingMinor is int && data.costPerServingMinor >= 0
+        && (!('nutritionPerServing' in data) || data.nutritionPerServing == null || isValidNutritionMap(data.nutritionPerServing))
+        && data.status in ['AVAILABLE', 'EATEN', 'DISCARDED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
         && isOptionalTimestamp(data, 'deletedAt');
     }
 
@@ -933,6 +1001,15 @@ service cloud.firestore {
         allow create: if canWriteHousehold(householdId) && isValidRecipe(request.resource.data);
         allow update: if canWriteHousehold(householdId)
           && isValidRecipe(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if canWriteHousehold(householdId);
+      }
+
+      match /preparedMeals/{mealId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create: if canWriteHousehold(householdId) && isValidPreparedMeal(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isValidPreparedMeal(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
       }

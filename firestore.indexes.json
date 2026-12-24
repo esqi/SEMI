@@ -15,6 +15,14 @@
         { "fieldPath": "ingredientId", "order": "ASCENDING" },
         { "fieldPath": "purchasedAt", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "preparedMeals",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "recommendedEatBy", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
