@@ -5,11 +5,12 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 # SEMI Project Rules
 
 ## 1. Firebase Spark Plan Constraints
-- Target the **free Firebase Spark plan** (Auth + Cloud Firestore only). Do **not** introduce Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) unless explicitly approved.
+- Target the **free Firebase Spark plan** (Auth, Cloud Firestore, Analytics, Crashlytics, and App Distribution). Do **not** introduce Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) unless explicitly approved.
 - Store Phase 1 photos (receipts, barcodes, expiry labels) as compressed `<= 150 KB` JPEG/WebP blobs in `households/{householdId}/photoBlobs/{photoId}` behind a `:core:domain` `PhotoStorage` interface, fetched lazily on tap.
+- **Zero-PII Telemetry & Debug Opt-Out:** Never send emails, passwords, display names, invite codes, or household names to Analytics or Crashlytics (attach only opaque IDs such as `uid` and `active_household`). Default collection OFF in `AndroidManifest.xml` and `Info.plist` so debug builds never emit before `FirebaseInitializer.configureIfNeeded()` runs eagerly on startup.
 
 ## 2. Public Repository Hygiene
-- **Never commit** `.firebaserc`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, personal Firebase project IDs, or private Atlassian (`*.atlassian.net`) URLs.
+- **Never commit** `.firebaserc`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, `.agents/rules/local-anchors.md`, personal Firebase project IDs, Firebase App IDs, or private Atlassian (`*.atlassian.net`) URLs.
 - Keep `.firebaserc.example` as the committed template.
 
 ## 3. Security Rules & Architecture Boundaries
@@ -18,6 +19,9 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 
 ## 4. Machine-Readable Knowledge Base
 - Start from `llms.txt` and `docs/kb/manifest.json` (`docs/kb/module-map.md`, `docs/kb/gotchas.md`) before modifying Gradle config, Firebase code, or module boundaries.
+- Update `docs/kb/manifest.json`, `docs/kb/module-map.md`, and `docs/knowledge-base.md` whenever dependencies, Firebase services, or module boundaries change.
 
-## 5. Git Workflow
-- Maintain a linear git history: avoid merge commits whenever possible. Use **Rebase and merge** (or squash PR commits first, then rebase-and-merge) and pull with `--ff-only` or `--rebase`.
+## 5. Git, Review & CI Workflow
+- The default branch is **`main`**. Maintain a linear git history: squash PR commits, use **Rebase and merge** (`gh pr merge --rebase --delete-branch`), never create merge commits, and pull with `--ff-only` or `--rebase`.
+- Run an **independent subagent code review** over `git diff main` (plus untracked files) and fix High/Medium findings **before** opening or amending/force-pushing a PR.
+- Keep `GIT_DEFAULT_HASH: sha256` in GitHub Actions workflows (SHA-256 repo) and keep `ios-compile` gated to `push` on `main` / `workflow_dispatch` so macOS runner queues do not block PRs.

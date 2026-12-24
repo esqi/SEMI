@@ -1,6 +1,8 @@
 package id.aktiadi.semi
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -181,6 +183,7 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
     val showBottomBar = topLevelTabs.any { destination?.hasRoute(it.route::class) == true } || destination == null
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
@@ -208,7 +211,9 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
         NavHost(
             navController = navController,
             startDestination = HomeRoute,
-            modifier = Modifier.padding(innerPadding),
+            modifier = Modifier
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             composable<HomeRoute> {
                 HomeScreen(
