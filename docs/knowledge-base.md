@@ -186,8 +186,9 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
   - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, executing `./gradlew testAndroidHostTest :androidApp:assembleDebug`.
   - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
 - **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**
-  - Manual (`workflow_dispatch`) only; currently restricted to `main` (commented pattern shows how to add `release/*` later).
-  - Builds APK or AAB (`release` or `debug`), retains it for 30 days as a GitHub Actions Artifact, and uploads it to **Firebase App Distribution** (free on Spark plan).
+  - Automatically runs on code `push` to `main` (skipping `docs/**`, `**/*.md`, `.agents/**`, `llms.txt`, and `.github/pull_request_template.md`), running `./gradlew testAndroidHostTest` before building and uploading the `release` APK to `internal-testers` with release notes derived from the commit subject.
+  - Also supports manual `workflow_dispatch` on `main` to build `release` or `debug` APK/AAB with custom tester groups or release notes.
+  - Retains every built artifact for 30 days as a GitHub Actions Artifact.
   - **Required GitHub Actions Secrets:**
     - `GOOGLE_SERVICES_JSON_B64` — base64-encoded `androidApp/google-services.json`.
     - `FIREBASE_ANDROID_APP_ID` — Firebase Android App ID.

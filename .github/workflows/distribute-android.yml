@@ -1,6 +1,15 @@
 name: Distribute Android (Firebase App Distribution)
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".agents/**"
+      - "llms.txt"
+      - ".github/pull_request_template.md"
   workflow_dispatch:
     inputs:
       build_variant:
@@ -34,6 +43,10 @@ env:
   # Required so actions/checkout@v4 matches this repository's SHA-256 Git object format.
   GIT_DEFAULT_HASH: sha256
 
+concurrency:
+  group: distribute-android-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   distribute-android:
     runs-on: ubuntu-latest
@@ -50,6 +63,47 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Resolve distribution inputs
+        id: config
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VARIANT: ${{ inputs.build_variant }}
+          INPUT_FORMAT: ${{ inputs.artifact_format }}
+          INPUT_TESTER_GROUPS: ${{ inputs.tester_groups }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            VARIANT="$INPUT_VARIANT"
+            FORMAT="$INPUT_FORMAT"
+            TESTER_GROUPS="$INPUT_TESTER_GROUPS"
+            RELEASE_NOTES="$INPUT_RELEASE_NOTES"
+          else
+            VARIANT="release"
+            FORMAT="apk"
+            TESTER_GROUPS="internal-testers"
+            COMMIT_SUBJECT="$(git log -1 --pretty=%s | tr '\r\n' ' ' | sed 's/"/'\''/g; s/[[:space:]]*$//')"
+            SHORT_SHA="${GITHUB_SHA::7}"
+            RELEASE_NOTES="${COMMIT_SUBJECT} (${SHORT_SHA})"
+          fi
+
+          TESTER_GROUPS="$(printf '%s' "$TESTER_GROUPS" | tr -d '\r\n')"
+          if [[ -z "$TESTER_GROUPS" ]]; then
+            echo "::error::tester_groups must not be empty"
+            exit 1
+          fi
+
+          DELIM="EOF_$(openssl rand -hex 16)"
+          echo "variant=$VARIANT" >> "$GITHUB_OUTPUT"
+          echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
+          echo "tester_groups=$TESTER_GROUPS" >> "$GITHUB_OUTPUT"
+          {
+            echo "release_notes<<$DELIM"
+            printf '%s\n' "$RELEASE_NOTES"
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Distribution config: variant=$VARIANT format=$FORMAT groups=$TESTER_GROUPS"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -75,8 +129,12 @@ jobs:
           fi
           printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 --decode > androidApp/google-services.json
 
+      - name: Run unit tests before auto-distribution
+        if: github.event_name == 'push'
+        run: ./gradlew testAndroidHostTest
+
       - name: Decode Android release keystore
-        if: inputs.build_variant == 'release'
+        if: steps.config.outputs.variant == 'release'
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -95,13 +153,13 @@ jobs:
       - name: Build Android artifact
         id: build
         env:
-          ANDROID_KEYSTORE_PATH: ${{ inputs.build_variant == 'release' && format('{0}/release.jks', runner.temp) || '' }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ inputs.build_variant == 'release' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
-          ANDROID_KEY_ALIAS: ${{ inputs.build_variant == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
-          ANDROID_KEY_PASSWORD: ${{ inputs.build_variant == 'release' && secrets.ANDROID_KEY_PASSWORD || '' }}
+          VARIANT: ${{ steps.config.outputs.variant }}
+          FORMAT: ${{ steps.config.outputs.format }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.config.outputs.variant == 'release' && format('{0}/release.jks', runner.temp) || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ steps.config.outputs.variant == 'release' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ steps.config.outputs.variant == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ steps.config.outputs.variant == 'release' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
-          VARIANT="${{ inputs.build_variant }}"
-          FORMAT="${{ inputs.artifact_format }}"
 
           if [[ "$VARIANT" == "release" && "$FORMAT" == "apk" ]]; then
             TASK=":androidApp:assembleRelease"
@@ -139,7 +197,7 @@ jobs:
       - name: Upload APK/AAB to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: semi-android-${{ inputs.build_variant }}-${{ inputs.artifact_format }}-${{ github.run_number }}
+          name: semi-android-${{ steps.config.outputs.variant }}-${{ steps.config.outputs.format }}-${{ github.run_number }}
           path: ${{ steps.build.outputs.artifact_path }}
           retention-days: 30
           if-no-files-found: error
@@ -148,8 +206,8 @@ jobs:
         env:
           FIREBASE_ANDROID_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          TESTER_GROUPS: ${{ inputs.tester_groups }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
+          TESTER_GROUPS: ${{ steps.config.outputs.tester_groups }}
+          RELEASE_NOTES: ${{ steps.config.outputs.release_notes }}
           ARTIFACT_PATH: ${{ steps.build.outputs.artifact_path }}
         run: |
           if [[ -z "$FIREBASE_ANDROID_APP_ID" ]]; then
@@ -166,8 +224,8 @@ jobs:
 
           npx -y firebase-tools@latest appdistribution:distribute "$ARTIFACT_PATH" \
             --app "$FIREBASE_ANDROID_APP_ID" \
-            --groups "$TESTER_GROUPS" \
-            --release-notes "$RELEASE_NOTES" \
+            --groups="$TESTER_GROUPS" \
+            --release-notes="$RELEASE_NOTES" \
             --non-interactive
 
       - name: Cleanup temporary secrets
