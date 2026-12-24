@@ -16,6 +16,7 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 ## 3. Security Rules & Architecture Boundaries
 - Always delegate `firestore.rules` edits to `firestore-rules-author` and validate with `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive`.
 - Follow the phased MVP scope in `docs/design-doc.md` (`:core:model`, `:core:domain`, `:core:data-firebase`, `:feature:*`) and keep `:feature:finance` decoupled from `:feature:inventory`.
+- Validate string caps by **UTF-8 bytes** (matching Firestore `string.size()`), chunk bulk `WriteBatch`es (`<= 450` ops), delete replaced/removed `photoBlobs` atomically inside the `WriteBatch` (with `NonCancellable` rollback in ViewModels), and use edge-to-edge `WindowInsets` (`consumeWindowInsets` before `imePadding`, `safeDrawing` for cutouts).
 
 ## 4. Machine-Readable Knowledge Base
 - Start from `llms.txt` and `docs/kb/manifest.json` (`docs/kb/module-map.md`, `docs/kb/gotchas.md`) before modifying Gradle config, Firebase code, or module boundaries.
@@ -24,4 +25,4 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 ## 5. Git, Review & CI Workflow
 - The default branch is **`main`**. Maintain a linear git history: squash PR commits, use **Rebase and merge** (`gh pr merge --rebase --delete-branch`), never create merge commits, and pull with `--ff-only` or `--rebase`.
 - Run an **independent subagent code review** over `git diff main` (plus untracked files) and fix High/Medium findings **before** opening or amending/force-pushing a PR.
-- Keep `GIT_DEFAULT_HASH: sha256` in GitHub Actions workflows (SHA-256 repo) and keep `ios-compile` gated to `push` on `main` / `workflow_dispatch` so macOS runner queues do not block PRs.
+- Keep `GIT_DEFAULT_HASH: sha256` in GitHub Actions workflows (SHA-256 repo), keep `ios-compile` gated to `push` on `main` / `workflow_dispatch`, and keep `distribute-android.yml` auto-distributing on code `push` to `main` (skipping docs/agent-only paths, independent of `ios-compile`). Pass dynamic values to `run:` via `env:` (no raw `${{ }}` interpolation) and use randomized `GITHUB_OUTPUT` delimiters.

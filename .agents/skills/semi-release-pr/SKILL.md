@@ -25,6 +25,10 @@ python3 -m json.tool docs/kb/manifest.json > /dev/null
 Delegate a read-only `research` subagent to review `git diff main` and any untracked files for:
 - Firebase Spark-plan compliance and zero-PII telemetry (no emails, passwords, names, invite codes, or home names).
 - Debug cold-start safety (default-off Analytics/Crashlytics collection in manifest/plist).
+- Edge-to-edge `WindowInsets` (no double top/bottom padding, `consumeWindowInsets(innerPadding)` before `imePadding()`, `safeDrawing` cutout safety).
+- Camera & sheet state (`rememberSaveable` across Activity recreation, temp-file cleanup on cancel/error, off-Main image encoding/decoding).
+- Firestore data safety (chunked `WriteBatch` `<= 450` ops, atomic `photoBlobs` deletion + `NonCancellable` ViewModel rollback, UTF-8 byte-length validation, negative-delta guard on `WASTE`/`COOK`).
+- GitHub Actions hardening (`env:` instead of raw `${{ }}` in `run:`, randomized `GITHUB_OUTPUT` delimiters, `GIT_DEFAULT_HASH: sha256`).
 - Security rules, KMP boundaries, error handling, tests, and public-repo hygiene.
 
 Fix all valid High and Medium findings, then re-run Step 1.
@@ -48,9 +52,11 @@ git ls-files -zco --exclude-standard | xargs -0 grep -nE '<personal-firebase-pro
 gh pr merge <PR_NUMBER> --rebase --delete-branch
 git checkout main && git pull --ff-only origin main
 ```
+- Transition completed Jira ticket(s) to `Done` after discovering available transitions (never hardcode/guess transition IDs).
 
 ## 6. Android Release Distribution (Automatic on `main`)
 Code pushes/merges to `main` automatically run `distribute-android.yml` (skipping docs/agent/markdown-only commits), executing `./gradlew testAndroidHostTest` before uploading the `release` APK to `internal-testers` with the commit subject as release notes.
+Verify the auto-triggered run on `main` via `gh run list --workflow="distribute-android.yml" --limit 2` and `gh run view <RUN_ID>`.
 
 To trigger a manual override (e.g., `debug` build, `aab`, or custom tester groups/notes):
 ```bash

@@ -112,7 +112,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.module.dsl.viewModelOf
+import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 @Serializable
@@ -479,8 +479,26 @@ class FridgeViewModel(
 }
 
 val inventoryModule = module {
-    viewModelOf(::FridgeViewModel)
-    viewModelOf(::IngredientDetailViewModel)
+    viewModel {
+        FridgeViewModel(
+            sessionManager = get(),
+            householdRepository = get(),
+            inventoryRepository = get(),
+            photoStorage = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+        )
+    }
+    viewModel {
+        IngredientDetailViewModel(
+            sessionManager = get(),
+            householdRepository = get(),
+            inventoryRepository = get(),
+            photoStorage = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
