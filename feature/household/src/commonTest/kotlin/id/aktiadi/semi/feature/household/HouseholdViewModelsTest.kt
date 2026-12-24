@@ -1,8 +1,10 @@
 package id.aktiadi.semi.feature.household
 
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.model.Household
@@ -124,10 +126,52 @@ class HouseholdViewModelsTest {
         override suspend fun deleteHousehold(householdId: HouseholdId): AppResult<Unit> = AppResult.Success(Unit)
     }
 
+    private class FakeAnalyticsTracker : AnalyticsTracker {
+        val events = mutableListOf<Pair<String, Map<String, Any>>>()
+        val screens = mutableListOf<String>()
+        var lastUserId: String? = null
+
+        override fun logEvent(name: String, params: Map<String, Any>) {
+            events.add(name to params)
+        }
+
+        override fun logScreenView(screenName: String) {
+            screens.add(screenName)
+        }
+
+        override fun setUserId(userId: String?) {
+            this.lastUserId = userId
+        }
+
+        override fun setUserProperty(name: String, value: String?) = Unit
+    }
+
+    private class FakeErrorReporter : ErrorReporter {
+        val nonFatals = mutableListOf<Pair<Throwable, Map<String, String>>>()
+        var lastUserId: String? = null
+        val customKeys = mutableMapOf<String, String>()
+
+        override fun setUserId(userId: String?) {
+            this.lastUserId = userId
+        }
+
+        override fun setCustomKey(key: String, value: String) {
+            customKeys[key] = value
+        }
+
+        override fun log(message: String) = Unit
+
+        override fun recordNonFatal(throwable: Throwable, context: Map<String, String>) {
+            nonFatals.add(throwable to context)
+        }
+    }
+
     @Test
     fun authViewModelValidatesAndSubmitsEmailAndGoogle() = runTest(testDispatcher) {
         val repo = FakeAuthRepo()
-        val vm = AuthViewModel(repo)
+        val analytics = FakeAnalyticsTracker()
+        val errors = FakeErrorReporter()
+        val vm = AuthViewModel(repo, analytics, errors)
 
         vm.onIntent(AuthIntent.Submit)
         assertNotNull(vm.state.value.errorMessage)
@@ -138,10 +182,13 @@ class HouseholdViewModelsTest {
         advanceUntilIdle()
         assertEquals("chef@example.com", repo.lastSignInEmail)
         assertEquals(null, vm.state.value.errorMessage)
+        assertEquals("auth_sign_in" to mapOf<String, Any>("method" to "email"), analytics.events.last())
 
         vm.onIntent(AuthIntent.GoogleTokenReceived(AppResult.Success("tok-123")))
         advanceUntilIdle()
         assertEquals("tok-123", repo.lastGoogleToken)
+        assertEquals("auth_sign_in" to mapOf<String, Any>("method" to "google"), analytics.events.last())
+        assertTrue(analytics.events.none { (_, params) -> params.values.any { it.toString().contains("chef@example.com") } })
     }
 
     @Test
@@ -149,7 +196,8 @@ class HouseholdViewModelsTest {
         val auth = FakeAuthRepo()
         val households = FakeHouseholdRepo()
         val session = InMemorySessionManager(initialUserId = UserId("u1"))
-        val vm = OnboardingViewModel(auth, households, session)
+        val analytics = FakeAnalyticsTracker()
+        val vm = OnboardingViewModel(auth, households, session, analytics)
 
         vm.onIntent(OnboardingIntent.HomeNameChanged("Our Kitchen"))
         vm.onIntent(OnboardingIntent.CurrencyChanged("USD"))
@@ -164,6 +212,8 @@ class HouseholdViewModelsTest {
         advanceUntilIdle()
         assertEquals(50_050L, households.lastCreatedBudgetMinor)
         assertEquals(HouseholdId("h1"), session.activeHouseholdId.value)
+        assertTrue(analytics.events.any { it.first == "household_created" })
+        assertTrue(analytics.events.none { (_, params) -> params.values.any { it.toString().contains("Our Kitchen") } })
 
         vm.onIntent(OnboardingIntent.PrefillInvite("k7p9m2"))
         // Repeated prefill (e.g. rotation) must not override user switching back to CREATE.
@@ -174,6 +224,8 @@ class HouseholdViewModelsTest {
         advanceUntilIdle()
         assertEquals("K7P9M2", households.lastRedeemedCode)
         assertEquals(HouseholdId("h-joined"), session.activeHouseholdId.value)
+        assertTrue(analytics.events.any { it.first == "household_joined" })
+        assertTrue(analytics.events.none { (_, params) -> params.values.any { it.toString().contains("K7P9M2") } })
     }
 
     @Test
@@ -187,7 +239,8 @@ class HouseholdViewModelsTest {
             HouseholdMember(UserId("u2"), "Partner", MemberRole.MEMBER),
         )
 
-        val vm = ManageHomeViewModel(auth, households, session)
+        val analytics = FakeAnalyticsTracker()
+        val vm = ManageHomeViewModel(auth, households, session, analytics)
         advanceUntilIdle()
         assertTrue(vm.state.value.isSoleOwner)
 
@@ -199,6 +252,7 @@ class HouseholdViewModelsTest {
         advanceUntilIdle()
         assertEquals(MemberRole.VIEWER, households.lastInviteRole)
         assertEquals(1, vm.state.value.invites.size)
+        assertEquals("invite_created" to mapOf<String, Any>("role" to "VIEWER"), analytics.events.last())
     }
 
     @Test
@@ -217,5 +271,72 @@ class HouseholdViewModelsTest {
         assertEquals(0, households.observeInvitesCallCount)
         assertEquals(MemberRole.MEMBER, vm.state.value.currentRole)
         assertTrue(vm.state.value.invites.isEmpty())
+    }
+
+    @Test
+    fun authViewModelLogsStableErrorTypeAndReportsUnexpectedNonFatals() = runTest(testDispatcher) {
+        val repo = FakeAuthRepo().apply { shouldFail = true }
+        val analytics = FakeAnalyticsTracker()
+        val errors = FakeErrorReporter()
+        val vm = AuthViewModel(repo, analytics, errors)
+
+        vm.onIntent(AuthIntent.EmailChanged("chef@example.com"))
+        vm.onIntent(AuthIntent.PasswordChanged("password123"))
+        vm.onIntent(AuthIntent.Submit)
+        advanceUntilIdle()
+        assertEquals(
+            "auth_error" to mapOf<String, Any>("method" to "email", "error_type" to "permission_denied"),
+            analytics.events.last(),
+        )
+        assertTrue(errors.nonFatals.isEmpty())
+
+        val boom = IllegalStateException("play services boom")
+        vm.onIntent(AuthIntent.GoogleTokenReceived(AppResult.Failure(AppError.Unknown("Google failed", boom))))
+        assertEquals(
+            "auth_error" to mapOf<String, Any>("method" to "google", "error_type" to "unknown"),
+            analytics.events.last(),
+        )
+        assertEquals(1, errors.nonFatals.size)
+        assertEquals(boom, errors.nonFatals.first().first)
+        assertEquals("auth_google_credential", errors.nonFatals.first().second["operation"])
+    }
+
+    @Test
+    fun homeAndManageHomeLogPrivacySafeEvents() = runTest(testDispatcher) {
+        val auth = FakeAuthRepo()
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        val analytics = FakeAnalyticsTracker()
+        val errors = FakeErrorReporter()
+        households.householdsFlow.value = listOf(Household(HouseholdId("h1"), "Secret Home", "IDR", memberIds = listOf("u1")))
+        households.membersFlow.value = listOf(HouseholdMember(UserId("u1"), "Owner", MemberRole.OWNER))
+
+        val homeVm = HomeViewModel(session, households, analytics, errors)
+        advanceUntilIdle()
+        homeVm.onIntent(HomeIntent.SwitchHousehold(HouseholdId("h2")))
+        homeVm.onIntent(HomeIntent.CreateHousehold("Beach House", "USD"))
+        advanceUntilIdle()
+        homeVm.onIntent(HomeIntent.JoinByCode("K7P9M2"))
+        advanceUntilIdle()
+
+        assertTrue(analytics.events.any { it.first == "household_switched" })
+        assertTrue(analytics.events.any { it.first == "household_created" && it.second["source"] == "home" })
+        assertTrue(analytics.events.any { it.first == "household_joined" && it.second["source"] == "home" })
+
+        session.setActiveHousehold(HouseholdId("h1"))
+        val manageVm = ManageHomeViewModel(auth, households, session, analytics, errors)
+        advanceUntilIdle()
+        manageVm.onIntent(ManageHomeIntent.DeleteHome)
+        advanceUntilIdle()
+        manageVm.onIntent(ManageHomeIntent.SignOut)
+        advanceUntilIdle()
+        assertTrue(analytics.events.any { it.first == "household_deleted" })
+        assertTrue(analytics.events.any { it.first == "auth_sign_out" && it.second["source"] == "manage_home" })
+        assertTrue(analytics.events.none { (_, params) ->
+            params.values.any { v ->
+                val s = v.toString()
+                s.contains("Secret Home") || s.contains("Beach House") || s.contains("K7P9M2")
+            }
+        })
     }
 }

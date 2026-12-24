@@ -35,11 +35,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
@@ -83,6 +88,8 @@ class OnboardingViewModel(
     private val authRepository: AuthRepository,
     private val householdRepository: HouseholdRepository,
     private val sessionManager: SessionManager,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : MviViewModel<OnboardingState, OnboardingIntent, OnboardingEffect>(OnboardingState()) {
 
     override fun reduce(state: OnboardingState, intent: OnboardingIntent): OnboardingState = when (intent) {
@@ -160,9 +167,20 @@ class OnboardingViewModel(
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
                     sessionManager.setActiveHousehold(result.data.id)
+                    analyticsTracker.logEvent(
+                        "household_created",
+                        mapOf(
+                            "source" to "onboarding",
+                            "currency" to current.currencyCode,
+                            "has_budget" to (budgetMinor != null),
+                        ),
+                    )
                     updateState { it.copy(isLoading = false) }
                 }
-                is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(result.error, "onboarding_create_household")
+                    updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                }
             }
         }
     }
@@ -185,9 +203,13 @@ class OnboardingViewModel(
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
                     sessionManager.setActiveHousehold(result.data)
+                    analyticsTracker.logEvent("household_joined", mapOf("source" to "onboarding"))
                     updateState { it.copy(isLoading = false) }
                 }
-                is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(result.error, "onboarding_join_household")
+                    updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                }
             }
         }
     }
@@ -200,9 +222,13 @@ class OnboardingViewModel(
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
                     sessionManager.clearSession()
+                    analyticsTracker.logEvent("auth_sign_out", mapOf("source" to "onboarding"))
                     updateState { it.copy(isLoading = false) }
                 }
-                is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = res.error.message) }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "onboarding_sign_out")
+                    updateState { it.copy(isLoading = false, errorMessage = res.error.message) }
+                }
             }
         }
     }

@@ -10,9 +10,11 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +30,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import id.aktiadi.semi.core.data.firebase.firebaseModule
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AuthState
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.SessionManager
@@ -81,58 +84,66 @@ private val topLevelTabs = listOf(
 @Composable
 fun SemiApp() {
     SemiTheme {
-        val sessionManager: SessionManager = koinInject()
-        val householdRepository: HouseholdRepository = koinInject()
-        val authState by sessionManager.authState.collectAsStateWithLifecycle()
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            val sessionManager: SessionManager = koinInject()
+            val householdRepository: HouseholdRepository = koinInject()
+            val analyticsTracker: AnalyticsTracker = koinInject()
+            val authState by sessionManager.authState.collectAsStateWithLifecycle()
 
-        when (val current = authState) {
-            AuthState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
-            AuthState.Unauthenticated -> {
-                AuthScreen()
-            }
-            is AuthState.Authenticated -> {
-                val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
-                val householdsState by androidx.compose.runtime.remember(current.userId) {
-                    householdRepository.observeHouseholds(current.userId)
-                        .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
-                        .catch { e ->
-                            if (e is CancellationException) throw e
-                            emit(emptyList())
-                        }
-                }.collectAsStateWithLifecycle(initialValue = null)
-
-                val households = householdsState
-                val knownHouseholdIds = androidx.compose.runtime.remember(current.userId) {
-                    mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
-                }
-                LaunchedEffect(households, activeHouseholdId) {
-                    if (households != null && households.isNotEmpty()) {
-                        val currentIds = households.map { it.id }.toSet()
-                        val activeRemoved = activeHouseholdId != null &&
-                            activeHouseholdId !in currentIds &&
-                            activeHouseholdId in knownHouseholdIds
-                        knownHouseholdIds.addAll(currentIds)
-                        if (activeHouseholdId == null || activeRemoved) {
-                            sessionManager.setActiveHousehold(households.first().id)
-                        }
+            when (val current = authState) {
+                AuthState.Loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
                 }
+                AuthState.Unauthenticated -> {
+                    LaunchedEffect(Unit) { analyticsTracker.logScreenView("auth") }
+                    AuthScreen()
+                }
+                is AuthState.Authenticated -> {
+                    val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
+                    val householdsState by androidx.compose.runtime.remember(current.userId) {
+                        householdRepository.observeHouseholds(current.userId)
+                            .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                    }.collectAsStateWithLifecycle(initialValue = null)
 
-                when {
-                    households == null -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                    val households = householdsState
+                    val knownHouseholdIds = androidx.compose.runtime.remember(current.userId) {
+                        mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
+                    }
+                    LaunchedEffect(households, activeHouseholdId) {
+                        if (households != null && households.isNotEmpty()) {
+                            val currentIds = households.map { it.id }.toSet()
+                            val activeRemoved = activeHouseholdId != null &&
+                                activeHouseholdId !in currentIds &&
+                                activeHouseholdId in knownHouseholdIds
+                            knownHouseholdIds.addAll(currentIds)
+                            if (activeHouseholdId == null || activeRemoved) {
+                                sessionManager.setActiveHousehold(households.first().id)
+                            }
                         }
                     }
-                    households.isEmpty() -> {
-                        OnboardingScreen()
-                    }
-                    else -> {
-                        AuthenticatedHomeShell()
+
+                    when {
+                        households == null -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                        households.isEmpty() -> {
+                            LaunchedEffect(Unit) { analyticsTracker.logScreenView("onboarding") }
+                            OnboardingScreen()
+                        }
+                        else -> {
+                            AuthenticatedHomeShell(analyticsTracker)
+                        }
                     }
                 }
             }
@@ -141,7 +152,7 @@ fun SemiApp() {
 }
 
 @Composable
-private fun AuthenticatedHomeShell() {
+private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
     val navController = rememberNavController()
     val pendingInvite by DeepLinkHandler.pendingInvite.collectAsStateWithLifecycle()
 
@@ -156,6 +167,17 @@ private fun AuthenticatedHomeShell() {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
+    val screenName = when {
+        destination?.hasRoute(HomeRoute::class) == true -> "home"
+        destination?.hasRoute(ManageHomeRoute::class) == true -> "manage_home"
+        destination?.hasRoute(FridgeRoute::class) == true -> "fridge"
+        destination?.hasRoute(RecipesRoute::class) == true -> "recipes"
+        destination?.hasRoute(ShoppingRoute::class) == true -> "shopping"
+        else -> null
+    }
+    LaunchedEffect(screenName) {
+        screenName?.let { analyticsTracker.logScreenView(it) }
+    }
     val showBottomBar = topLevelTabs.any { destination?.hasRoute(it.route::class) == true } || destination == null
 
     Scaffold(

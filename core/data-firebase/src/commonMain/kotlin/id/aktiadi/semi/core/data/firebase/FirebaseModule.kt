@@ -1,9 +1,13 @@
 package id.aktiadi.semi.core.data.firebase
 
 import dev.gitlive.firebase.Firebase
+import dev.gitlive.firebase.analytics.analytics
 import dev.gitlive.firebase.auth.auth
+import dev.gitlive.firebase.crashlytics.crashlytics
 import dev.gitlive.firebase.firestore.firestore
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.SessionManager
@@ -21,7 +25,17 @@ val firebaseModule = module {
         FirebaseInitializer.configureIfNeeded(Firebase.auth, firestore)
         firestore
     }
-    single<SessionManager> { FirebaseSessionManager(get(), get()) }
+    single {
+        FirebaseInitializer.configureIfNeeded(get(), get())
+        Firebase.analytics
+    }
+    single {
+        FirebaseInitializer.configureIfNeeded(get(), get())
+        Firebase.crashlytics
+    }
+    single<AnalyticsTracker> { FirebaseAnalyticsTracker(get()) }
+    single<ErrorReporter> { FirebaseErrorReporter(get()) }
+    single<SessionManager> { FirebaseSessionManager(get(), get(), get(), get()) }
     single<AuthRepository> { FirestoreAuthRepository(get(), get()) }
     single<HouseholdRepository> { FirestoreHouseholdRepository(get(), get()) }
     single<PhotoStorage> { FirestorePhotoStorage(get(), get()) }

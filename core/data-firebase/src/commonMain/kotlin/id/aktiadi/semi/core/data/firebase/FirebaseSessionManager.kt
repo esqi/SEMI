@@ -3,7 +3,11 @@ package id.aktiadi.semi.core.data.firebase
 import dev.gitlive.firebase.auth.FirebaseAuth
 import dev.gitlive.firebase.firestore.FieldValue
 import dev.gitlive.firebase.firestore.FirebaseFirestore
+import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AuthState
+import id.aktiadi.semi.core.domain.ErrorReporter
+import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.UserId
@@ -21,6 +25,8 @@ import kotlinx.coroutines.launch
 class FirebaseSessionManager(
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : SessionManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -42,16 +48,22 @@ class FirebaseSessionManager(
                     selectionVersion.updateAndGet { it + 1L }
                     _currentUserId.value = null
                     _activeHouseholdId.value = null
+                    analyticsTracker.setUserId(null)
+                    errorReporter.setUserId(null)
+                    errorReporter.setCustomKey("active_household", "")
                     _authState.value = AuthState.Unauthenticated
                 } else {
                     val uid = UserId(user.uid)
                     val capturedVersion = if (_currentUserId.value != uid) {
                         _activeHouseholdId.value = null
+                        errorReporter.setCustomKey("active_household", "")
                         selectionVersion.updateAndGet { it + 1L }
                     } else {
                         selectionVersion.value
                     }
                     _currentUserId.value = uid
+                    analyticsTracker.setUserId(uid.value)
+                    errorReporter.setUserId(uid.value)
                     // Emit Authenticated immediately so offline/slow Firestore reads never hang on Loading.
                     _authState.value = AuthState.Authenticated(uid)
 
@@ -62,6 +74,7 @@ class FirebaseSessionManager(
                         defaultId != null
                     ) {
                         _activeHouseholdId.value = defaultId
+                        errorReporter.setCustomKey("active_household", defaultId.value)
                     }
                 }
             }
@@ -71,6 +84,7 @@ class FirebaseSessionManager(
     override suspend fun setActiveHousehold(id: HouseholdId?) {
         selectionVersion.updateAndGet { it + 1L }
         _activeHouseholdId.value = id
+        errorReporter.setCustomKey("active_household", id?.value.orEmpty())
         val uid = _currentUserId.value?.value ?: return
         try {
             firestore.collection("users").document(uid).set(
@@ -91,6 +105,9 @@ class FirebaseSessionManager(
         selectionVersion.updateAndGet { it + 1L }
         _activeHouseholdId.value = null
         _currentUserId.value = null
+        analyticsTracker.setUserId(null)
+        errorReporter.setUserId(null)
+        errorReporter.setCustomKey("active_household", "")
         _authState.value = AuthState.Unauthenticated
     }
 

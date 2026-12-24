@@ -17,7 +17,9 @@
     "firebasePlan": "spark-free",
     "allowedServices": [
       "firebase-auth",
-      "cloud-firestore"
+      "cloud-firestore",
+      "firebase-analytics",
+      "firebase-crashlytics"
     ],
     "forbiddenServices": [
       "firebase-storage",
@@ -72,7 +74,7 @@
       "iosArm64",
       "iosSimulatorArm64"
     ],
-    "iosIntegration": "Swift Package Manager (firebase-ios-sdk: FirebaseAuth, FirebaseFirestore)",
+    "iosIntegration": "Swift Package Manager (firebase-ios-sdk: FirebaseAuth, FirebaseFirestore, FirebaseAnalytics, FirebaseCrashlytics)",
     "xcodeSandboxSetting": "ENABLE_USER_SCRIPT_SANDBOXING = NO",
     "firebaseCli": "npx -y firebase-tools@latest"
   },
@@ -81,6 +83,7 @@
     "composeMultiplatform": "1.13.0",
     "composeMaterialIcons": "1.7.3",
     "googleServices": "4.6.0",
+    "firebaseCrashlyticsGradle": "3.0.8",
     "gitliveFirebase": "3.0.0",
     "koinBom": "4.2.2",
     "androidxNavigation": "2.10.0",
@@ -177,6 +180,7 @@
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/PhotoStorage.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Repositories.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/SessionManager.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Telemetry.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/UseCases.kt"
       ],
       "allowedDependencies": [
@@ -194,10 +198,11 @@
       "gradlePath": ":core:data-firebase",
       "dir": "core/data-firebase",
       "plugin": "semi.kmp.library",
-      "role": "GitLive Firebase 3.0.0 Auth/Firestore implementations, thread-safe emulator init, and native Blob photoBlobs storage.",
+      "role": "GitLive Firebase 3.0.0 Auth/Firestore/Analytics/Crashlytics implementations, thread-safe emulator init, and native Blob photoBlobs storage.",
       "keyFiles": [
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseInitializer.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseModule.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseTelemetry.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePhotoStorage.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.kt",
         "core/data-firebase/src/androidMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.android.kt",

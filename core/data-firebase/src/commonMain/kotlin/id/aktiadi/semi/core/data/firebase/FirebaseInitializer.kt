@@ -1,8 +1,10 @@
 package id.aktiadi.semi.core.data.firebase
 
 import dev.gitlive.firebase.Firebase
+import dev.gitlive.firebase.analytics.analytics
 import dev.gitlive.firebase.auth.FirebaseAuth
 import dev.gitlive.firebase.auth.auth
+import dev.gitlive.firebase.crashlytics.crashlytics
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.firestore
 import id.aktiadi.semi.core.domain.AppError
@@ -18,18 +20,36 @@ object FirebaseInitializer {
     @kotlin.concurrent.Volatile
     private var initialized = false
 
+    /** Zero-arg entrypoint so modules without GitLive Firebase on their classpath can initialize cleanly. */
+    fun configureIfNeeded() {
+        if (initialized) return
+        configureIfNeeded(Firebase.auth, Firebase.firestore)
+    }
+
     fun configureIfNeeded(
-        auth: FirebaseAuth = Firebase.auth,
-        firestore: FirebaseFirestore = Firebase.firestore,
+        auth: FirebaseAuth,
+        firestore: FirebaseFirestore,
     ) {
         if (initialized) return
         withInitLock {
             if (initialized) return@withInitLock
-            if (FirebaseEnvironment.isDebugBuild) {
+            val isDebug = FirebaseEnvironment.isDebugBuild
+            if (isDebug) {
                 val host = FirebaseEnvironment.emulatorHost
                 // Fail loudly on emulator misconfiguration so debug builds never silently hit live data.
                 auth.useEmulator(host, AUTH_EMULATOR_PORT)
                 firestore.useEmulator(host, FIRESTORE_EMULATOR_PORT)
+            }
+            val collectionEnabled = !isDebug
+            try {
+                Firebase.analytics.setAnalyticsCollectionEnabled(collectionEnabled)
+            } catch (_: Exception) {
+                // Best-effort telemetry setup; never block auth/firestore initialization.
+            }
+            try {
+                Firebase.crashlytics.setCrashlyticsCollectionEnabled(collectionEnabled)
+            } catch (_: Exception) {
+                // Best-effort telemetry setup; never block auth/firestore initialization.
             }
             initialized = true
         }

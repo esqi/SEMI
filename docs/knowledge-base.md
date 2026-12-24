@@ -30,9 +30,10 @@ Managed centrally in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)
 | **Gradle** | `9.9.4` |
 | **Android Gradle Plugin (AGP)** | `9.5.3` |
 | **Google Services Plugin** | `4.6.0` |
+| **Firebase Crashlytics Gradle Plugin** | `3.0.8` |
 | **Kotlin** | `2.5.0` |
 | **Compose Multiplatform** | `1.13.0` (`material-icons-core` `1.7.3`) |
-| **GitLive Firebase KMP** | `3.0.0` (Auth + Firestore only) |
+| **GitLive Firebase KMP** | `3.0.0` (Auth + Firestore + Analytics + Crashlytics) |
 | **Koin BOM** | `4.2.2` |
 | **JetBrains Navigation Compose** | `2.10.0` |
 | **JetBrains Lifecycle** | `2.11.0` |
@@ -74,8 +75,10 @@ All library and feature modules share three convention plugins to prevent Gradle
 
 ## 4. Firebase Spark Plan & GitLive `3.0.0` Patterns
 
-### 4.1 Spark-Free Architecture (Auth + Firestore Only)
+### 4.1 Spark-Free Architecture (Auth + Firestore + Analytics + Crashlytics)
 - SEMI targets the **free Firebase Spark plan**. Do **not** add Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) without explicit approval.
+- Firebase Analytics and Crashlytics are free on Spark and wired behind `:core:domain` `AnalyticsTracker` & `ErrorReporter` contracts (`FirebaseTelemetry.kt`), disabled in debug builds (`!FirebaseEnvironment.isDebugBuild`) so debug traffic never pollutes production dashboards.
+- **Zero-PII telemetry rule:** Never pass emails, passwords, display names, invite codes, or household names to Analytics or Crashlytics; attach only opaque IDs (`uid`, `active_household`) and coarse context keys.
 - Phase 1 photos (receipts, barcodes, expiry labels) are compressed to **`<= 150 KB` JPEG/WebP** (downscaled to `<= 1600 px` on `Dispatchers.Default`, with Android `Bitmap.recycle()` cleanup) and stored in `households/{householdId}/photoBlobs/{photoId}` behind the `:core:domain` `PhotoStorage` interface. Blobs are fetched **lazily on tap**, never inside list listeners.
 
 ### 4.2 Persisting Firestore `bytes` via Native `Blob` (GitLive `3.0.0` Gotcha)
@@ -117,7 +120,7 @@ Security rules enforce `memberIds` isolation, role boundaries (`OWNER` / `MEMBER
 
 ## 5. iOS SPM & Xcode Notes
 
-- `iosApp/iosApp.xcodeproj/project.pbxproj` uses **Swift Package Manager (SPM)** for `firebase-ios-sdk` (`FirebaseAuth` and `FirebaseFirestore`) targeting **iOS 15.0+**. No CocoaPods required.
+- `iosApp/iosApp.xcodeproj/project.pbxproj` uses **Swift Package Manager (SPM)** for `firebase-ios-sdk` (`FirebaseAuth`, `FirebaseFirestore`, `FirebaseAnalytics`, `FirebaseCrashlytics`) targeting **iOS 15.0+**. No CocoaPods required.
 - **`ENABLE_USER_SCRIPT_SANDBOXING = NO`** is required in Xcode build settings so the Gradle `embedAndSignAppleFrameworkForXcode` Run Script phase can read/write framework outputs.
 - Always open `iosApp/iosApp.xcodeproj` in Xcode on macOS to resolve SPM packages and add your local git-ignored `iosApp/iosApp/GoogleService-Info.plist` (already referenced as a build resource).
 

@@ -15,7 +15,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
@@ -49,11 +49,7 @@ actual fun rememberGoogleSignInLauncher(
             } else {
                 scope.launch {
                     val credentialManager = CredentialManager.create(activity)
-                    val option = GetGoogleIdOption.Builder()
-                        .setFilterByAuthorizedAccounts(false)
-                        .setServerClientId(serverClientId)
-                        .setAutoSelectEnabled(false)
-                        .build()
+                    val option = GetSignInWithGoogleOption.Builder(serverClientId).build()
                     val request = GetCredentialRequest.Builder()
                         .addCredentialOption(option)
                         .build()
@@ -79,10 +75,31 @@ actual fun rememberGoogleSignInLauncher(
                         currentOnResult(
                             AppResult.Failure(AppError.Validation("Google Sign-In was cancelled.")),
                         )
-                    } catch (_: NoCredentialException) {
-                        currentOnResult(
-                            AppResult.Failure(AppError.Validation("No Google account available on this device.")),
-                        )
+                    } catch (e: NoCredentialException) {
+                        val rawMessage = e.message.orEmpty()
+                        val isLikelyConfigError = rawMessage.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                            rawMessage.contains("configuration", ignoreCase = true) ||
+                            rawMessage.contains("SHA", ignoreCase = true) ||
+                            rawMessage.contains("28444", ignoreCase = true) ||
+                            rawMessage.contains("client id", ignoreCase = true)
+                        if (isLikelyConfigError) {
+                            currentOnResult(
+                                AppResult.Failure(
+                                    AppError.Unknown(
+                                        "Google Sign-In is temporarily unavailable. Please use email sign-in.",
+                                        e,
+                                    ),
+                                ),
+                            )
+                        } else {
+                            currentOnResult(
+                                AppResult.Failure(
+                                    AppError.Validation(
+                                        "No Google account available on this device. Add a Google account or sign in with email.",
+                                    ),
+                                ),
+                            )
+                        }
                     } catch (e: GetCredentialException) {
                         currentOnResult(
                             AppResult.Failure(AppError.Unknown(e.message ?: "Google Sign-In failed.", e)),
