@@ -39,8 +39,24 @@ object FirebaseInitializer {
 internal fun Throwable.toAppError(): AppError {
     val msg = message ?: this::class.simpleName ?: "Unknown error"
     return when {
+        msg.contains("ERROR_INVALID_CREDENTIAL", ignoreCase = true) ||
+            msg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ||
+            msg.contains("ERROR_WRONG_PASSWORD", ignoreCase = true) ||
+            msg.contains("ERROR_USER_NOT_FOUND", ignoreCase = true) ->
+            AppError.PermissionDenied("Incorrect email or password.")
+        msg.contains("ERROR_EMAIL_ALREADY_IN_USE", ignoreCase = true) ||
+            msg.contains("EMAIL_EXISTS", ignoreCase = true) ->
+            AppError.Validation("An account with this email already exists.", field = "email")
+        msg.contains("ERROR_WEAK_PASSWORD", ignoreCase = true) ->
+            AppError.Validation("Password is too weak. Use at least 6 characters.", field = "password")
+        msg.contains("ERROR_TOO_MANY_REQUESTS", ignoreCase = true) ||
+            msg.contains("TOO_MANY_ATTEMPTS", ignoreCase = true) ->
+            AppError.PermissionDenied("Too many attempts. Please wait a moment and try again.")
+        msg.contains("ALREADY_EXISTS", ignoreCase = true) ->
+            AppError.Validation(msg)
         msg.contains("PERMISSION_DENIED", ignoreCase = true) -> AppError.PermissionDenied(msg)
         msg.contains("UNAVAILABLE", ignoreCase = true) ||
+            msg.contains("offline", ignoreCase = true) ||
             msg.contains("network", ignoreCase = true) -> AppError.OfflineRequired(msg)
         msg.contains("NOT_FOUND", ignoreCase = true) -> AppError.NotFound(msg)
         else -> AppError.Unknown(msg, this)

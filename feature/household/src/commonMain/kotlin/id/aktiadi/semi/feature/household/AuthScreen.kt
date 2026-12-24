@@ -1,0 +1,266 @@
+package id.aktiadi.semi.feature.household
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.rememberGoogleSignInLauncher
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import org.koin.compose.viewmodel.koinViewModel
+
+@Serializable
+data object AuthRoute
+
+enum class AuthMode { SIGN_IN, SIGN_UP }
+
+data class AuthState(
+    val mode: AuthMode = AuthMode.SIGN_IN,
+    val displayName: String = "",
+    val email: String = "",
+    val password: String = "",
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+sealed interface AuthIntent {
+    data class ModeChanged(val mode: AuthMode) : AuthIntent
+    data class DisplayNameChanged(val value: String) : AuthIntent
+    data class EmailChanged(val value: String) : AuthIntent
+    data class PasswordChanged(val value: String) : AuthIntent
+    data object Submit : AuthIntent
+    data class GoogleTokenReceived(val result: AppResult<String>) : AuthIntent
+    data object ClearError : AuthIntent
+}
+
+sealed interface AuthEffect
+
+class AuthViewModel(
+    private val authRepository: AuthRepository,
+) : MviViewModel<AuthState, AuthIntent, AuthEffect>(AuthState()) {
+
+    override fun reduce(state: AuthState, intent: AuthIntent): AuthState = when (intent) {
+        is AuthIntent.ModeChanged -> state.copy(mode = intent.mode, errorMessage = null)
+        is AuthIntent.DisplayNameChanged -> state.copy(displayName = intent.value, errorMessage = null)
+        is AuthIntent.EmailChanged -> state.copy(email = intent.value, errorMessage = null)
+        is AuthIntent.PasswordChanged -> state.copy(password = intent.value, errorMessage = null)
+        AuthIntent.ClearError -> state.copy(errorMessage = null)
+        AuthIntent.Submit -> state
+        is AuthIntent.GoogleTokenReceived -> state
+    }
+
+    override fun handleIntent(intent: AuthIntent) {
+        when (intent) {
+            AuthIntent.Submit -> submitEmailAuth()
+            is AuthIntent.GoogleTokenReceived -> handleGoogleToken(intent.result)
+            else -> Unit
+        }
+    }
+
+    private fun submitEmailAuth() {
+        val current = state.value
+        if (current.isLoading) return
+
+        val validationError = when (current.mode) {
+            AuthMode.SIGN_IN -> HouseholdValidation.validateEmail(current.email)
+                ?: HouseholdValidation.validatePassword(current.password)
+            AuthMode.SIGN_UP -> HouseholdValidation.validateDisplayName(current.displayName)
+                ?: HouseholdValidation.validateEmail(current.email)
+                ?: HouseholdValidation.validatePassword(current.password)
+        }
+        if (validationError != null) {
+            updateState { it.copy(errorMessage = validationError.message) }
+            return
+        }
+
+        updateState { it.copy(isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            val result = when (current.mode) {
+                AuthMode.SIGN_IN -> authRepository.signInWithEmail(current.email, current.password)
+                AuthMode.SIGN_UP -> authRepository.signUpWithEmail(current.email, current.password, current.displayName)
+            }
+            when (result) {
+                is AppResult.Success -> updateState { it.copy(isLoading = false, errorMessage = null) }
+                is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+            }
+        }
+    }
+
+    private fun handleGoogleToken(result: AppResult<String>) {
+        when (result) {
+            is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+            is AppResult.Success -> {
+                updateState { it.copy(isLoading = true, errorMessage = null) }
+                viewModelScope.launch {
+                    when (val authResult = authRepository.signInWithGoogleIdToken(result.data)) {
+                        is AppResult.Success -> updateState { it.copy(isLoading = false, errorMessage = null) }
+                        is AppResult.Failure -> updateState { it.copy(isLoading = false, errorMessage = authResult.error.message) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AuthScreen(
+    modifier: Modifier = Modifier,
+    viewModel: AuthViewModel = koinViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val launchGoogleSignIn = rememberGoogleSignInLauncher { result ->
+        viewModel.onIntent(AuthIntent.GoogleTokenReceived(result))
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "SEMI",
+            style = MaterialTheme.typography.displaySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = "Your shared kitchen, recipes & grocery ledger",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AuthMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(index, AuthMode.entries.size),
+                            selected = state.mode == mode,
+                            enabled = !state.isLoading,
+                            onClick = { viewModel.onIntent(AuthIntent.ModeChanged(mode)) },
+                        ) {
+                            Text(if (mode == AuthMode.SIGN_IN) "Sign In" else "Create Account")
+                        }
+                    }
+                }
+
+                if (state.mode == AuthMode.SIGN_UP) {
+                    OutlinedTextField(
+                        value = state.displayName,
+                        onValueChange = { viewModel.onIntent(AuthIntent.DisplayNameChanged(it)) },
+                        label = { Text("Your name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isLoading,
+                    )
+                }
+
+                OutlinedTextField(
+                    value = state.email,
+                    onValueChange = { viewModel.onIntent(AuthIntent.EmailChanged(it)) },
+                    label = { Text("Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isLoading,
+                )
+
+                OutlinedTextField(
+                    value = state.password,
+                    onValueChange = { viewModel.onIntent(AuthIntent.PasswordChanged(it)) },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isLoading,
+                )
+
+                state.errorMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                Button(
+                    onClick = { viewModel.onIntent(AuthIntent.Submit) },
+                    enabled = !state.isLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (state.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Text(if (state.mode == AuthMode.SIGN_IN) "Sign In" else "Create Account")
+                    }
+                }
+
+                if (launchGoogleSignIn != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                        Text("or", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(
+                        onClick = { launchGoogleSignIn() },
+                        enabled = !state.isLoading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Continue with Google")
+                    }
+                }
+            }
+        }
+    }
+}

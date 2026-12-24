@@ -70,7 +70,7 @@ rules_version = '2';
 // Subcollection: households/{householdId}/members/{memberUid}
 //   - role: string (required, 'OWNER' | 'MEMBER' | 'VIEWER')
 //   - displayName: string (optional, 1..100)
-//   - inviteCode: string (optional, 4..32)
+//   - inviteCode: string (optional, 4..32, immutable)
 //   - joinedAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
 //
@@ -82,6 +82,13 @@ rules_version = '2';
 //   - maxUses: int (optional, >= 1)
 //   - createdBy: string (required, 1..128, immutable)
 //   - createdAt: timestamp (optional, immutable)
+//
+// Collection: inviteLookup/{inviteCode} (immutable lookup index for code/deep-link redemption)
+//   - code: string (required, 4..32, == inviteCode)
+//   - householdId: string (required, 1..128)
+//   - expiresAt: timestamp (required, > request.time on create)
+//   - createdBy: string (required, == request.auth.uid)
+//   - createdAt: timestamp (required)
 //
 // Subcollection: households/{householdId}/ingredients/{ingredientId}
 //   - name: string (required, 1..120)
@@ -552,6 +559,17 @@ service cloud.firestore {
         && isOptionalTimestamp(data, 'createdAt');
     }
 
+    function isValidInviteLookup(data, inviteCode) {
+      return hasRequiredFields(data, ['code', 'householdId', 'expiresAt', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['code', 'householdId', 'expiresAt', 'createdBy', 'createdAt'])
+        && isValidString(data.code, 4, 32)
+        && data.code == inviteCode
+        && isValidString(data.householdId, 1, 128)
+        && data.expiresAt is timestamp
+        && isValidString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
     function isValidIngredient(data) {
       return hasRequiredFields(data, ['name'])
         && hasOnlyAllowedFields(data, [
@@ -912,7 +930,7 @@ service cloud.firestore {
 
         allow update: if isHouseholdOwner(householdId)
           && isValidMember(request.resource.data)
-          && areImmutableFieldsUnchanged(['joinedAt']);
+          && areImmutableFieldsUnchanged(['joinedAt', 'inviteCode']);
 
         // OWNER can remove members; non-OWNERs can self-leave
         allow delete: if isHouseholdOwner(householdId)
@@ -1068,6 +1086,25 @@ service cloud.firestore {
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
       }
+    }
+
+    // ========================================================================
+    // Invite Lookup Index (single-doc get for redemption; no enumeration)
+    // ========================================================================
+
+    match /inviteLookup/{inviteCode} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+
+      allow create: if isAuthenticated()
+        && isValidInviteLookup(request.resource.data, inviteCode)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.expiresAt > request.time
+        && isHouseholdOwner(request.resource.data.householdId)
+        && getAfter(inviteDocPath(request.resource.data.householdId, inviteCode)) != null;
+
+      allow update: if false;
+      allow delete: if isAuthenticated() && isHouseholdOwner(resource.data.householdId);
     }
 
     // ========================================================================

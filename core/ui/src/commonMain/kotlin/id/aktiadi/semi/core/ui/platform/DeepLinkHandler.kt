@@ -10,7 +10,7 @@ data class InviteDeepLink(
 )
 
 /**
- * Parses `semi://join/{code}` and `https://semi.app/join/{code}` deep links.
+ * Parses `semi://join/{code}`, `https://semi.aktiadi.id/join/{code}`, and `https://aktiadi.id/semi/join/{code}` deep links.
  */
 object DeepLinkHandler {
     private val _pendingInvite = MutableStateFlow<InviteDeepLink?>(null)
@@ -27,11 +27,19 @@ object DeepLinkHandler {
 
     fun parseInviteCode(url: String): String? {
         val normalized = url.trim().substringBefore("?").substringBefore("#").trimEnd('/')
-        val markers = listOf("semi://join/", "https://semi.app/join/", "http://semi.app/join/")
+        val markers = listOf(
+            "semi://join/",
+            "https://semi.aktiadi.id/join/",
+            "http://semi.aktiadi.id/join/",
+            "https://aktiadi.id/semi/join/",
+            "http://aktiadi.id/semi/join/",
+        )
         for (marker in markers) {
             if (normalized.startsWith(marker, ignoreCase = true)) {
                 val candidate = normalized.substring(marker.length).takeWhile { it != '/' }
-                if (candidate.isNotBlank()) return candidate.uppercase()
+                if (candidate.length in 4..32 && candidate.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }) {
+                    return candidate.uppercase()
+                }
             }
         }
         return null

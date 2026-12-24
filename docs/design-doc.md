@@ -1,10 +1,10 @@
 # SEMI — Draft System Design & Requirements Document
 
-> **Status:** Draft v0.5 (`SEMI-6` Scaffold Complete — Ready for `SEMI-7`)  
+> **Status:** Draft v0.6 (`SEMI-7` Auth & Multi-Household Complete — Ready for `SEMI-8`)  
 > **Project:** **SEMI** (*Stock, Expenses, Menu & Inventory*)  
 > **Platforms:** Android & iOS (Kotlin Multiplatform + Compose Multiplatform)  
 > **Backend:** Firebase (Auth + Cloud Firestore, via GitLive Firebase KMP SDK — Spark Free Plan compatible)  
-> **Last Updated:** 2026-12-24  
+> **Last Updated:** 2026-12-25  
 > **Runbook:** [Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](knowledge-base.md)
 
 ---
@@ -113,6 +113,8 @@ users/{userId}
   ├── personalBudgets/{budgetId}               # Private category/monthly limits (Phase 4)
   └── personalRecurringItems/{recurringId}     # Private expected income & fixed bills for forecasting (Phase 4)
 
+inviteLookup/{inviteCode}                     # Top-level code -> householdId lookup (single-doc get only; list forbidden)
+
 households/{householdId}                       # UI label: "Home" or "Space"
   ├── name, currencyCode, monthlyGroceryBudgetMinor?, budgetCycleStartDay (1-28, default 1), plan ("FREE"|"PRO"), memberIds[], createdAt, updatedAt
   ├── members/{userId}                         # role: "OWNER" | "MEMBER" | "VIEWER", joinedAt
@@ -138,6 +140,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
   - `VIEWER`: read-only access.
   - `MEMBER` (partner): **equal day-to-day control** (add, edit, and delete ingredients, stock batches, purchases, `photoBlobs`, recipes, and shopping lists).
   - `OWNER`: full day-to-day control plus managing invites, member removal, household settings (`name`, `currencyCode`, `monthlyGroceryBudgetMinor`, `budgetCycleStartDay`), and billing/plan.
+  - **Invite lookup (`inviteLookup/{inviteCode}`):** Maps a plain 6-character code to `householdId` (`allow get: if isAuthenticated()`, `allow list: if false`, `OWNER` create/delete, immutable updates) so partners can redeem short codes or `https://semi.aktiadi.id/join/{code}` links without knowing `householdId`.
   - **Sole-`OWNER` exit rule:** The sole `OWNER` must transfer ownership to another member before leaving, or explicitly delete the Household.
 - **Denormalized read summaries on `ingredients/{ingredientId}`:** To keep Firestore read costs low and avoid scanning all batches on every list render, cache key rollups on the canonical ingredient document:
   - `cachedTotalQty` (in base unit) or `stapleLevel` (`FULL` | `LOW` | `OUT`)
@@ -168,7 +171,7 @@ households/{householdId}                       # UI label: "Home" or "Space"
 ### 5.1 Phase 1 Module Specifications
 
 #### A. Household & Onboarding (`:feature:household`)
-- **Capabilities:** Sign in via **Google Sign-In, Apple Sign-In, or Email/Password**; neutral onboarding where the user chooses their household's `name`, `currencyCode` (supporting 0-decimal currencies like IDR/JPY and 2-decimal currencies like USD/EUR), and `budgetCycleStartDay` (`1`–`28`, defaults to `1`, e.g., payday `25`) and starts with a **clean empty catalog**; invite via **both a shareable deep link** (`https://semi.app/join/{inviteCode}` via Android App Links / iOS Universal Links, with `semi://join/{inviteCode}` fallback) **and a 6-character invite code** (expires in 7 days, copy/share via WhatsApp/text); switch smoothly between multiple households.
+- **Capabilities:** Sign in via **Google Sign-In, Apple Sign-In, or Email/Password**; neutral onboarding where the user chooses their household's `name`, `currencyCode` (supporting 0-decimal currencies like IDR/JPY and 2-decimal currencies like USD/EUR), and `budgetCycleStartDay` (`1`–`28`, defaults to `1`, e.g., payday `25`) and starts with a **clean empty catalog**; invite via **both a shareable deep link** (`https://semi.aktiadi.id/join/{inviteCode}` via Android App Links / iOS Universal Links, plus `https://aktiadi.id/semi/join/{inviteCode}` and `semi://join/{inviteCode}` fallback) **and a 6-character invite code** (expires in 7 days, copy/share via WhatsApp/text); switch smoothly between multiple households.
 - **Acceptance criteria:**
   - User A can create a household and invite User B (`MEMBER`) via deep link or 6-char code, granting equal day-to-day add/edit/delete control over stock, purchases, recipes, and shopping lists.
   - Only `OWNER` can manage invites, remove members, change household settings/monthly grocery budget/cycle day, or manage billing.
@@ -367,7 +370,7 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Recipe Unit Families & Pack-Size Rounding:** Enforce matching `UnitFamily` (`MASS`/`VOLUME`/`COUNT`); partial stock counts toward *Almost Ready*; Shopping List rounds deficits up (`ceil`) to the usual pack size (e.g., missing `350 mL` milk → `1 × 1 L` carton with `"Need 350 mL"` subtitle).
 - **Shopping List Lifecycle:** One active rolling list per household; *Complete Shopping Trip* converts only **checked** items and leaves unchecked items on the list.
 - **Budget Cycle:** Configurable `budgetCycleStartDay` (`1`–`28`, default `1`, clean monthly reset with no rollover in Phase 1).
-- **Invites & Sole-`OWNER` Exit:** Shareable **deep link** (`https://semi.app/join/{code}` + `semi://join/{code}`) alongside a 6-character 7-day code; sole `OWNER` must transfer ownership before leaving or delete the Household.
+- **Invites & Sole-`OWNER` Exit:** Shareable **deep link** (`https://semi.aktiadi.id/join/{code}` + `https://aktiadi.id/semi/join/{code}` + `semi://join/{code}`) alongside a 6-character 7-day code; sole `OWNER` must transfer ownership before leaving or delete the Household.
 
 **Resolved in Draft v0.4 (KMP Architecture `/grill-me`):**
 - **Project Config:** `id.aktiadi.semi`, Android `minSdk 26` / `targetSdk 35`, iOS `15.0+` via SPM `firebase-ios-sdk` + `iosApp` Xcode project, 9-module Gradle graph (`gradle/libs.versions.toml`) with `:core:ui`.
@@ -380,6 +383,12 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Hardening & Verification:** Independent code review completed with all 24 findings resolved (`NativePhotoBlobStore` native `Blob`, `CancellationException` rethrow, thread-safe `FirebaseInitializer` with debug emulator auto-connect, `SemiApplication`/`initSemiIos()` Koin bootstrap, `<= 1600px` image downscaling + `recycle()`, `ULong` money formatting, FEFO unit conversions, duplicate recipe aggregation, nullable `GglBadge?`, `FoodSafetyGuidelines` `PANTRY` guard, `PackSizeCalculator` epsilon/`NaN` guards). Verified with `25/25` passing unit tests, Android debug APK build, and iOS Kotlin/Native compilation.
 - **Knowledge Base:** Operational runbook and platform gotchas captured in [`docs/knowledge-base.md`](knowledge-base.md).
 
+**Resolved in Draft v0.6 (`SEMI-7` Auth, Onboarding, Multi-Household & 3-Round Code Review):**
+- **Auth Providers:** Email/Password (Android + iOS + Emulators) + **Android Google Sign-In** (Credential Manager, dynamic `default_web_client_id`, `res/raw/keep.xml` for R8) behind KMP `SocialAuthBridge` ready for Apple Sign-In once enrolled in the Apple Developer Program.
+- **Invite Lookup & Security Rules:** Top-level `inviteLookup/{inviteCode}` (single-doc `get` only, `list: false`, `expiresAt > request.time` & `getAfter` check, `inviteCode` immutable on `members` update) deployed to Cloud Firestore.
+- **Deep Link Domain:** Primary shareable link **`https://semi.aktiadi.id/join/{code}`** (split `android:autoVerify="true"` filters per host, plus `https://aktiadi.id/semi/join/{code}` and `semi://join/{code}` fallback, ASCII-only validation).
+- **UI & Hardening:** `AuthScreen`, `OnboardingScreen` (neutral Create Home / Join via 6-char code), `HomeScreen` Switcher pill (`ModalBottomSheet`) + Settings gear opening `ManageHomeScreen` (settings, invites Copy/Share/Revoke, members Remove/Transfer Ownership, Sign Out/Leave/Delete), `SemiApp()` Auth/Household gate, currency-aware `CurrencySpec.parseMajorToMinor`/`formatMinorForInput`, and 3 rounds of independent code review completed (`36/36` unit tests passing, Android debug APK built, iOS Kotlin/Native compiled).
+
 **Remaining Next Steps:**
 1. **Phase 4 Auto-Posting:** Decide whether a grocery trip auto-posts a summary `EXPENSE` into `households/{id}/financeTransactions` by default or uses an opt-in toggle.
-2. **Next Milestone:** Start **`SEMI-7`** (Auth, onboarding, and multi-household management in `:feature:household`).
+2. **Next Milestone:** Start **`SEMI-8`** (Ingredient catalog with `Exact` and `Level` tracking modes in `:feature:inventory`).

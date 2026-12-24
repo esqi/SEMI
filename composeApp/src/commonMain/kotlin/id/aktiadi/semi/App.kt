@@ -1,11 +1,14 @@
 package id.aktiadi.semi
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -14,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,11 +28,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import id.aktiadi.semi.core.data.firebase.firebaseModule
+import id.aktiadi.semi.core.domain.AuthState
+import id.aktiadi.semi.core.domain.HouseholdRepository
+import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.theme.SemiTheme
+import id.aktiadi.semi.feature.household.AuthScreen
 import id.aktiadi.semi.feature.household.HomeRoute
 import id.aktiadi.semi.feature.household.HomeScreen
+import id.aktiadi.semi.feature.household.ManageHomeRoute
+import id.aktiadi.semi.feature.household.ManageHomeScreen
+import id.aktiadi.semi.feature.household.OnboardingScreen
 import id.aktiadi.semi.feature.household.householdModule
 import id.aktiadi.semi.feature.inventory.FridgeRoute
 import id.aktiadi.semi.feature.inventory.FridgeScreen
@@ -39,6 +50,10 @@ import id.aktiadi.semi.feature.recipes.recipesModule
 import id.aktiadi.semi.feature.shopping.ShoppingRoute
 import id.aktiadi.semi.feature.shopping.ShoppingScreen
 import id.aktiadi.semi.feature.shopping.shoppingModule
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import org.koin.compose.koinInject
 import org.koin.core.module.Module
 
 fun semiKoinModules(): List<Module> = listOf(
@@ -66,23 +81,86 @@ private val topLevelTabs = listOf(
 @Composable
 fun SemiApp() {
     SemiTheme {
-        val navController = rememberNavController()
-        val pendingInvite by DeepLinkHandler.pendingInvite.collectAsStateWithLifecycle()
+        val sessionManager: SessionManager = koinInject()
+        val householdRepository: HouseholdRepository = koinInject()
+        val authState by sessionManager.authState.collectAsStateWithLifecycle()
 
-        // Navigate to Home so HomeScreen / invite-redemption flow can read and consume the code.
-        LaunchedEffect(pendingInvite) {
-            if (pendingInvite != null) {
-                navController.navigate(HomeRoute) {
-                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                    launchSingleTop = true
+        when (val current = authState) {
+            AuthState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            AuthState.Unauthenticated -> {
+                AuthScreen()
+            }
+            is AuthState.Authenticated -> {
+                val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
+                val householdsState by androidx.compose.runtime.remember(current.userId) {
+                    householdRepository.observeHouseholds(current.userId)
+                        .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(emptyList())
+                        }
+                }.collectAsStateWithLifecycle(initialValue = null)
+
+                val households = householdsState
+                val knownHouseholdIds = androidx.compose.runtime.remember(current.userId) {
+                    mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
+                }
+                LaunchedEffect(households, activeHouseholdId) {
+                    if (households != null && households.isNotEmpty()) {
+                        val currentIds = households.map { it.id }.toSet()
+                        val activeRemoved = activeHouseholdId != null &&
+                            activeHouseholdId !in currentIds &&
+                            activeHouseholdId in knownHouseholdIds
+                        knownHouseholdIds.addAll(currentIds)
+                        if (activeHouseholdId == null || activeRemoved) {
+                            sessionManager.setActiveHousehold(households.first().id)
+                        }
+                    }
+                }
+
+                when {
+                    households == null -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    households.isEmpty() -> {
+                        OnboardingScreen()
+                    }
+                    else -> {
+                        AuthenticatedHomeShell()
+                    }
                 }
             }
         }
+    }
+}
 
-        Scaffold(
-            bottomBar = {
-                val backStackEntry by navController.currentBackStackEntryAsState()
-                val destination = backStackEntry?.destination
+@Composable
+private fun AuthenticatedHomeShell() {
+    val navController = rememberNavController()
+    val pendingInvite by DeepLinkHandler.pendingInvite.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingInvite) {
+        if (pendingInvite != null) {
+            navController.navigate(HomeRoute) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val destination = backStackEntry?.destination
+    val showBottomBar = topLevelTabs.any { destination?.hasRoute(it.route::class) == true } || destination == null
+
+    Scaffold(
+        bottomBar = {
+            if (showBottomBar) {
                 NavigationBar {
                     topLevelTabs.forEach { tab ->
                         val selected = destination?.hasRoute(tab.route::class) == true
@@ -102,18 +180,27 @@ fun SemiApp() {
                         )
                     }
                 }
-            },
-        ) { innerPadding ->
-            NavHost(
-                navController = navController,
-                startDestination = HomeRoute,
-                modifier = Modifier.padding(innerPadding),
-            ) {
-                composable<HomeRoute> { HomeScreen() }
-                composable<FridgeRoute> { FridgeScreen() }
-                composable<RecipesRoute> { RecipesScreen() }
-                composable<ShoppingRoute> { ShoppingScreen() }
             }
+        },
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = HomeRoute,
+            modifier = Modifier.padding(innerPadding),
+        ) {
+            composable<HomeRoute> {
+                HomeScreen(
+                    onOpenManageHome = { navController.navigate(ManageHomeRoute) },
+                )
+            }
+            composable<ManageHomeRoute> {
+                ManageHomeScreen(
+                    onBack = { navController.popBackStack<ManageHomeRoute>(inclusive = true) },
+                )
+            }
+            composable<FridgeRoute> { FridgeScreen() }
+            composable<RecipesRoute> { RecipesScreen() }
+            composable<ShoppingRoute> { ShoppingScreen() }
         }
     }
 }

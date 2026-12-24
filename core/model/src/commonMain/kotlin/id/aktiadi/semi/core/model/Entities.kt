@@ -15,6 +15,32 @@ data class Household(
 )
 
 @Serializable
+data class UserProfile(
+    val id: UserId,
+    val displayName: String? = null,
+    val email: String? = null,
+    val defaultHouseholdId: HouseholdId? = null,
+)
+
+@Serializable
+data class HouseholdMember(
+    val userId: UserId,
+    val displayName: String? = null,
+    val role: MemberRole,
+    val joinedAtEpochMillis: Long? = null,
+)
+
+@Serializable
+data class HouseholdInvite(
+    val code: String,
+    val householdId: HouseholdId,
+    val role: MemberRole,
+    val deepLinkUrl: String,
+    val expiresAtEpochMillis: Long,
+    val createdBy: UserId,
+)
+
+@Serializable
 data class Ingredient(
     val id: IngredientId,
     val name: String,

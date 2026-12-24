@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "SEMI-6 complete, ready for SEMI-7",
+    "status": "SEMI-7 complete, ready for SEMI-8",
     "platforms": [
       "android",
       "ios"
@@ -409,6 +409,11 @@
       "path": "households/{householdId}/financeTransactions/{txId}",
       "scope": "member-rw",
       "notes": "Shared household income/expense ledger linked optionally via linkedPurchaseId."
+    },
+    {
+      "path": "inviteLookup/{inviteCode}",
+      "scope": "authenticated-get-only",
+      "notes": "Maps 6-char inviteCode to householdId; single-doc get only, list forbidden, owner create/delete."
     },
     {
       "path": "households/{householdId}/budgets/{budgetId}",
