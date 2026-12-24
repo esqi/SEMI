@@ -6,7 +6,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+sealed interface AuthState {
+    data object Loading : AuthState
+    data object Unauthenticated : AuthState
+    data class Authenticated(val userId: UserId) : AuthState
+}
+
 interface SessionManager {
+    val authState: StateFlow<AuthState>
     val currentUserId: StateFlow<UserId?>
     val activeHouseholdId: StateFlow<HouseholdId?>
 
@@ -17,7 +24,11 @@ interface SessionManager {
 class InMemorySessionManager(
     initialUserId: UserId? = null,
     initialHouseholdId: HouseholdId? = null,
+    initialAuthState: AuthState = if (initialUserId != null) AuthState.Authenticated(initialUserId) else AuthState.Unauthenticated,
 ) : SessionManager {
+    private val _authState = MutableStateFlow(initialAuthState)
+    override val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
     private val _currentUserId = MutableStateFlow(initialUserId)
     override val currentUserId: StateFlow<UserId?> = _currentUserId.asStateFlow()
 
@@ -26,6 +37,12 @@ class InMemorySessionManager(
 
     fun setCurrentUser(id: UserId?) {
         _currentUserId.value = id
+        _authState.value = if (id != null) AuthState.Authenticated(id) else AuthState.Unauthenticated
+    }
+
+    fun setAuthState(state: AuthState) {
+        _authState.value = state
+        _currentUserId.value = (state as? AuthState.Authenticated)?.userId
     }
 
     override suspend fun setActiveHousehold(id: HouseholdId?) {
@@ -35,5 +52,6 @@ class InMemorySessionManager(
     override suspend fun clearSession() {
         _activeHouseholdId.value = null
         _currentUserId.value = null
+        _authState.value = AuthState.Unauthenticated
     }
 }

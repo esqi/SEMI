@@ -32,8 +32,11 @@ class UiCoreTest {
     @Test
     fun parsesSupportedInviteDeepLinks() {
         assertEquals("ABC123", DeepLinkHandler.parseInviteCode("semi://join/abc123"))
-        assertEquals("XYZ789", DeepLinkHandler.parseInviteCode("https://semi.app/join/xyz789?ref=wa"))
-        assertEquals("QWE456", DeepLinkHandler.parseInviteCode("https://semi.app/join/qwe456/#top"))
+        assertEquals("XYZ789", DeepLinkHandler.parseInviteCode("https://semi.aktiadi.id/join/xyz789?ref=wa"))
+        assertEquals("QWE456", DeepLinkHandler.parseInviteCode("https://semi.aktiadi.id/join/qwe456/#top"))
+        assertEquals("JKL234", DeepLinkHandler.parseInviteCode("https://aktiadi.id/semi/join/jkl234"))
+        assertNull(DeepLinkHandler.parseInviteCode("https://semi.aktiadi.id/join/ab"))
+        assertNull(DeepLinkHandler.parseInviteCode("https://semi.aktiadi.id/join/ab-cd!"))
         assertNull(DeepLinkHandler.parseInviteCode("https://example.com/join/abc"))
         assertNull(DeepLinkHandler.parseInviteCode("semi://join/"))
     }

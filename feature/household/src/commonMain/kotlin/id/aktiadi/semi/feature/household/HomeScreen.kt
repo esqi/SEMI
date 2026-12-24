@@ -1,27 +1,70 @@
 package id.aktiadi.semi.feature.household
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.HouseholdRepository
+import id.aktiadi.semi.core.domain.HouseholdValidation
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.FreshnessStatus
+import id.aktiadi.semi.core.model.Household
+import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.module.dsl.viewModelOf
@@ -31,69 +74,453 @@ import org.koin.dsl.module
 data object HomeRoute
 
 data class HomeState(
-    val householdName: String = "My Home",
-    val monthlyBudget: Money = Money(0L, "IDR"),
+    val activeHousehold: Household? = null,
+    val households: List<Household> = emptyList(),
     val monthlySpent: Money = Money(0L, "IDR"),
     val expiringSoonCount: Int = 0,
     val leftoverCount: Int = 0,
-)
+    val errorMessage: String? = null,
+    val isBusy: Boolean = false,
+) {
+    val householdName: String get() = activeHousehold?.name ?: "My Home"
+    val monthlyBudget: Money?
+        get() = activeHousehold?.let { h ->
+            h.monthlyGroceryBudgetMinor?.let { Money(it, h.currencyCode) }
+        }
+}
 
 sealed interface HomeIntent {
     data object Refresh : HomeIntent
+    data class SwitchHousehold(val id: HouseholdId) : HomeIntent
+    data class CreateHousehold(val name: String, val currencyCode: String) : HomeIntent
+    data class JoinByCode(val code: String) : HomeIntent
+    data object ClearError : HomeIntent
 }
 
-sealed interface HomeEffect
+sealed interface HomeEffect {
+    data object HouseholdCreated : HomeEffect
+    data object HouseholdJoined : HomeEffect
+}
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(
     private val sessionManager: SessionManager,
+    private val householdRepository: HouseholdRepository,
 ) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState()) {
+
+    init {
+        viewModelScope.launch {
+            sessionManager.currentUserId
+                .flatMapLatest { uid ->
+                    if (uid == null) {
+                        flowOf(emptyList())
+                    } else {
+                        householdRepository.observeHouseholds(uid)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                    }
+                }
+                .combine(sessionManager.activeHouseholdId) { households, activeId ->
+                    val active = households.firstOrNull { it.id == activeId } ?: households.firstOrNull()
+                    households to active
+                }
+                .collect { (households, active) ->
+                    updateState { state ->
+                        val currency = active?.currencyCode ?: "IDR"
+                        state.copy(
+                            households = households,
+                            activeHousehold = active,
+                            monthlySpent = Money(0L, currency),
+                        )
+                    }
+                }
+        }
+    }
+
     override fun reduce(state: HomeState, intent: HomeIntent): HomeState = when (intent) {
         HomeIntent.Refresh -> state
+        HomeIntent.ClearError -> state.copy(errorMessage = null)
+        else -> state
+    }
+
+    override fun handleIntent(intent: HomeIntent) {
+        when (intent) {
+            is HomeIntent.SwitchHousehold -> viewModelScope.launch {
+                sessionManager.setActiveHousehold(intent.id)
+            }
+            is HomeIntent.CreateHousehold -> createHousehold(intent.name, intent.currencyCode)
+            is HomeIntent.JoinByCode -> joinByCode(intent.code)
+            else -> Unit
+        }
+    }
+
+    private fun createHousehold(name: String, currencyCode: String) {
+        if (state.value.isBusy) return
+        val err = HouseholdValidation.validateHouseholdName(name)
+            ?: HouseholdValidation.validateCurrencyCode(currencyCode)
+        if (err != null) {
+            updateState { it.copy(errorMessage = err.message) }
+            return
+        }
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val res = householdRepository.createHousehold(name, currencyCode)) {
+                is AppResult.Success -> {
+                    sessionManager.setActiveHousehold(res.data.id)
+                    updateState { it.copy(isBusy = false, errorMessage = null) }
+                    emitEffect(HomeEffect.HouseholdCreated)
+                }
+                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+            }
+        }
+    }
+
+    private fun joinByCode(code: String) {
+        if (state.value.isBusy) return
+        val normalized = when (val v = HouseholdValidation.normalizeAndValidateInviteCode(code)) {
+            is AppResult.Success -> v.data
+            is AppResult.Failure -> {
+                updateState { it.copy(errorMessage = v.error.message) }
+                return
+            }
+        }
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val res = householdRepository.redeemInviteByCode(normalized)) {
+                is AppResult.Success -> {
+                    DeepLinkHandler.consume()
+                    sessionManager.setActiveHousehold(res.data)
+                    updateState { it.copy(isBusy = false, errorMessage = null) }
+                    emitEffect(HomeEffect.HouseholdJoined)
+                }
+                is AppResult.Failure -> updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+            }
+        }
     }
 }
 
 val householdModule = module {
+    viewModelOf(::AuthViewModel)
+    viewModelOf(::OnboardingViewModel)
     viewModelOf(::HomeViewModel)
+    viewModelOf(::ManageHomeViewModel)
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
+    onOpenManageHome: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = state.householdName,
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("Monthly Groceries Budget", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MoneyText(state.monthlySpent)
-                    Text("spent", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                ExpiryBadge(
-                    label = if (state.expiringSoonCount == 0) "No items expiring soon" else "${state.expiringSoonCount} expiring soon",
-                    status = if (state.expiringSoonCount == 0) FreshnessStatus.SAFE else FreshnessStatus.EAT_TODAY,
-                )
+    val pendingInvite by DeepLinkHandler.pendingInvite.collectAsStateWithLifecycle()
+    var showSwitcher by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var showJoinDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingInvite) {
+        if (pendingInvite != null) {
+            viewModel.onIntent(HomeIntent.ClearError)
+            showSwitcher = false
+            showCreateDialog = false
+            showJoinDialog = false
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                HomeEffect.HouseholdCreated -> showCreateDialog = false
+                HomeEffect.HouseholdJoined -> showJoinDialog = false
             }
         }
-        EmptyStateView(
-            title = "Welcome to SEMI",
-            subtitle = "Log a grocery trip or add your first ingredient to unlock leftovers, recipe matches, and budget tracking.",
+    }
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.clickable { showSwitcher = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = state.householdName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Switch home",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenManageHome) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Manage Home")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            state.errorMessage?.takeIf { !showCreateDialog && !showJoinDialog && pendingInvite == null }?.let { msg ->
+                Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Monthly Groceries Budget", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MoneyText(state.monthlySpent)
+                        val budget = state.monthlyBudget
+                        if (budget != null) {
+                            Text("of", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MoneyText(budget)
+                        } else {
+                            Text("spent", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    ExpiryBadge(
+                        label = if (state.expiringSoonCount == 0) "No items expiring soon" else "${state.expiringSoonCount} expiring soon",
+                        status = if (state.expiringSoonCount == 0) FreshnessStatus.SAFE else FreshnessStatus.EAT_TODAY,
+                    )
+                }
+            }
+            EmptyStateView(
+                title = "Welcome to ${state.householdName}",
+                subtitle = "Log a grocery trip or add your first ingredient to unlock leftovers, recipe matches, and budget tracking.",
+            )
+        }
+    }
+
+    if (showSwitcher) {
+        ModalBottomSheet(onDismissRequest = { showSwitcher = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Your Homes", style = MaterialTheme.typography.titleLarge)
+                state.households.forEach { home ->
+                    val isSelected = home.id == state.activeHousehold?.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.onIntent(HomeIntent.SwitchHousehold(home.id))
+                                showSwitcher = false
+                            }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(home.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(home.currencyCode, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (isSelected) {
+                            Icon(Icons.Filled.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                HorizontalDivider()
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(HomeIntent.ClearError)
+                        showSwitcher = false
+                        showCreateDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Text("  Create New Home")
+                }
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(HomeIntent.ClearError)
+                        showSwitcher = false
+                        showJoinDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Join with Invite Code")
+                }
+            }
+        }
+    }
+
+    if (showCreateDialog && pendingInvite == null) {
+        var newName by remember { mutableStateOf("") }
+        var newCurrency by remember { mutableStateOf(CurrencySpec.IDR.code) }
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.isBusy) {
+                    viewModel.onIntent(HomeIntent.ClearError)
+                    showCreateDialog = false
+                }
+            },
+            title = { Text("Create New Home") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Home name") },
+                        singleLine = true,
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CurrencySpec.supported.forEach { spec ->
+                            FilterChip(
+                                selected = newCurrency == spec.code,
+                                onClick = { newCurrency = spec.code },
+                                label = { Text(spec.code) },
+                                enabled = !state.isBusy,
+                            )
+                        }
+                    }
+                    state.errorMessage?.let { msg ->
+                        Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.onIntent(HomeIntent.CreateHousehold(newName, newCurrency)) },
+                    enabled = !state.isBusy,
+                ) {
+                    if (state.isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Text("Create")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(HomeIntent.ClearError)
+                        showCreateDialog = false
+                    },
+                    enabled = !state.isBusy,
+                ) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showJoinDialog && pendingInvite == null) {
+        var code by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.isBusy) {
+                    viewModel.onIntent(HomeIntent.ClearError)
+                    showJoinDialog = false
+                }
+            },
+            title = { Text("Join a Home") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(32) },
+                        label = { Text("6-character invite code") },
+                        singleLine = true,
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.errorMessage?.let { msg ->
+                        Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.onIntent(HomeIntent.JoinByCode(code)) },
+                    enabled = !state.isBusy,
+                ) {
+                    if (state.isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Text("Join")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(HomeIntent.ClearError)
+                        showJoinDialog = false
+                    },
+                    enabled = !state.isBusy,
+                ) { Text("Cancel") }
+            },
+        )
+    }
+
+    pendingInvite?.let { invite ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.isBusy) {
+                    viewModel.onIntent(HomeIntent.ClearError)
+                    DeepLinkHandler.consume()
+                }
+            },
+            title = { Text("Join invited home?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Use invite code ${invite.code} to join this home?")
+                    state.errorMessage?.let { msg ->
+                        Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.onIntent(HomeIntent.JoinByCode(invite.code)) },
+                    enabled = !state.isBusy,
+                ) {
+                    if (state.isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Text("Join")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(HomeIntent.ClearError)
+                        DeepLinkHandler.consume()
+                    },
+                    enabled = !state.isBusy,
+                ) { Text("Not now") }
+            },
         )
     }
 }

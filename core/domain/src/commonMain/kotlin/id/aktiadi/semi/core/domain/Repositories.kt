@@ -3,6 +3,8 @@ package id.aktiadi.semi.core.domain
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
+import id.aktiadi.semi.core.model.HouseholdInvite
+import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
@@ -16,21 +18,42 @@ import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.ShoppingListItem
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.UserId
+import id.aktiadi.semi.core.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 
 interface AuthRepository {
     val currentUserId: Flow<UserId?>
+    suspend fun currentUserProfile(): AppResult<UserProfile?>
     suspend fun signInWithEmail(email: String, password: String): AppResult<UserId>
     suspend fun signUpWithEmail(email: String, password: String, displayName: String): AppResult<UserId>
+    suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): AppResult<UserId>
     suspend fun signOut(): AppResult<Unit>
 }
 
 interface HouseholdRepository {
     fun observeHouseholds(userId: UserId): Flow<List<Household>>
-    suspend fun createHousehold(name: String, currencyCode: String, budgetCycleStartDay: Int = 1): AppResult<Household>
-    suspend fun createInvite(householdId: HouseholdId, role: MemberRole): AppResult<String>
-    suspend fun redeemInvite(householdId: HouseholdId, inviteCode: String): AppResult<Unit>
+    fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>>
+    fun observeInvites(householdId: HouseholdId): Flow<List<HouseholdInvite>>
+    suspend fun createHousehold(
+        name: String,
+        currencyCode: String,
+        budgetCycleStartDay: Int = 1,
+        monthlyGroceryBudgetMinor: Long? = null,
+    ): AppResult<Household>
+    suspend fun updateHouseholdSettings(
+        householdId: HouseholdId,
+        name: String,
+        currencyCode: String,
+        budgetCycleStartDay: Int,
+        monthlyGroceryBudgetMinor: Long?,
+    ): AppResult<Unit>
+    suspend fun createInvite(householdId: HouseholdId, role: MemberRole): AppResult<HouseholdInvite>
+    suspend fun revokeInvite(householdId: HouseholdId, inviteCode: String): AppResult<Unit>
+    suspend fun redeemInviteByCode(inviteCode: String): AppResult<HouseholdId>
+    suspend fun removeMember(householdId: HouseholdId, memberUserId: UserId): AppResult<Unit>
+    suspend fun leaveHousehold(householdId: HouseholdId): AppResult<Unit>
     suspend fun transferOwnership(householdId: HouseholdId, newOwnerId: UserId): AppResult<Unit>
+    suspend fun deleteHousehold(householdId: HouseholdId): AppResult<Unit>
 }
 
 interface InventoryRepository {

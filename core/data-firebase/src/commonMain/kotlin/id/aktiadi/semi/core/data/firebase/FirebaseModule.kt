@@ -3,7 +3,8 @@ package id.aktiadi.semi.core.data.firebase
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.auth.auth
 import dev.gitlive.firebase.firestore.firestore
-import id.aktiadi.semi.core.domain.InMemorySessionManager
+import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.SessionManager
 import org.koin.dsl.module
@@ -20,6 +21,8 @@ val firebaseModule = module {
         FirebaseInitializer.configureIfNeeded(Firebase.auth, firestore)
         firestore
     }
-    single<SessionManager> { InMemorySessionManager() }
+    single<SessionManager> { FirebaseSessionManager(get(), get()) }
+    single<AuthRepository> { FirestoreAuthRepository(get(), get()) }
+    single<HouseholdRepository> { FirestoreHouseholdRepository(get(), get()) }
     single<PhotoStorage> { FirestorePhotoStorage(get(), get()) }
 }

@@ -28,12 +28,20 @@
                 <data android:scheme="semi" android:host="join" />
             </intent-filter>
 
-            <!-- Verified App Link: https://semi.app/join/{code} -->
+            <!-- Verified App Link: https://semi.aktiadi.id/join/{code} -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="semi.app" android:pathPrefix="/join" />
+                <data android:scheme="https" android:host="semi.aktiadi.id" android:pathPrefix="/join" />
+            </intent-filter>
+
+            <!-- Verified App Link: https://aktiadi.id/semi/join/{code} -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="aktiadi.id" android:pathPrefix="/semi/join" />
             </intent-filter>
         </activity>
     </application>
