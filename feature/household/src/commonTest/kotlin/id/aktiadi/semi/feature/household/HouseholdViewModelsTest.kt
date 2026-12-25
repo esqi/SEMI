@@ -9,7 +9,9 @@ import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
+import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.model.Household
@@ -418,6 +420,7 @@ class HouseholdViewModelsTest {
                     single<SessionManager> { InMemorySessionManager(UserId("u1"), HouseholdId("h1")) }
                     single<InventoryRepository> { NoOpInventoryRepository }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
+                    single<PreparedMealRepository> { NoOpPreparedMealRepository }
                     single<AnalyticsTracker> { FakeAnalyticsTracker() }
                     single<ErrorReporter> { FakeErrorReporter() }
                 },
@@ -432,5 +435,45 @@ class HouseholdViewModelsTest {
         } finally {
             koinApp.close()
         }
+    }
+
+    @Test
+    fun homeViewModelSurfacesLeftoversAndMarksEatenOrDiscarded() = runTest(testDispatcher) {
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        households.householdsFlow.value = listOf(Household(HouseholdId("h1"), "Kitchen", "JPY", memberIds = listOf("u1")))
+        households.membersFlow.value = listOf(HouseholdMember(UserId("u1"), "Owner", MemberRole.OWNER))
+        var eatenId: id.aktiadi.semi.core.model.PreparedMealId? = null
+        var discardedId: id.aktiadi.semi.core.model.PreparedMealId? = null
+        val meal = id.aktiadi.semi.core.model.PreparedMeal(
+            id = id.aktiadi.semi.core.model.PreparedMealId("pm-1"),
+            title = "Fried Rice",
+            servingsInitial = 2,
+            servingsRemaining = 2,
+            zone = id.aktiadi.semi.core.model.StorageZone.FRIDGE,
+            foodCategory = id.aktiadi.semi.core.model.FoodCategory.RICE_PASTA,
+            cookedAtEpochMillis = 1_700_000_000_000L,
+            recommendedEatBy = kotlinx.datetime.LocalDate(2026, 12, 27),
+        )
+        val fakeMeals = object : PreparedMealRepository by NoOpPreparedMealRepository {
+            override fun observeAvailableMeals(householdId: HouseholdId) = MutableStateFlow(listOf(meal))
+            override suspend fun markEaten(householdId: HouseholdId, mealId: id.aktiadi.semi.core.model.PreparedMealId, servings: Int): AppResult<Unit> {
+                eatenId = mealId
+                return AppResult.Success(Unit)
+            }
+            override suspend fun discard(householdId: HouseholdId, mealId: id.aktiadi.semi.core.model.PreparedMealId): AppResult<Unit> {
+                discardedId = mealId
+                return AppResult.Success(Unit)
+            }
+        }
+        val vm = HomeViewModel(session, households, preparedMealRepository = fakeMeals)
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.leftoverCount)
+        vm.onIntent(HomeIntent.EatOneLeftover(meal.id))
+        advanceUntilIdle()
+        assertEquals(meal.id, eatenId)
+        vm.onIntent(HomeIntent.DiscardLeftover(meal.id))
+        advanceUntilIdle()
+        assertEquals(meal.id, discardedId)
     }
 }

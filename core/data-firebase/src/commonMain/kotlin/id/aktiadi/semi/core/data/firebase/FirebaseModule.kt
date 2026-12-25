@@ -11,6 +11,7 @@ import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
@@ -45,4 +46,5 @@ val firebaseModule = module {
     single<InventoryRepository> { FirestoreInventoryRepository(get(), get(), get(), get()) }
     single<PurchaseRepository> { FirestorePurchaseRepository(get(), get(), get()) }
     single<RecipeRepository> { FirestoreRecipeRepository(get(), get()) }
+    single<PreparedMealRepository> { FirestorePreparedMealRepository(get(), get()) }
 }

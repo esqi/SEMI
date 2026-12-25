@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +57,9 @@ import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
+import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
@@ -67,11 +71,14 @@ import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
+import id.aktiadi.semi.core.model.PreparedMeal
+import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
+import id.aktiadi.semi.core.ui.components.LeftoverMealCard
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
@@ -102,12 +109,14 @@ data class HomeState(
     val households: List<Household> = emptyList(),
     val monthlySpent: Money = Money(0L, "IDR"),
     val expiringSoonCount: Int = 0,
-    val leftoverCount: Int = 0,
+    val leftovers: List<PreparedMeal> = emptyList(),
     val recentPurchases: List<Purchase> = emptyList(),
     val canEdit: Boolean = false,
     val errorMessage: String? = null,
     val isBusy: Boolean = false,
+    val today: LocalDate = todayLocalDate(),
 ) {
+    val leftoverCount: Int get() = leftovers.size
     val householdName: String get() = activeHousehold?.name ?: "My Home"
     val monthlyBudget: Money?
         get() = activeHousehold?.let { h ->
@@ -120,12 +129,15 @@ sealed interface HomeIntent {
     data class SwitchHousehold(val id: HouseholdId) : HomeIntent
     data class CreateHousehold(val name: String, val currencyCode: String) : HomeIntent
     data class JoinByCode(val code: String) : HomeIntent
+    data class EatOneLeftover(val mealId: PreparedMealId) : HomeIntent
+    data class DiscardLeftover(val mealId: PreparedMealId) : HomeIntent
     data object ClearError : HomeIntent
 }
 
 sealed interface HomeEffect {
     data object HouseholdCreated : HomeEffect
     data object HouseholdJoined : HomeEffect
+    data object LeftoverDiscarded : HomeEffect
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -136,14 +148,16 @@ class HomeViewModel(
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val inventoryRepository: InventoryRepository = NoOpInventoryRepository,
     private val purchaseRepository: PurchaseRepository = NoOpPurchaseRepository,
+    private val preparedMealRepository: PreparedMealRepository = NoOpPreparedMealRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
-) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState()) {
+) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState(today = todayProvider())) {
 
     private data class HomeSnapshot(
         val households: List<Household>,
         val active: Household?,
         val expiringSoonCount: Int,
         val purchases: List<Purchase>,
+        val leftovers: List<PreparedMeal>,
         val canEdit: Boolean,
     )
 
@@ -168,7 +182,7 @@ class HomeViewModel(
                 }
                 .flatMapLatest { (uid, households, active) ->
                     if (uid == null || active == null) {
-                        flowOf(HomeSnapshot(households, null, 0, emptyList(), false))
+                        flowOf(HomeSnapshot(households, null, 0, emptyList(), emptyList(), false))
                     } else {
                         val ingredientsFlow = inventoryRepository.observeIngredients(active.id)
                             .catch { e ->
@@ -184,6 +198,11 @@ class HomeViewModel(
                                 if (e is CancellationException) throw e
                                 emit(emptyList())
                             }
+                        val leftoversFlow = preparedMealRepository.observeAvailableMeals(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
                         val canEditFlow = householdRepository.observeMembers(active.id)
                             .catch { e ->
                                 if (e is CancellationException) throw e
@@ -193,18 +212,19 @@ class HomeViewModel(
                                 val role = members.firstOrNull { it.userId == uid }?.role
                                 role == MemberRole.OWNER || role == MemberRole.MEMBER
                             }
-                        combine(ingredientsFlow, purchasesFlow, canEditFlow) { expiringCount, purchases, canEdit ->
-                            HomeSnapshot(households, active, expiringCount, purchases, canEdit)
+                        combine(ingredientsFlow, purchasesFlow, leftoversFlow, canEditFlow) { expiringCount, purchases, leftovers, canEdit ->
+                            HomeSnapshot(households, active, expiringCount, purchases, leftovers, canEdit)
                         }
                     }
                 }
                 .collect { snap ->
                     val active = snap.active
                     val currency = active?.currencyCode ?: "IDR"
+                    val today = todayProvider()
                     val spentMinor = if (active != null) {
                         BudgetCycleCalculator.sumCycleSpendMinor(
                             purchases = snap.purchases,
-                            today = todayProvider(),
+                            today = today,
                             cycleStartDay = active.budgetCycleStartDay,
                             currencyCode = active.currencyCode,
                         )
@@ -217,8 +237,10 @@ class HomeViewModel(
                             activeHousehold = active,
                             monthlySpent = Money(spentMinor, currency),
                             expiringSoonCount = snap.expiringSoonCount,
+                            leftovers = snap.leftovers,
                             recentPurchases = snap.purchases.take(5),
                             canEdit = snap.canEdit,
+                            today = today,
                         )
                     }
                 }
@@ -239,7 +261,48 @@ class HomeViewModel(
             }
             is HomeIntent.CreateHousehold -> createHousehold(intent.name, intent.currencyCode)
             is HomeIntent.JoinByCode -> joinByCode(intent.code)
+            is HomeIntent.EatOneLeftover -> eatOneLeftover(intent.mealId)
+            is HomeIntent.DiscardLeftover -> discardLeftover(intent.mealId)
             else -> Unit
+        }
+    }
+
+    private fun eatOneLeftover(mealId: PreparedMealId) {
+        val current = state.value
+        val hid = current.activeHousehold?.id ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val res = preparedMealRepository.markEaten(hid, mealId, servings = 1)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("leftover_eaten")
+                    updateState { it.copy(isBusy = false) }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "home_eat_leftover")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun discardLeftover(mealId: PreparedMealId) {
+        val current = state.value
+        val hid = current.activeHousehold?.id ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val res = preparedMealRepository.discard(hid, mealId)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("leftover_discarded")
+                    updateState { it.copy(isBusy = false) }
+                    emitEffect(HomeEffect.LeftoverDiscarded)
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "home_discard_leftover")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
         }
     }
 
@@ -310,6 +373,7 @@ val householdModule = module {
             errorReporter = get(),
             inventoryRepository = get(),
             purchaseRepository = get(),
+            preparedMealRepository = get(),
         )
     }
     viewModelOf(::ManageHomeViewModel)
@@ -329,6 +393,7 @@ fun HomeScreen(
     var showSwitcher by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
+    var discardMealId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pendingInvite) {
         if (pendingInvite != null) {
@@ -344,6 +409,7 @@ fun HomeScreen(
             when (effect) {
                 HomeEffect.HouseholdCreated -> showCreateDialog = false
                 HomeEffect.HouseholdJoined -> showJoinDialog = false
+                HomeEffect.LeftoverDiscarded -> discardMealId = null
             }
         }
     }
@@ -392,7 +458,7 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            state.errorMessage?.takeIf { !showCreateDialog && !showJoinDialog && pendingInvite == null }?.let { msg ->
+            state.errorMessage?.takeIf { !showCreateDialog && !showJoinDialog && pendingInvite == null && discardMealId == null }?.let { msg ->
                 Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
             Card(
@@ -427,6 +493,24 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Text("  Log Purchase")
+                }
+            }
+            if (state.leftovers.isNotEmpty()) {
+                Text("Eat First (Leftovers)", style = MaterialTheme.typography.titleMedium)
+                val currency = state.activeHousehold?.currencyCode ?: "IDR"
+                state.leftovers.take(3).forEach { meal ->
+                    LeftoverMealCard(
+                        meal = meal,
+                        currencyCode = currency,
+                        today = state.today,
+                        canEdit = state.canEdit,
+                        isBusy = state.isBusy,
+                        onEatOne = { viewModel.onIntent(HomeIntent.EatOneLeftover(meal.id)) },
+                        onDiscard = {
+                            viewModel.onIntent(HomeIntent.ClearError)
+                            discardMealId = meal.id.value
+                        },
+                    )
                 }
             }
             if (state.recentPurchases.isEmpty()) {
@@ -672,6 +756,37 @@ fun HomeScreen(
                     },
                     enabled = !state.isBusy,
                 ) { Text("Not now") }
+            },
+        )
+    }
+
+    discardMealId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { if (!state.isBusy) discardMealId = null },
+            title = { Text("Discard leftover?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Mark this prepared meal as discarded.")
+                    state.errorMessage?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.onIntent(HomeIntent.DiscardLeftover(PreparedMealId(id))) },
+                    enabled = !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Discard") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(HomeIntent.ClearError)
+                        discardMealId = null
+                    },
+                    enabled = !state.isBusy,
+                ) { Text("Cancel") }
             },
         )
     }

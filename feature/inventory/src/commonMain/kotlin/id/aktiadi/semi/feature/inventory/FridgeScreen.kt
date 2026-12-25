@@ -48,6 +48,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -84,6 +85,7 @@ import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.NutritionMetrics
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.QuantityFormatter
@@ -195,6 +197,12 @@ sealed interface FridgeIntent {
         val initialExpiryText: String,
         val barcodePhotoBytes: ByteArray? = null,
         val expiryPhotoBytes: ByteArray? = null,
+        val kcalText: String = "",
+        val sugarText: String = "",
+        val sodiumText: String = "",
+        val fatText: String = "",
+        val proteinText: String = "",
+        val carbsText: String = "",
     ) : FridgeIntent
     data object ClearError : FridgeIntent
 }
@@ -358,6 +366,22 @@ class FridgeViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
+        val nutrition = when (
+            val parsed = parseOptionalNutrition(
+                kcalText = intent.kcalText,
+                sugarText = intent.sugarText,
+                sodiumText = intent.sodiumText,
+                fatText = intent.fatText,
+                proteinText = intent.proteinText,
+                carbsText = intent.carbsText,
+            )
+        ) {
+            is AppResult.Success -> parsed.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = parsed.error.message) }
+                return
+            }
+        }
 
         val initialBatchSpec = if (intent.trackingMode == TrackingMode.EXACT && intent.hasInitialBatch) {
             val qty = when (val parsed = InventoryValidation.parseOptionalPositiveDouble(intent.initialQtyText, "qty")) {
@@ -445,6 +469,7 @@ class FridgeViewModel(
                             expiryPhotoId = expiryPhotoId,
                         )
                     },
+                    nutritionPer100Unit = nutrition,
                 )
 
                 when (val res = inventoryRepository.createIngredient(hid, input)) {
@@ -798,6 +823,13 @@ private fun AddIngredientSheet(
     var initialExpiryText by remember { mutableStateOf("") }
     var barcodeBytes by remember { mutableStateOf<ByteArray?>(null) }
     var expiryBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var kcalText by rememberSaveable { mutableStateOf("") }
+    var sugarText by rememberSaveable { mutableStateOf("") }
+    var sodiumText by rememberSaveable { mutableStateOf("") }
+    var fatText by rememberSaveable { mutableStateOf("") }
+    var proteinText by rememberSaveable { mutableStateOf("") }
+    var carbsText by rememberSaveable { mutableStateOf("") }
+    var showNutrition by rememberSaveable { mutableStateOf(false) }
     var localPhotoError by remember { mutableStateOf<String?>(null) }
     var activePhotoTarget by rememberSaveable { mutableStateOf("barcode") }
 
@@ -1001,6 +1033,25 @@ private fun AddIngredientSheet(
 
             (localPhotoError ?: errorMessage)?.let { ErrorBanner(it) }
 
+            OptionalNutritionFields(
+                baseUnit = baseUnit,
+                expanded = showNutrition,
+                onToggleExpanded = { showNutrition = !showNutrition },
+                kcalText = kcalText,
+                onKcalChange = { kcalText = it },
+                sugarText = sugarText,
+                onSugarChange = { sugarText = it },
+                sodiumText = sodiumText,
+                onSodiumChange = { sodiumText = it },
+                fatText = fatText,
+                onFatChange = { fatText = it },
+                proteinText = proteinText,
+                onProteinChange = { proteinText = it },
+                carbsText = carbsText,
+                onCarbsChange = { carbsText = it },
+                enabled = !isBusy,
+            )
+
             Button(
                 onClick = {
                     onSubmit(
@@ -1019,6 +1070,12 @@ private fun AddIngredientSheet(
                             initialExpiryText = initialExpiryText,
                             barcodePhotoBytes = barcodeBytes,
                             expiryPhotoBytes = expiryBytes,
+                            kcalText = kcalText,
+                            sugarText = sugarText,
+                            sodiumText = sodiumText,
+                            fatText = fatText,
+                            proteinText = proteinText,
+                            carbsText = carbsText,
                         ),
                     )
                 },
@@ -1034,3 +1091,141 @@ private fun AddIngredientSheet(
 
 internal fun StorageZone.displayLabel(): String =
     name.lowercase().replaceFirstChar(Char::uppercase)
+
+internal fun parseOptionalNutrition(
+    kcalText: String,
+    sugarText: String,
+    sodiumText: String,
+    fatText: String,
+    proteinText: String,
+    carbsText: String,
+): AppResult<NutritionMetrics?> {
+    fun parse(raw: String, label: String): AppResult<Double?> =
+        InventoryValidation.parseOptionalPositiveDouble(raw, label)
+
+    val kcal = when (val r = parse(kcalText, "kcal")) {
+        is AppResult.Success -> r.data
+        is AppResult.Failure -> return r
+    }
+    val sugar = when (val r = parse(sugarText, "sugar")) {
+        is AppResult.Success -> r.data
+        is AppResult.Failure -> return r
+    }
+    val sodium = when (val r = parse(sodiumText, "sodium")) {
+        is AppResult.Success -> r.data
+        is AppResult.Failure -> return r
+    }
+    val fat = when (val r = parse(fatText, "fat")) {
+        is AppResult.Success -> r.data
+        is AppResult.Failure -> return r
+    }
+    val protein = when (val r = parse(proteinText, "protein")) {
+        is AppResult.Success -> r.data
+        is AppResult.Failure -> return r
+    }
+    val carbs = when (val r = parse(carbsText, "carbs")) {
+        is AppResult.Success -> r.data
+        is AppResult.Failure -> return r
+    }
+    val metrics = NutritionMetrics(
+        kcal = kcal,
+        sugarGrams = sugar,
+        sodiumMg = sodium,
+        fatGrams = fat,
+        proteinGrams = protein,
+        carbsGrams = carbs,
+    )
+    InventoryValidation.validateNutrition(metrics)?.let { return AppResult.Failure(it) }
+    return AppResult.Success(metrics.takeIf { it.hasAnyMetric })
+}
+
+@Composable
+internal fun OptionalNutritionFields(
+    baseUnit: UnitType,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    kcalText: String,
+    onKcalChange: (String) -> Unit,
+    sugarText: String,
+    onSugarChange: (String) -> Unit,
+    sodiumText: String,
+    onSodiumChange: (String) -> Unit,
+    fatText: String,
+    onFatChange: (String) -> Unit,
+    proteinText: String,
+    onProteinChange: (String) -> Unit,
+    carbsText: String,
+    onCarbsChange: (String) -> Unit,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onToggleExpanded, enabled = enabled) {
+            Text(
+                if (expanded) "Hide nutrition per 100 ${baseUnit.label}"
+                else "+ Nutrition per 100 ${baseUnit.label} (optional)",
+            )
+        }
+        if (expanded) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = kcalText,
+                    onValueChange = onKcalChange,
+                    label = { Text("kcal") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = sugarText,
+                    onValueChange = onSugarChange,
+                    label = { Text("Sugar (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = sodiumText,
+                    onValueChange = onSodiumChange,
+                    label = { Text("Sodium (mg)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = fatText,
+                    onValueChange = onFatChange,
+                    label = { Text("Fat (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = proteinText,
+                    onValueChange = onProteinChange,
+                    label = { Text("Protein (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = carbsText,
+                    onValueChange = onCarbsChange,
+                    label = { Text("Carbs (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
