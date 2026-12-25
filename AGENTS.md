@@ -17,6 +17,7 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 - Always delegate `firestore.rules` edits to `firestore-rules-author` and validate with `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive`.
 - Follow the phased MVP scope in `docs/design-doc.md` (`:core:model`, `:core:domain`, `:core:data-firebase`, `:feature:*`) and keep `:feature:finance` decoupled from `:feature:inventory`.
 - Validate string caps by **UTF-8 bytes** (matching Firestore `string.size()`), chunk bulk `WriteBatch`es (`<= 450` ops), delete replaced/removed `photoBlobs` atomically inside the `WriteBatch` (with `NonCancellable` rollback in ViewModels), and use edge-to-edge `WindowInsets` (`consumeWindowInsets` before `imePadding`, `safeDrawing` for cutouts).
+- **Koin DI Safety:** Never use `viewModelOf`/`singleOf`/`factoryOf` on constructors with non-DI default parameters (e.g., lambdas or primitives); use explicit `viewModel { ... }` / `single { ... }` factories and cover every feature Koin module with a `koinApplication` resolution test in `commonTest`.
 
 ## 4. Machine-Readable Knowledge Base
 - Start from `llms.txt` and `docs/kb/manifest.json` (`docs/kb/module-map.md`, `docs/kb/gotchas.md`) before modifying Gradle config, Firebase code, or module boundaries.

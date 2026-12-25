@@ -618,6 +618,17 @@
         "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
         "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/IngredientDetailScreen.kt"
       ]
+    },
+    {
+      "id": "KB-015",
+      "category": "di",
+      "symptom": "Runtime NoDefinitionFoundException crash when navigating to a screen whose ViewModel uses viewModelOf(::...) with a default lambda or primitive parameter.",
+      "rootCause": "Koin's viewModelOf/singleOf/factoryOf DSL resolves every constructor parameter via get() and ignores Kotlin default values.",
+      "fix": "Use explicit viewModel { ... } / single { ... } factories passing only DI-managed dependencies and cover every feature Koin module with a koinApplication resolution test in commonTest.",
+      "files": [
+        "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
+        "feature/inventory/src/commonTest/kotlin/id/aktiadi/semi/feature/inventory/InventoryViewModelsTest.kt"
+      ]
     }
   ]
 }

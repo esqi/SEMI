@@ -4,7 +4,7 @@ audience: ai-agents
 updated: 2026-12-25
 ---
 
-# SEMI Engineering Gotchas (`KB-001`–`KB-014`)
+# SEMI Engineering Gotchas (`KB-001`–`KB-015`)
 
 Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equivalent lives in [`manifest.json`](manifest.json).
 
@@ -91,3 +91,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** Prevents lost camera captures on Activity recreation, orphaned cache files, main-thread UI freezes, and dropped iOS picker callbacks.
 - **Files:** `core/ui/src/androidMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.android.kt`, `core/ui/src/iosMain/kotlin/id/aktiadi/semi/core/ui/platform/PhotoBridge.ios.kt`, `core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CommonComponents.kt`, `feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt`, `IngredientDetailScreen.kt`
 - **Check:** `./gradlew :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64`
+
+## KB-015 — Koin `viewModelOf` / `singleOf` Ignores Kotlin Default Arguments
+- **Rule:** Never bind constructors containing non-DI default parameters (e.g., `todayProvider: () -> LocalDate = { todayLocalDate() }`) with `viewModelOf` / `singleOf` / `factoryOf`. Use explicit `viewModel { ... }` / `single { ... }` lambdas and add a `koinApplication` DI resolution test in `commonTest`.
+- **Why:** Koin's `*Of` DSL generates `get()` for every constructor parameter, throwing `NoDefinitionFoundException` at runtime even when Kotlin default values exist.
+- **Files:** `feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt`, `feature/inventory/src/commonTest/kotlin/id/aktiadi/semi/feature/inventory/InventoryViewModelsTest.kt`
+- **Check:** `./gradlew testAndroidHostTest`
