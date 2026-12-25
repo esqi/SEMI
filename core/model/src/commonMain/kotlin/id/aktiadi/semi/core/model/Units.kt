@@ -39,6 +39,14 @@ enum class UnitType(
             UnitFamily.VOLUME -> 100.0
             UnitFamily.COUNT -> 1.0
         }
+
+    /** Normalized reference unit for unit-price storage & display (1 kg / 1 L / 1 pcs). */
+    val pricingReferenceUnit: UnitType
+        get() = when (family) {
+            UnitFamily.MASS -> KILOGRAM
+            UnitFamily.VOLUME -> LITER
+            UnitFamily.COUNT -> PIECE
+        }
 }
 
 @Serializable
@@ -93,5 +101,43 @@ object QuantityFormatter {
             else -> frac.toString()
         }
         return "$sign$whole.$fracStr"
+    }
+}
+
+/**
+ * Computes normalized unit prices per reference unit (1 kg, 1 L, or 1 pcs) so zero-decimal
+ * currencies (e.g. JPY, IDR, KRW) never lose precision by rounding down to 0 per g or mL.
+ */
+object UnitPriceCalculator {
+    fun referenceUnitFor(family: UnitFamily): UnitType = when (family) {
+        UnitFamily.MASS -> UnitType.KILOGRAM
+        UnitFamily.VOLUME -> UnitType.LITER
+        UnitFamily.COUNT -> UnitType.PIECE
+    }
+
+    fun computeUnitPriceMinor(
+        totalPriceMinor: Long,
+        totalBaseQty: Double,
+        family: UnitFamily,
+    ): Long {
+        if (totalPriceMinor <= 0L || !totalBaseQty.isFinite() || totalBaseQty <= 0.0) return 0L
+        val refFactor = referenceUnitFor(family).toBaseFactor
+        val refQty = totalBaseQty / refFactor
+        if (!refQty.isFinite() || refQty <= 0.0) return 0L
+        val perRef = totalPriceMinor.toDouble() / refQty
+        if (!perRef.isFinite()) return 0L
+        return kotlin.math.round(perRef).toLong().coerceAtLeast(0L)
+    }
+
+    fun estimateCostMinor(
+        baseQty: Double,
+        unitPriceMinor: Long,
+        family: UnitFamily,
+    ): Long {
+        if (unitPriceMinor <= 0L || !baseQty.isFinite() || baseQty <= 0.0) return 0L
+        val refFactor = referenceUnitFor(family).toBaseFactor
+        val cost = (baseQty / refFactor) * unitPriceMinor.toDouble()
+        if (!cost.isFinite()) return 0L
+        return kotlin.math.round(cost).toLong().coerceAtLeast(0L)
     }
 }

@@ -69,7 +69,9 @@ import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.domain.reportIfUnexpected
@@ -84,11 +86,14 @@ import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
+import id.aktiadi.semi.core.model.PriceHistoryEntry
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StockEventType
 import id.aktiadi.semi.core.model.StorageZone
+import id.aktiadi.semi.core.model.Store
+import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.todayLocalDate
@@ -110,9 +115,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 @Serializable
 data class IngredientDetailRoute(val ingredientId: String)
@@ -123,6 +132,8 @@ data class IngredientDetailState(
     val ingredient: Ingredient? = null,
     val allIngredientNames: Set<String> = emptySet(),
     val batches: List<StockBatch> = emptyList(),
+    val priceHistory: List<PriceHistoryEntry> = emptyList(),
+    val storesById: Map<StoreId, Store> = emptyMap(),
     val canEdit: Boolean = false,
     val isLoading: Boolean = true,
     val isBusy: Boolean = false,
@@ -183,6 +194,7 @@ class IngredientDetailViewModel(
     private val photoStorage: PhotoStorage,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
+    private val purchaseRepository: PurchaseRepository = NoOpPurchaseRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<IngredientDetailState, IngredientDetailIntent, IngredientDetailEffect>(
     IngredientDetailState(today = todayProvider()),
@@ -198,7 +210,7 @@ class IngredientDetailViewModel(
             ) { uid, hid, ingId -> Triple(uid, hid, ingId) }
                 .flatMapLatest { (uid, hid, ingId) ->
                     if (uid == null || hid == null || ingId == null) {
-                        flowOf(DetailSnapshot(hid, CurrencySpec.IDR.code, null, emptySet(), emptyList(), false, isLoading = true))
+                        flowOf(DetailSnapshot(hid, CurrencySpec.IDR.code, null, emptySet(), emptyList(), emptyList(), emptyMap(), false, isLoading = true))
                     } else {
                         val ingredientsFlow = inventoryRepository.observeIngredients(hid)
                             .catch { e ->
@@ -220,7 +232,17 @@ class IngredientDetailViewModel(
                                 if (e is CancellationException) throw e
                                 emit(emptyList())
                             }
-                        combine(ingredientsFlow, batchesFlow, membersFlow, householdFlow) { ingredients, batches, members, homes ->
+                        val priceHistoryFlow = purchaseRepository.observePriceHistory(hid, ingId)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                        val storesFlow = purchaseRepository.observeStores(hid)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                        val baseFlow = combine(ingredientsFlow, batchesFlow, membersFlow, householdFlow) { ingredients, batches, members, homes ->
                             val ing = ingredients.firstOrNull { it.id == ingId }
                             val role = members.firstOrNull { it.userId == uid }?.role
                             val currency = homes.firstOrNull { it.id == hid }?.currencyCode ?: CurrencySpec.IDR.code
@@ -230,8 +252,16 @@ class IngredientDetailViewModel(
                                 ingredient = ing,
                                 allNames = ingredients.map { it.name }.toSet(),
                                 batches = batches,
+                                priceHistory = emptyList(),
+                                storesById = emptyMap(),
                                 canEdit = role == MemberRole.OWNER || role == MemberRole.MEMBER,
                                 isLoading = false,
+                            )
+                        }
+                        combine(baseFlow, priceHistoryFlow, storesFlow) { base, history, stores ->
+                            base.copy(
+                                priceHistory = history,
+                                storesById = stores.associateBy { it.id },
                             )
                         }
                     }
@@ -244,6 +274,8 @@ class IngredientDetailViewModel(
                             ingredient = snap.ingredient,
                             allIngredientNames = snap.allNames,
                             batches = snap.batches,
+                            priceHistory = snap.priceHistory,
+                            storesById = snap.storesById,
                             canEdit = snap.canEdit,
                             isLoading = snap.isLoading,
                             today = todayProvider(),
@@ -259,6 +291,8 @@ class IngredientDetailViewModel(
         val ingredient: Ingredient?,
         val allNames: Set<String>,
         val batches: List<StockBatch>,
+        val priceHistory: List<PriceHistoryEntry>,
+        val storesById: Map<StoreId, Store>,
         val canEdit: Boolean,
         val isLoading: Boolean,
     )
@@ -830,6 +864,16 @@ fun IngredientDetailScreen(
                     }
                 }
             }
+            item {
+                if (ingredient.bestKnownUnitPriceMinor != null || ingredient.latestUnitPriceMinor != null || state.priceHistory.isNotEmpty()) {
+                    PriceBookCard(
+                        ingredient = ingredient,
+                        currencyCode = state.currencyCode,
+                        priceHistory = state.priceHistory,
+                        storesById = state.storesById,
+                    )
+                }
+            }
             item { Spacer(Modifier.height(72.dp)) }
         }
     }
@@ -1352,3 +1396,120 @@ private fun AdjustOrWasteDialog(
         },
     )
 }
+
+@Composable
+private fun PriceBookCard(
+    ingredient: Ingredient,
+    currencyCode: String,
+    priceHistory: List<PriceHistoryEntry>,
+    storesById: Map<StoreId, Store>,
+) {
+    val refLabel = ingredient.baseUnit.pricingReferenceUnit.label
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Price Book", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Best Known",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val bestPrice = ingredient.bestKnownUnitPriceMinor
+                    if (bestPrice != null) {
+                        Text(
+                            text = "${Money(bestPrice, currencyCode).format()} / $refLabel",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        val storeName = ingredient.bestKnownStoreId?.let { storesById[it]?.name }
+                        if (!storeName.isNullOrBlank()) {
+                            Text(
+                                text = storeName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Text("—", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Latest",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val latestPrice = ingredient.latestUnitPriceMinor
+                    if (latestPrice != null) {
+                        Text(
+                            text = "${Money(latestPrice, currencyCode).format()} / $refLabel",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        ingredient.lastPurchasedAtEpochMillis?.let { ts ->
+                            Text(
+                                text = formatEpochMillisDate(ts),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Text("—", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            if (priceHistory.isNotEmpty()) {
+                Text(
+                    text = "Recent History",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                priceHistory.take(5).forEach { entry ->
+                    val storeName = entry.storeId?.let { storesById[it]?.name } ?: "Store"
+                    val entryPackQty = entry.packQty
+                    val entryUnit = entry.unit
+                    val packInfo = if (entryPackQty != null && entryUnit != null) {
+                        " • ${QuantityFormatter.formatCompactNumber(entryPackQty)} ${entryUnit.label}"
+                    } else {
+                        ""
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${formatEpochMillisDate(entry.purchasedAtEpochMillis)} • $storeName$packInfo",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${Money(entry.unitPriceMinor, currencyCode).format()} / $refLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTime::class)
+private fun formatEpochMillisDate(epochMillis: Long): String =
+    Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .date
+        .toString()

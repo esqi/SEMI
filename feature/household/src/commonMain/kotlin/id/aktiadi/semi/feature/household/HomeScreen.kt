@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -53,14 +55,20 @@ import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
+import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.BudgetCycleCalculator
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
+import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
+import id.aktiadi.semi.core.model.Purchase
+import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
@@ -75,10 +83,16 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 @Serializable
 data object HomeRoute
@@ -89,6 +103,8 @@ data class HomeState(
     val monthlySpent: Money = Money(0L, "IDR"),
     val expiringSoonCount: Int = 0,
     val leftoverCount: Int = 0,
+    val recentPurchases: List<Purchase> = emptyList(),
+    val canEdit: Boolean = false,
     val errorMessage: String? = null,
     val isBusy: Boolean = false,
 ) {
@@ -119,50 +135,90 @@ class HomeViewModel(
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val inventoryRepository: InventoryRepository = NoOpInventoryRepository,
+    private val purchaseRepository: PurchaseRepository = NoOpPurchaseRepository,
+    private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState()) {
+
+    private data class HomeSnapshot(
+        val households: List<Household>,
+        val active: Household?,
+        val expiringSoonCount: Int,
+        val purchases: List<Purchase>,
+        val canEdit: Boolean,
+    )
 
     init {
         viewModelScope.launch {
             sessionManager.currentUserId
                 .flatMapLatest { uid ->
                     if (uid == null) {
-                        flowOf(emptyList())
+                        flowOf(null to emptyList<Household>())
                     } else {
                         householdRepository.observeHouseholds(uid)
                             .catch { e ->
                                 if (e is CancellationException) throw e
                                 emit(emptyList())
                             }
+                            .map { uid to it }
                     }
                 }
-                .combine(sessionManager.activeHouseholdId) { households, activeId ->
+                .combine(sessionManager.activeHouseholdId) { (uid, households), activeId ->
                     val active = households.firstOrNull { it.id == activeId } ?: households.firstOrNull()
-                    households to active
+                    Triple(uid, households, active)
                 }
-                .flatMapLatest { (households, active) ->
-                    if (active == null) {
-                        flowOf(Triple(households, null as Household?, 0))
+                .flatMapLatest { (uid, households, active) ->
+                    if (uid == null || active == null) {
+                        flowOf(HomeSnapshot(households, null, 0, emptyList(), false))
                     } else {
-                        inventoryRepository.observeIngredients(active.id)
+                        val ingredientsFlow = inventoryRepository.observeIngredients(active.id)
                             .catch { e ->
                                 if (e is CancellationException) throw e
                                 emit(emptyList())
                             }
                             .map { ingredients ->
-                                val today = todayLocalDate()
-                                val count = ingredients.count { ExpiryEvaluator.isExpiringOrExpired(it.nearestExpiry, today) }
-                                Triple(households, active, count)
+                                val today = todayProvider()
+                                ingredients.count { ExpiryEvaluator.isExpiringOrExpired(it.nearestExpiry, today) }
                             }
+                        val purchasesFlow = purchaseRepository.observePurchases(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                        val canEditFlow = householdRepository.observeMembers(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                            .map { members ->
+                                val role = members.firstOrNull { it.userId == uid }?.role
+                                role == MemberRole.OWNER || role == MemberRole.MEMBER
+                            }
+                        combine(ingredientsFlow, purchasesFlow, canEditFlow) { expiringCount, purchases, canEdit ->
+                            HomeSnapshot(households, active, expiringCount, purchases, canEdit)
+                        }
                     }
                 }
-                .collect { (households, active, expiringSoonCount) ->
+                .collect { snap ->
+                    val active = snap.active
+                    val currency = active?.currencyCode ?: "IDR"
+                    val spentMinor = if (active != null) {
+                        BudgetCycleCalculator.sumCycleSpendMinor(
+                            purchases = snap.purchases,
+                            today = todayProvider(),
+                            cycleStartDay = active.budgetCycleStartDay,
+                            currencyCode = active.currencyCode,
+                        )
+                    } else {
+                        0L
+                    }
                     updateState { state ->
-                        val currency = active?.currencyCode ?: "IDR"
                         state.copy(
-                            households = households,
+                            households = snap.households,
                             activeHousehold = active,
-                            monthlySpent = Money(0L, currency),
-                            expiringSoonCount = expiringSoonCount,
+                            monthlySpent = Money(spentMinor, currency),
+                            expiringSoonCount = snap.expiringSoonCount,
+                            recentPurchases = snap.purchases.take(5),
+                            canEdit = snap.canEdit,
                         )
                     }
                 }
@@ -246,7 +302,16 @@ class HomeViewModel(
 val householdModule = module {
     viewModelOf(::AuthViewModel)
     viewModelOf(::OnboardingViewModel)
-    viewModelOf(::HomeViewModel)
+    viewModel {
+        HomeViewModel(
+            sessionManager = get(),
+            householdRepository = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+            inventoryRepository = get(),
+            purchaseRepository = get(),
+        )
+    }
     viewModelOf(::ManageHomeViewModel)
 }
 
@@ -254,6 +319,8 @@ val householdModule = module {
 @Composable
 fun HomeScreen(
     onOpenManageHome: () -> Unit = {},
+    onLogPurchase: () -> Unit = {},
+    onOpenPurchase: (PurchaseId) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = koinViewModel(),
 ) {
@@ -321,6 +388,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -352,10 +420,52 @@ fun HomeScreen(
                     )
                 }
             }
-            EmptyStateView(
-                title = "Welcome to ${state.householdName}",
-                subtitle = "Log a grocery trip or add your first ingredient to unlock leftovers, recipe matches, and budget tracking.",
-            )
+            if (state.canEdit) {
+                Button(
+                    onClick = onLogPurchase,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Text("  Log Purchase")
+                }
+            }
+            if (state.recentPurchases.isEmpty()) {
+                EmptyStateView(
+                    title = "Welcome to ${state.householdName}",
+                    subtitle = "Log a grocery trip or add your first ingredient to unlock leftovers, recipe matches, and budget tracking.",
+                )
+            } else {
+                Text("Recent Purchases", style = MaterialTheme.typography.titleMedium)
+                state.recentPurchases.forEach { purchase ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenPurchase(purchase.id) },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = purchase.storeName.ifBlank { "Grocery Trip" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = "${formatHomeDate(purchase.purchasedAtEpochMillis)} • ${purchase.lineItems.size} items",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            MoneyText(Money(purchase.totalMinor, purchase.currencyCode ?: state.activeHousehold?.currencyCode ?: "IDR"))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -566,3 +676,10 @@ fun HomeScreen(
         )
     }
 }
+
+@OptIn(ExperimentalTime::class)
+private fun formatHomeDate(epochMillis: Long): String =
+    Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .date
+        .toString()

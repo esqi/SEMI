@@ -19,6 +19,7 @@ import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PhotoId
+import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
@@ -869,6 +870,9 @@ class FirestoreInventoryRepository(
         val bestStoreId = getOrNull<String>("bestKnownStoreId")?.takeIf { it.isNotBlank() }?.let(::StoreId)
         val bestPrice = getOrNull<Long>("bestKnownUnitPriceMinor")?.takeIf { it >= 0L }
         val latestPrice = getOrNull<Long>("latestUnitPriceMinor")?.takeIf { it >= 0L }
+        val lastPurchasedAt = getOrNull<Timestamp>("lastPurchasedAt")?.let {
+            it.seconds * 1000L + (it.nanoseconds / 1_000_000L)
+        }
         val needsRecon = getOrNull<Boolean>("needsReconciliation") ?: false
 
         return Ingredient(
@@ -884,6 +888,7 @@ class FirestoreInventoryRepository(
             bestKnownStoreId = bestStoreId,
             bestKnownUnitPriceMinor = bestPrice,
             latestUnitPriceMinor = latestPrice,
+            lastPurchasedAtEpochMillis = lastPurchasedAt,
             usualPackQty = packQty,
             usualPackUnit = packUnit,
             needsReconciliation = needsRecon,
@@ -901,6 +906,7 @@ class FirestoreInventoryRepository(
         val unit = parseUnitType(getOrNull<String>("unit")) ?: UnitType.GRAM
         val expiry = parseOptionalDate(this, "expiryDate")
         val cost = getOrNull<Long>("unitCostMinor")?.takeIf { it >= 0L } ?: 0L
+        val purchaseId = getOrNull<String>("purchaseId")?.takeIf { it.isNotBlank() }?.let(::PurchaseId)
         val barcodeId = getOrNull<String>("barcodePhotoId")?.takeIf { it.isNotBlank() }?.let(::PhotoId)
         val expiryPhotoId = getOrNull<String>("expiryPhotoId")?.takeIf { it.isNotBlank() }?.let(::PhotoId)
 
@@ -912,6 +918,7 @@ class FirestoreInventoryRepository(
             unit = unit,
             expiryDate = expiry,
             unitCostMinor = cost,
+            purchaseId = purchaseId,
             barcodePhotoId = barcodeId,
             expiryPhotoId = expiryPhotoId,
         )

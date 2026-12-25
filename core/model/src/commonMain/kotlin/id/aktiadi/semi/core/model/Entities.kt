@@ -54,6 +54,7 @@ data class Ingredient(
     val bestKnownStoreId: StoreId? = null,
     val bestKnownUnitPriceMinor: Long? = null,
     val latestUnitPriceMinor: Long? = null,
+    val lastPurchasedAtEpochMillis: Long? = null,
     val usualPackQty: Double? = null,
     val usualPackUnit: UnitType? = null,
     val nutritionPer100Unit: NutritionMetrics? = null,
@@ -69,6 +70,7 @@ data class StockBatch(
     val unit: UnitType,
     val expiryDate: LocalDate? = null,
     val unitCostMinor: Long = 0L,
+    val purchaseId: PurchaseId? = null,
     val barcodePhotoId: PhotoId? = null,
     val expiryPhotoId: PhotoId? = null,
 )
@@ -101,6 +103,22 @@ data class PurchaseLineItem(
     val unit: UnitType,
     val packCount: Int? = null,
     val unitCostMinor: Long,
+    val ingredientName: String = "",
+    val packQty: Double? = null,
+    val expiryDate: LocalDate? = null,
+    val zone: StorageZone? = null,
+)
+
+@Serializable
+data class PriceHistoryEntry(
+    val id: PriceHistoryId,
+    val ingredientId: IngredientId,
+    val storeId: StoreId? = null,
+    val purchaseId: PurchaseId? = null,
+    val unitPriceMinor: Long,
+    val packQty: Double? = null,
+    val unit: UnitType? = null,
+    val purchasedAtEpochMillis: Long,
 )
 
 @Serializable

@@ -1,7 +1,7 @@
 ---
 id: semi-module-map
 audience: ai-agents
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # SEMI Module Map
@@ -17,9 +17,9 @@ Compact ownership and dependency boundary reference for the 10-module Gradle gra
 | `:core:data-firebase` | `semi.kmp.library` | GitLive `3.0.0` Auth/Firestore/Analytics/Crashlytics impls, `FirebaseInitializer`, `FirebaseTelemetry`, `NativePhotoBlobStore` | `FirebaseInitializer.kt`, `FirebaseTelemetry.kt`, `FirestorePhotoStorage.kt`, `NativePhotoBlobStore.*.kt` | `:core:model`, `:core:domain` | `:core:ui`, `:feature:*` |
 | `:core:ui` | `semi.kmp.compose` | Fresh Kitchen M3 theme, `MviViewModel`, shared components, `expect/actual` photo/deep-link bridges | `MviViewModel.kt`, `SemiTheme.kt`, `PhotoBridge.*.kt`, `DeepLinkHandler.kt` | `:core:model`, `:core:domain` | `:core:data-firebase`, `:feature:*` |
 | `:feature:household` | `semi.kmp.feature` | Auth, onboarding, Home tab, household switcher, roles, invites | `HomeScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
-| `:feature:inventory` | `semi.kmp.feature` | Fridge tab, zones, expiry batches, quick `+/-`, waste, reconciliation, batch photos | `FridgeScreen.kt`, `IngredientDetailScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
+| `:feature:inventory` | `semi.kmp.feature` | Fridge tab, zones, expiry batches, quick `+/-`, waste, reconciliation, batch photos, Price Book card | `FridgeScreen.kt`, `IngredientDetailScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
 | `:feature:recipes` | `semi.kmp.feature` | Recipes tab, Ready/Almost-Ready matcher, *Cook This* FEFO, leftovers, GGL | `RecipesScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
-| `:feature:shopping` | `semi.kmp.feature` | Shopping tab, rolling list, pack rounding, trip budget cap, *Complete Trip* | `ShoppingScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
+| `:feature:shopping` | `semi.kmp.feature` | Shopping tab, rolling list, fast purchase logger, inline store/ingredient creation, receipt photos, purchase detail/delete | `ShoppingScreen.kt`, `LogPurchaseScreen.kt`, `PurchaseDetailScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
 | `build-logic/` | Gradle included build | Convention plugins sharing `compileSdk 37.2`, targets, and deps | `SemiKmpLibraryConventionPlugin.kt`, `SemiKmpComposeConventionPlugin.kt`, `SemiFeatureConventionPlugin.kt` | Gradle/AGP/Kotlin APIs | App runtime code |
 | `iosApp/` | Xcode SPM project | iOS `15.0+` host linking `firebase-ios-sdk` (`FirebaseAuth`, `FirebaseFirestore`, `FirebaseAnalytics`, `FirebaseCrashlytics`) | `project.pbxproj`, `iOSApp.swift`, `ContentView.swift` | `ComposeApp` framework, SPM Firebase | CocoaPods, sandboxed Gradle phase |
 

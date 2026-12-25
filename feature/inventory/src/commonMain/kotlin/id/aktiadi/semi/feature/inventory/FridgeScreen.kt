@@ -497,6 +497,7 @@ val inventoryModule = module {
             photoStorage = get(),
             analyticsTracker = get(),
             errorReporter = get(),
+            purchaseRepository = get(),
         )
     }
 }
