@@ -40,6 +40,7 @@ import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
@@ -54,6 +55,10 @@ import id.aktiadi.semi.feature.inventory.FridgeScreen
 import id.aktiadi.semi.feature.inventory.IngredientDetailRoute
 import id.aktiadi.semi.feature.inventory.IngredientDetailScreen
 import id.aktiadi.semi.feature.inventory.inventoryModule
+import id.aktiadi.semi.feature.recipes.RecipeDetailRoute
+import id.aktiadi.semi.feature.recipes.RecipeDetailScreen
+import id.aktiadi.semi.feature.recipes.RecipeEditorRoute
+import id.aktiadi.semi.feature.recipes.RecipeEditorScreen
 import id.aktiadi.semi.feature.recipes.RecipesRoute
 import id.aktiadi.semi.feature.recipes.RecipesScreen
 import id.aktiadi.semi.feature.recipes.recipesModule
@@ -184,6 +189,8 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
         destination?.hasRoute(FridgeRoute::class) == true -> "fridge"
         destination?.hasRoute(IngredientDetailRoute::class) == true -> "ingredient_detail"
         destination?.hasRoute(RecipesRoute::class) == true -> "recipes"
+        destination?.hasRoute(RecipeDetailRoute::class) == true -> "recipe_detail"
+        destination?.hasRoute(RecipeEditorRoute::class) == true -> "recipe_editor"
         destination?.hasRoute(ShoppingRoute::class) == true -> "shopping"
         destination?.hasRoute(LogPurchaseRoute::class) == true -> "log_purchase"
         destination?.hasRoute(PurchaseDetailRoute::class) == true -> "purchase_detail"
@@ -251,7 +258,32 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
                     onBack = { navController.popBackStack<IngredientDetailRoute>(inclusive = true) },
                 )
             }
-            composable<RecipesRoute> { RecipesScreen() }
+            composable<RecipesRoute> {
+                RecipesScreen(
+                    onCreateRecipe = { navController.navigate(RecipeEditorRoute(null)) },
+                    onOpenRecipe = { id -> navController.navigate(RecipeDetailRoute(id.value)) },
+                )
+            }
+            composable<RecipeDetailRoute> { entry ->
+                val route = entry.toRoute<RecipeDetailRoute>()
+                RecipeDetailScreen(
+                    recipeId = RecipeId(route.recipeId),
+                    onBack = { navController.popBackStack<RecipeDetailRoute>(inclusive = true) },
+                    onEdit = { id -> navController.navigate(RecipeEditorRoute(id.value)) },
+                )
+            }
+            composable<RecipeEditorRoute> { entry ->
+                val route = entry.toRoute<RecipeEditorRoute>()
+                RecipeEditorScreen(
+                    recipeId = route.recipeId?.let(::RecipeId),
+                    onBack = { navController.popBackStack<RecipeEditorRoute>(inclusive = true) },
+                    onSaved = { id ->
+                        navController.navigate(RecipeDetailRoute(id.value)) {
+                            popUpTo<RecipeEditorRoute> { inclusive = true }
+                        }
+                    },
+                )
+            }
             composable<ShoppingRoute> {
                 ShoppingScreen(
                     onLogPurchase = { navController.navigate(LogPurchaseRoute) },
