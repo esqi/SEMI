@@ -181,6 +181,9 @@ npx -y firebase-tools@latest emulators:start --only auth,firestore
 # Validate Firestore Security Rules without deploying
 npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive
 
+# Run automated Firestore Security Rules emulator unit tests (pinned to firebase-tools@14 for JDK 21; v16+ requires JDK 25)
+npx -y firebase-tools@14 emulators:exec --project demo-semi-rules-test --only firestore "npm --prefix rules-tests test"
+
 # Deploy Firestore rules & indexes (once .firebaserc is configured)
 npx -y firebase-tools@latest deploy --only firestore --non-interactive
 ```
@@ -195,6 +198,7 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 - **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
   - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, generating Kover HTML/XML reports via `./gradlew testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
   - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
+  - `firestore-rules-tests` (`ubuntu-latest`) runs `@firebase/rules-unit-testing` against the local Firestore Emulator (`firebase-tools@14` on JDK 21) via `npm --prefix rules-tests ci`.
 - **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**
   - Automatically runs on code `push` to `main` (skipping `docs/**`, `**/*.md`, `.agents/**`, `llms.txt`, and `.github/pull_request_template.md`), running `./gradlew testAndroidHostTest` before building and uploading the R8-minified `release` APK (`isMinifyEnabled = true`, `isShrinkResources = true`, `androidApp/proguard-rules.pro`) with dynamic `ANDROID_VERSION_CODE=${github.run_number}` / `ANDROID_VERSION_NAME=0.1.${github.run_number}` to `internal-testers` and release notes derived from the commit subject.
   - Also supports manual `workflow_dispatch` on `main` to build `release` or `debug` APK/AAB with custom tester groups or release notes.
