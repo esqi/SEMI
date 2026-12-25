@@ -1,7 +1,7 @@
 ---
 id: semi-gotchas
 audience: ai-agents
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # SEMI Engineering Gotchas (`KB-001`–`KB-016`)
@@ -70,7 +70,7 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 
 ## KB-011 — `GIT_DEFAULT_HASH: sha256` in GitHub Actions
 - **Rule:** Keep `env: GIT_DEFAULT_HASH: sha256` at workflow scope in `.github/workflows/ci.yml`.
-- **Why:** This repository uses Git's SHA-256 object format; without it, `actions/checkout@v4` initializes a SHA-1 repo and fails with `fatal: couldn't find remote ref`.
+- **Why:** This repository uses Git's SHA-256 object format; without it, `actions/checkout` initializes a SHA-1 repo and fails with `fatal: couldn't find remote ref`.
 - **Files:** `.github/workflows/ci.yml`, `.github/workflows/distribute-android.yml`
 - **Check:** Verify `CI/android-and-common-tests` and `CI/ios-compile` pass the Checkout step on PRs.
 

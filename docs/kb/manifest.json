@@ -604,8 +604,8 @@
     {
       "id": "KB-011",
       "category": "ci",
-      "symptom": "actions/checkout@v4 fails on GitHub Actions with fatal: couldn't find remote ref on a SHA-256 repository.",
-      "rootCause": "actions/checkout@v4 initializes Git with the default SHA-1 object format, which mismatches SHA-256 remotes.",
+      "symptom": "actions/checkout fails on GitHub Actions with fatal: couldn't find remote ref on a SHA-256 repository.",
+      "rootCause": "actions/checkout initializes Git with the default SHA-1 object format, which mismatches SHA-256 remotes.",
       "fix": "Set GIT_DEFAULT_HASH: sha256 in the workflow env so Git initializes with SHA-256 before actions/checkout runs.",
       "files": [
         ".github/workflows/ci.yml",

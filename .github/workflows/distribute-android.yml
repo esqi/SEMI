@@ -40,7 +40,7 @@ on:
         default: "Manual distribution build from GitHub Actions"
 
 env:
-  # Required so actions/checkout@v4 matches this repository's SHA-256 Git object format.
+  # Required so actions/checkout matches this repository's SHA-256 Git object format.
   GIT_DEFAULT_HASH: sha256
 
 concurrency:

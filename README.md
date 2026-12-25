@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/esqi/SEMI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/esqi/SEMI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Coverage](https://img.shields.io/badge/coverage-88.7%25%20line%20%28gate%2086%25%29-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-88.9%25%20line%20%28gate%2086%25%29-brightgreen)
 
 **SEMI** (*Stock, Expenses, Menu & Inventory*) is a shared Android & iOS app built with **Kotlin Multiplatform**, **Compose Multiplatform**, and **Firebase (Spark Free Plan)** to make everyday kitchen management effortless:
 
@@ -17,7 +17,7 @@
 
 ## Documentation & Idea Sharing
 
-- **[System Design & Architecture (`docs/design-doc.md`)](docs/design-doc.md)** — Technical architecture, Firebase Spark data model, MVP specs, and phased roadmap (Draft v0.5).
+- **[System Design & Architecture (`docs/design-doc.md`)](docs/design-doc.md)** — Technical architecture, Firebase Spark data model, MVP specs, and phased roadmap (v1.0 — Phase 1 MVP Complete).
 - **[Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](docs/knowledge-base.md)** — Verified Dec 2026 toolchain, AGP 9/KMP/GitLive `3.0.0` gotchas, Firebase Spark patterns, hygiene checklist, and commands.
 - **Machine / AI-Readable Knowledge Base:** [`llms.txt`](llms.txt) · [`docs/kb/manifest.json`](docs/kb/manifest.json) · [`docs/kb/module-map.md`](docs/kb/module-map.md) · [`docs/kb/gotchas.md`](docs/kb/gotchas.md) — Compact, structured index for coding agents and automation.
 - **[Shared Idea Board & Wishlist (`docs/ideas.md`)](docs/ideas.md)** — Plain-language feature overview, kitchen questions, and an inbox for new ideas.
@@ -66,7 +66,7 @@ SEMI/
    ```bash
    ./gradlew testAndroidHostTest koverXmlReport koverHtmlReport koverVerify :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
    ```
-   Coverage HTML report: `build/reports/kover/html/index.html` (enforced baseline: **`86%`** line coverage across non-UI business logic & ViewModels; currently **`88.7%`**).
+   Coverage HTML report: `build/reports/kover/html/index.html` (enforced baseline: **`86%`** line coverage across non-UI business logic & ViewModels; currently **`88.9%`**).
 5. **Deploy Firestore rules and indexes:**
    ```bash
    npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive

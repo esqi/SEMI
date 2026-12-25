@@ -196,7 +196,7 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 ### Code Coverage (Kotlinx Kover `0.9.11`)
 - Configured across all 9 KMP modules via `SemiKmpLibraryConventionPlugin` and aggregated in root [`build.gradle.kts`](../build.gradle.kts).
 - **Exclusions:** `@Composable` and `@Preview` functions, generated Compose/Kotlin classes (`*ComposableSingletons*`, `*BuildConfig*`, `*.Res`, `*.Res$*`, `*$$serializer`, `semi.*.generated.resources`), synthetic Compose UI lambda host files (`id.aktiadi.semi.feature.*.*ScreenKt*`, `id.aktiadi.semi.feature.*.*SheetsKt*`, `id.aktiadi.semi.AppKt*`, `id.aktiadi.semi.core.ui.components.CommonComponentsKt*`), Firebase SDK wrappers (`id.aktiadi.semi.core.data.firebase`), platform UI bridges (`id.aktiadi.semi.core.ui.platform`), and theme tokens (`id.aktiadi.semi.core.ui.theme`).
-- **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.8%`** line / **`53.9%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model` incl. `DateAndTextHelpersKt`; raise this floor as test coverage grows).
+- **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.9%`** line / **`53.9%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model` incl. `DateAndTextHelpersKt`; raise this floor as test coverage grows).
 - **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
 
 ### CI & Distribution Pipelines
