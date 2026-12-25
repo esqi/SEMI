@@ -3,10 +3,12 @@ package id.aktiadi.semi.core.domain
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.NutritionEvaluator
 import id.aktiadi.semi.core.model.PackSizeCalculator
 import id.aktiadi.semi.core.model.PackSuggestion
 import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.Recipe
+import id.aktiadi.semi.core.model.ServingNutritionEstimate
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.Store
@@ -258,8 +260,34 @@ class ComputeFefoDeductionUseCase {
     }
 }
 
+class ComputeRecipeNutritionUseCase {
+    operator fun invoke(
+        recipe: Recipe,
+        ingredientsById: Map<IngredientId, Ingredient>,
+        servings: Int = recipe.servings,
+        includedOptionalIds: Set<IngredientId> = emptySet(),
+    ): ServingNutritionEstimate {
+        val baseServings = recipe.servings.coerceAtLeast(1)
+        val safeServings = servings.coerceAtLeast(1)
+        val scale = safeServings.toDouble() / baseServings.toDouble()
+        val pairs = recipe.ingredients
+            .filter { !it.isOptional || it.ingredientId in includedOptionalIds }
+            .map { req ->
+                val ing = ingredientsById[req.ingredientId]
+                val converted = ing?.let { UnitConverter.convertOrNull(req.quantity * scale, req.unit, it.baseUnit) }
+                if (ing != null && converted != null) {
+                    converted to ing.nutritionPer100Unit
+                } else {
+                    0.0 to null
+                }
+            }
+        return NutritionEvaluator.calculatePerServing(pairs, safeServings)
+    }
+}
+
 val domainModule = module {
     factory { CalculateRecipeMatchUseCase() }
     factory { ComputeFefoDeductionUseCase() }
     factory { ComputePriceSummaryUseCase() }
+    factory { ComputeRecipeNutritionUseCase() }
 }

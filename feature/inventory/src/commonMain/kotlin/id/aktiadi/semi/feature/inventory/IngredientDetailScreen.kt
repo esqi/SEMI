@@ -150,6 +150,12 @@ sealed interface IngredientDetailIntent {
         val lowStockThresholdText: String,
         val usualPackQtyText: String,
         val usualPackUnit: UnitType,
+        val kcalText: String = "",
+        val sugarText: String = "",
+        val sodiumText: String = "",
+        val fatText: String = "",
+        val proteinText: String = "",
+        val carbsText: String = "",
     ) : IngredientDetailIntent
     data class SetStapleLevel(val level: StapleLevel) : IngredientDetailIntent
     data object DeleteIngredient : IngredientDetailIntent
@@ -350,6 +356,22 @@ class IngredientDetailViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
+        val nutrition = when (
+            val parsed = parseOptionalNutrition(
+                kcalText = intent.kcalText,
+                sugarText = intent.sugarText,
+                sodiumText = intent.sodiumText,
+                fatText = intent.fatText,
+                proteinText = intent.proteinText,
+                carbsText = intent.carbsText,
+            )
+        ) {
+            is AppResult.Success -> parsed.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = parsed.error.message) }
+                return
+            }
+        }
 
         updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
         viewModelScope.launch {
@@ -357,7 +379,7 @@ class IngredientDetailViewModel(
                 val res = inventoryRepository.updateIngredient(
                     hid,
                     ing.id,
-                    UpdateIngredientInput(intent.name, intent.defaultZone, threshold, packQty, packUnit),
+                    UpdateIngredientInput(intent.name, intent.defaultZone, threshold, packQty, packUnit, nutrition),
                 )
             ) {
                 is AppResult.Success -> {
@@ -793,6 +815,22 @@ fun IngredientDetailScreen(
                                 }
                             }
                         }
+                        val n = ingredient.nutritionPer100Unit
+                        if (n != null && n.hasAnyMetric) {
+                            val parts = listOfNotNull(
+                                n.kcal?.let { "${QuantityFormatter.formatCompactNumber(it)} kcal" },
+                                n.sugarGrams?.let { "Sugar ${QuantityFormatter.formatCompactNumber(it)}g" },
+                                n.sodiumMg?.let { "Sodium ${QuantityFormatter.formatCompactNumber(it)}mg" },
+                                n.fatGrams?.let { "Fat ${QuantityFormatter.formatCompactNumber(it)}g" },
+                                n.proteinGrams?.let { "Protein ${QuantityFormatter.formatCompactNumber(it)}g" },
+                                n.carbsGrams?.let { "Carbs ${QuantityFormatter.formatCompactNumber(it)}g" },
+                            )
+                            Text(
+                                text = "Per 100 ${ingredient.baseUnit.label}: ${parts.joinToString(" • ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -1102,6 +1140,14 @@ private fun EditIngredientDialog(
     var lowStockText by remember { mutableStateOf(ingredient.lowStockThreshold?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
     var packQtyText by remember { mutableStateOf(ingredient.usualPackQty?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
     var packUnit by remember { mutableStateOf(ingredient.usualPackUnit ?: ingredient.baseUnit) }
+    val initN = ingredient.nutritionPer100Unit
+    var kcalText by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.kcal?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
+    var sugarText by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.sugarGrams?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
+    var sodiumText by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.sodiumMg?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
+    var fatText by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.fatGrams?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
+    var proteinText by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.proteinGrams?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
+    var carbsText by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.carbsGrams?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
+    var showNutrition by rememberSaveable(ingredient.id.value) { mutableStateOf(initN?.hasAnyMetric == true) }
     val compatibleUnits = remember(ingredient.baseUnit) {
         UnitType.entries.filter { it.family == ingredient.baseUnit.family }
     }
@@ -1154,12 +1200,46 @@ private fun EditIngredientDialog(
                         }
                     }
                 }
+                OptionalNutritionFields(
+                    baseUnit = ingredient.baseUnit,
+                    expanded = showNutrition,
+                    onToggleExpanded = { showNutrition = !showNutrition },
+                    kcalText = kcalText,
+                    onKcalChange = { kcalText = it },
+                    sugarText = sugarText,
+                    onSugarChange = { sugarText = it },
+                    sodiumText = sodiumText,
+                    onSodiumChange = { sodiumText = it },
+                    fatText = fatText,
+                    onFatChange = { fatText = it },
+                    proteinText = proteinText,
+                    onProteinChange = { proteinText = it },
+                    carbsText = carbsText,
+                    onCarbsChange = { carbsText = it },
+                    enabled = !isBusy,
+                )
                 errorMessage?.let { ErrorBanner(it) }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(IngredientDetailIntent.UpdateIngredient(name, zone, lowStockText, packQtyText, packUnit)) },
+                onClick = {
+                    onSave(
+                        IngredientDetailIntent.UpdateIngredient(
+                            name = name,
+                            defaultZone = zone,
+                            lowStockThresholdText = lowStockText,
+                            usualPackQtyText = packQtyText,
+                            usualPackUnit = packUnit,
+                            kcalText = kcalText,
+                            sugarText = sugarText,
+                            sodiumText = sodiumText,
+                            fatText = fatText,
+                            proteinText = proteinText,
+                            carbsText = carbsText,
+                        ),
+                    )
+                },
                 enabled = !isBusy,
             ) { Text("Save") }
         },

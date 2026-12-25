@@ -4,13 +4,18 @@ import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.CalculateRecipeMatchUseCase
+import id.aktiadi.semi.core.domain.ComputeRecipeNutritionUseCase
+import id.aktiadi.semi.core.domain.CookRecipeInput
+import id.aktiadi.semi.core.domain.CookRecipeResult
 import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
+import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.RecipeMatchBucket
 import id.aktiadi.semi.core.domain.RecipeRepository
@@ -22,6 +27,10 @@ import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.FoodCategory
+import id.aktiadi.semi.core.model.NutritionMetrics
+import id.aktiadi.semi.core.model.PreparedMeal
+import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.Recipe
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.RecipeIngredient
@@ -108,6 +117,7 @@ class RecipesViewModelsTest {
 
     private class FakeInventoryRepo : InventoryRepository by NoOpInventoryRepository {
         val ingredientsFlow = MutableStateFlow<List<Ingredient>>(emptyList())
+        var lastCooked: CookRecipeInput? = null
         override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
         override suspend fun createIngredient(householdId: HouseholdId, input: CreateIngredientInput): AppResult<Ingredient> {
             val ing = Ingredient(
@@ -119,6 +129,40 @@ class RecipesViewModelsTest {
             )
             ingredientsFlow.value = ingredientsFlow.value + ing
             return AppResult.Success(ing)
+        }
+        override suspend fun cookRecipe(householdId: HouseholdId, input: CookRecipeInput): AppResult<CookRecipeResult> {
+            lastCooked = input
+            return AppResult.Success(
+                CookRecipeResult(
+                    cookedServings = input.servings,
+                    totalCostMinor = 600L,
+                    costPerServingMinor = 600L / input.servings.coerceAtLeast(1),
+                    nutritionPerServing = NutritionMetrics(kcal = 320.0, sodiumMg = 400.0),
+                    reconciledIngredientNames = listOf("Milk"),
+                ),
+            )
+        }
+    }
+
+    private class FakePreparedMealRepo : PreparedMealRepository {
+        val mealsFlow = MutableStateFlow<List<PreparedMeal>>(emptyList())
+        var lastSaved: PreparedMeal? = null
+        var lastEaten: Pair<PreparedMealId, Int>? = null
+        var lastDiscarded: PreparedMealId? = null
+        override fun observeAvailableMeals(householdId: HouseholdId): Flow<List<PreparedMeal>> = mealsFlow
+        override suspend fun saveLeftover(householdId: HouseholdId, meal: PreparedMeal): AppResult<PreparedMeal> {
+            val saved = meal.copy(id = PreparedMealId("pm-1"))
+            lastSaved = saved
+            mealsFlow.value = mealsFlow.value + saved
+            return AppResult.Success(saved)
+        }
+        override suspend fun markEaten(householdId: HouseholdId, mealId: PreparedMealId, servings: Int): AppResult<Unit> {
+            lastEaten = mealId to servings
+            return AppResult.Success(Unit)
+        }
+        override suspend fun discard(householdId: HouseholdId, mealId: PreparedMealId): AppResult<Unit> {
+            lastDiscarded = mealId
+            return AppResult.Success(Unit)
         }
     }
 
@@ -298,7 +342,9 @@ class RecipesViewModelsTest {
                     single<RecipeRepository> { FakeRecipeRepo() }
                     single<InventoryRepository> { FakeInventoryRepo() }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
+                    single<PreparedMealRepository> { NoOpPreparedMealRepository }
                     factory { CalculateRecipeMatchUseCase() }
+                    factory { ComputeRecipeNutritionUseCase() }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { FakeErrors() }
                 },
@@ -312,5 +358,63 @@ class RecipesViewModelsTest {
         } finally {
             koinApp.close()
         }
+    }
+
+    @Test
+    fun cookThisSavesLeftoverAndRecipesViewModelMarksEatenOrDiscarded() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(IngredientId("milk"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 500.0)
+        inventory.ingredientsFlow.value = listOf(milk)
+        val recipes = FakeRecipeRepo()
+        recipes.recipesFlow.value = listOf(
+            Recipe(RecipeId("r1"), "Cream Soup", 2, ingredients = listOf(RecipeIngredient(milk.id, 300.0, UnitType.MILLILITER))),
+        )
+        val meals = FakePreparedMealRepo()
+        val analytics = FakeAnalytics()
+
+        val detailVm = RecipeDetailViewModel(
+            session, FakeHouseholdRepo(), recipes, inventory, NoOpPurchaseRepository,
+            analyticsTracker = analytics, preparedMealRepository = meals, todayProvider = { today },
+        )
+        detailVm.onIntent(RecipeDetailIntent.Load(RecipeId("r1")))
+        advanceUntilIdle()
+
+        detailVm.onIntent(RecipeDetailIntent.CookRecipe(servings = 2, includedOptionalIds = emptySet()))
+        advanceUntilIdle()
+        assertNotNull(inventory.lastCooked)
+        assertNotNull(detailVm.state.value.lastCookResult)
+        assertTrue(analytics.events.any { it.first == "recipe_cooked" })
+
+        detailVm.onIntent(
+            RecipeDetailIntent.SaveLeftover(
+                title = "Cream Soup",
+                foodCategory = FoodCategory.SOUP_STEW,
+                zone = StorageZone.FRIDGE,
+                servings = 1,
+                recommendedEatByText = "2026-12-28",
+                costPerServingMinor = 300L,
+                nutritionPerServing = NutritionMetrics(kcal = 320.0),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(PreparedMealId("pm-1"), meals.lastSaved?.id)
+        assertEquals(null, detailVm.state.value.lastCookResult)
+        assertTrue(analytics.events.any { it.first == "leftover_saved" })
+
+        val listVm = RecipesViewModel(
+            session, FakeHouseholdRepo(), recipes, inventory,
+            preparedMealRepository = meals, analyticsTracker = analytics, todayProvider = { today },
+        )
+        advanceUntilIdle()
+        assertEquals(1, listVm.state.value.leftoverCount)
+
+        listVm.onIntent(RecipesIntent.EatOneLeftover(PreparedMealId("pm-1")))
+        advanceUntilIdle()
+        assertEquals(PreparedMealId("pm-1") to 1, meals.lastEaten)
+
+        listVm.onIntent(RecipesIntent.DiscardLeftover(PreparedMealId("pm-1")))
+        advanceUntilIdle()
+        assertEquals(PreparedMealId("pm-1"), meals.lastDiscarded)
     }
 }

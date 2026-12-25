@@ -161,6 +161,8 @@ class InventoryViewModelsTest {
             return AppResult.Success(Unit)
         }
         override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId) = AppResult.Success(Unit)
+        override suspend fun cookRecipe(householdId: HouseholdId, input: id.aktiadi.semi.core.domain.CookRecipeInput) =
+            AppResult.Success(id.aktiadi.semi.core.domain.CookRecipeResult(input.servings, 0L, 0L))
     }
 
     private class FakeAnalytics : AnalyticsTracker {
@@ -414,5 +416,17 @@ class InventoryViewModelsTest {
 
         assertEquals(1, vm.state.value.priceHistory.size)
         assertEquals("Gyomu Super", vm.state.value.storesById[id.aktiadi.semi.core.model.StoreId("s1")]?.name)
+    }
+
+    @Test
+    fun parseOptionalNutritionAcceptsEmptyAndRejectsNegatives() {
+        val empty = parseOptionalNutrition("", "", "", "", "", "")
+        assertTrue(empty is AppResult.Success && empty.data == null)
+
+        val valid = parseOptionalNutrition("120", "4.5", "300", "", "", "")
+        assertTrue(valid is AppResult.Success && valid.data?.kcal == 120.0 && valid.data?.sodiumMg == 300.0)
+
+        val invalid = parseOptionalNutrition("-5", "", "", "", "", "")
+        assertTrue(invalid is AppResult.Failure)
     }
 }

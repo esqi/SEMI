@@ -19,6 +19,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -28,27 +31,46 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import id.aktiadi.semi.core.domain.AnalyticsTracker
+import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.CalculateRecipeMatchUseCase
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
+import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.RecipeMatchBucket
 import id.aktiadi.semi.core.domain.RecipeMatchResult
 import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.Household
+import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.PreparedMeal
+import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
+import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
+import id.aktiadi.semi.core.ui.components.LeftoverMealCard
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,16 +90,22 @@ import org.koin.dsl.module
 data object RecipesRoute
 
 data class RecipesState(
+    val activeHouseholdId: HouseholdId? = null,
+    val currencyCode: String = CurrencySpec.IDR.code,
     val searchQuery: String = "",
     val selectedBucket: RecipeMatchBucket? = null,
     val rankedMatches: List<RecipeMatchResult> = emptyList(),
-    val leftoverCount: Int = 0,
+    val leftovers: List<PreparedMeal> = emptyList(),
     val readyCount: Int = 0,
     val almostReadyCount: Int = 0,
     val needMoreCount: Int = 0,
     val canEdit: Boolean = false,
     val isLoading: Boolean = true,
+    val isBusy: Boolean = false,
+    val errorMessage: String? = null,
+    val today: LocalDate = todayLocalDate(),
 ) {
+    val leftoverCount: Int get() = leftovers.size
     val visibleMatches: List<RecipeMatchResult>
         get() {
             val q = searchQuery.trim()
@@ -92,10 +120,15 @@ data class RecipesState(
 sealed interface RecipesIntent {
     data class SearchChanged(val query: String) : RecipesIntent
     data class SelectBucket(val bucket: RecipeMatchBucket?) : RecipesIntent
+    data class EatOneLeftover(val mealId: PreparedMealId) : RecipesIntent
+    data class DiscardLeftover(val mealId: PreparedMealId) : RecipesIntent
+    data object ClearError : RecipesIntent
     data object Refresh : RecipesIntent
 }
 
-sealed interface RecipesEffect
+sealed interface RecipesEffect {
+    data object LeftoverDiscarded : RecipesEffect
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecipesViewModel(
@@ -104,8 +137,11 @@ class RecipesViewModel(
     private val recipeRepository: RecipeRepository,
     private val inventoryRepository: InventoryRepository,
     private val calculateRecipeMatch: CalculateRecipeMatchUseCase = CalculateRecipeMatchUseCase(),
+    private val preparedMealRepository: PreparedMealRepository = NoOpPreparedMealRepository,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
-) : MviViewModel<RecipesState, RecipesIntent, RecipesEffect>(RecipesState()) {
+) : MviViewModel<RecipesState, RecipesIntent, RecipesEffect>(RecipesState(today = todayProvider())) {
 
     init {
         viewModelScope.launch {
@@ -125,7 +161,7 @@ class RecipesViewModel(
                 }
                 .flatMapLatest { (uid, active) ->
                     if (uid == null || active == null) {
-                        flowOf(LoadedRecipes(canEdit = false, matches = emptyList(), isLoading = false))
+                        flowOf(LoadedRecipes(null, CurrencySpec.IDR.code, false, emptyList(), emptyList(), isLoading = false))
                     } else {
                         val recipesFlow = recipeRepository.observeRecipes(active.id)
                             .catch { e ->
@@ -133,6 +169,11 @@ class RecipesViewModel(
                                 emit(emptyList())
                             }
                         val ingredientsFlow = inventoryRepository.observeIngredients(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                        val leftoversFlow = preparedMealRepository.observeAvailableMeals(active.id)
                             .catch { e ->
                                 if (e is CancellationException) throw e
                                 emit(emptyList())
@@ -146,7 +187,7 @@ class RecipesViewModel(
                                 val role = members.firstOrNull { it.userId == uid }?.role
                                 role == MemberRole.OWNER || role == MemberRole.MEMBER
                             }
-                        combine(recipesFlow, ingredientsFlow, canEditFlow) { recipes, ingredients, canEdit ->
+                        combine(recipesFlow, ingredientsFlow, leftoversFlow, canEditFlow) { recipes, ingredients, leftovers, canEdit ->
                             val byId = ingredients.associateBy { it.id }
                             val today = todayProvider()
                             val rawMatches = recipes.map { recipe ->
@@ -157,8 +198,11 @@ class RecipesViewModel(
                                 )
                             }
                             LoadedRecipes(
+                                householdId = active.id,
+                                currencyCode = active.currencyCode,
                                 canEdit = canEdit,
                                 matches = calculateRecipeMatch.rankMatches(rawMatches),
+                                leftovers = leftovers,
                                 isLoading = false,
                             )
                         }
@@ -167,12 +211,16 @@ class RecipesViewModel(
                 .collect { loaded ->
                     updateState {
                         it.copy(
+                            activeHouseholdId = loaded.householdId,
+                            currencyCode = loaded.currencyCode,
                             rankedMatches = loaded.matches,
+                            leftovers = loaded.leftovers,
                             readyCount = loaded.matches.count { m -> m.bucket == RecipeMatchBucket.READY_TO_COOK },
                             almostReadyCount = loaded.matches.count { m -> m.bucket == RecipeMatchBucket.ALMOST_READY },
                             needMoreCount = loaded.matches.count { m -> m.bucket == RecipeMatchBucket.NEED_MORE },
                             canEdit = loaded.canEdit,
                             isLoading = loaded.isLoading,
+                            today = todayProvider(),
                         )
                     }
                 }
@@ -180,8 +228,11 @@ class RecipesViewModel(
     }
 
     private data class LoadedRecipes(
+        val householdId: HouseholdId?,
+        val currencyCode: String,
         val canEdit: Boolean,
         val matches: List<RecipeMatchResult>,
+        val leftovers: List<PreparedMeal>,
         val isLoading: Boolean,
     )
 
@@ -190,7 +241,55 @@ class RecipesViewModel(
         is RecipesIntent.SelectBucket -> state.copy(
             selectedBucket = if (state.selectedBucket == intent.bucket) null else intent.bucket,
         )
-        RecipesIntent.Refresh -> state
+        RecipesIntent.ClearError -> state.copy(errorMessage = null)
+        else -> state
+    }
+
+    override fun handleIntent(intent: RecipesIntent) {
+        when (intent) {
+            is RecipesIntent.EatOneLeftover -> eatOne(intent.mealId)
+            is RecipesIntent.DiscardLeftover -> discard(intent.mealId)
+            else -> Unit
+        }
+    }
+
+    private fun eatOne(mealId: PreparedMealId) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val res = preparedMealRepository.markEaten(hid, mealId, servings = 1)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("leftover_eaten")
+                    updateState { it.copy(isBusy = false) }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "recipes_eat_leftover")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun discard(mealId: PreparedMealId) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val res = preparedMealRepository.discard(hid, mealId)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("leftover_discarded")
+                    updateState { it.copy(isBusy = false) }
+                    emitEffect(RecipesEffect.LeftoverDiscarded)
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "recipes_discard_leftover")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
     }
 }
 
@@ -202,6 +301,9 @@ val recipesModule = module {
             recipeRepository = get(),
             inventoryRepository = get(),
             calculateRecipeMatch = get(),
+            preparedMealRepository = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
         )
     }
     viewModel {
@@ -214,6 +316,8 @@ val recipesModule = module {
             calculateRecipeMatch = get(),
             analyticsTracker = get(),
             errorReporter = get(),
+            preparedMealRepository = get(),
+            computeNutrition = get(),
         )
     }
     viewModel {
@@ -238,6 +342,15 @@ fun RecipesScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val visible = state.visibleMatches
+    var discardMealId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            if (effect is RecipesEffect.LeftoverDiscarded) {
+                discardMealId = null
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -266,6 +379,30 @@ fun RecipesScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+                state.errorMessage?.takeIf { discardMealId == null }?.let {
+                    Spacer(Modifier.height(8.dp))
+                    ErrorBanner(it)
+                }
+            }
+
+            if (state.leftovers.isNotEmpty()) {
+                item {
+                    Text("Eat First (Leftovers)", style = MaterialTheme.typography.titleMedium)
+                }
+                items(state.leftovers, key = { "meal-${it.id.value}" }) { meal ->
+                    LeftoverMealCard(
+                        meal = meal,
+                        currencyCode = state.currencyCode,
+                        today = state.today,
+                        canEdit = state.canEdit,
+                        isBusy = state.isBusy,
+                        onEatOne = { viewModel.onIntent(RecipesIntent.EatOneLeftover(meal.id)) },
+                        onDiscard = {
+                            viewModel.onIntent(RecipesIntent.ClearError)
+                            discardMealId = meal.id.value
+                        },
+                    )
+                }
             }
 
             if (state.rankedMatches.isNotEmpty()) {
@@ -327,6 +464,35 @@ fun RecipesScreen(
 
             item { Spacer(Modifier.height(72.dp)) }
         }
+    }
+
+    discardMealId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { if (!state.isBusy) discardMealId = null },
+            title = { Text("Discard leftover?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Mark this prepared meal as discarded.")
+                    state.errorMessage?.let { ErrorBanner(it) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.onIntent(RecipesIntent.DiscardLeftover(PreparedMealId(id))) },
+                    enabled = !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Discard") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.onIntent(RecipesIntent.ClearError)
+                        discardMealId = null
+                    },
+                    enabled = !state.isBusy,
+                ) { Text("Cancel") }
+            },
+        )
     }
 }
 

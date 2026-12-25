@@ -213,4 +213,58 @@ class UseCasesTest {
         val saltEst = estimates.first { it.ingredientId == saltId }
         assertEquals(null, saltEst.estimatedCostMinor)
     }
+
+    @Test
+    fun computeRecipeNutritionIncludesQuantifiedLevelSeasoningsAndOptionalSelection() {
+        val riceId = IngredientId("rice")
+        val soyId = IngredientId("soy")
+        val sugarId = IngredientId("sugar")
+        val byId = mapOf(
+            riceId to Ingredient(
+                riceId, "Rice", StorageZone.PANTRY, TrackingMode.EXACT, UnitType.GRAM,
+                nutritionPer100Unit = id.aktiadi.semi.core.model.NutritionMetrics(kcal = 130.0, carbsGrams = 28.0),
+            ),
+            soyId to Ingredient(
+                soyId, "Soy Sauce", StorageZone.PANTRY, TrackingMode.LEVEL, UnitType.MILLILITER,
+                stapleLevel = StapleLevel.FULL,
+                nutritionPer100Unit = id.aktiadi.semi.core.model.NutritionMetrics(sodiumMg = 5000.0),
+            ),
+            sugarId to Ingredient(
+                sugarId, "Sugar", StorageZone.PANTRY, TrackingMode.LEVEL, UnitType.GRAM,
+                stapleLevel = StapleLevel.FULL,
+                nutritionPer100Unit = id.aktiadi.semi.core.model.NutritionMetrics(kcal = 400.0, sugarGrams = 100.0),
+            ),
+        )
+        val recipe = Recipe(
+            id = RecipeId("r-soy"),
+            title = "Soy Rice",
+            servings = 2,
+            ingredients = listOf(
+                RecipeIngredient(riceId, 200.0, UnitType.GRAM),
+                RecipeIngredient(soyId, 1.0, UnitType.TABLESPOON), // 15 mL -> 750 mg total -> 375 mg/srv
+                RecipeIngredient(sugarId, 10.0, UnitType.GRAM, isOptional = true),
+            ),
+        )
+        val useCase = ComputeRecipeNutritionUseCase()
+        val baseEst = useCase(recipe, byId, servings = 2, includedOptionalIds = emptySet())
+        assertEquals(2, baseEst.coveredIngredients)
+        assertEquals(2, baseEst.totalIngredients)
+        assertEquals(375.0, baseEst.metrics.sodiumMg!!, absoluteTolerance = 1e-6)
+        assertEquals(id.aktiadi.semi.core.model.GglBadge.YELLOW, baseEst.badge)
+
+        val withOpt = useCase(recipe, byId, servings = 2, includedOptionalIds = setOf(sugarId))
+        assertEquals(3, withOpt.coveredIngredients)
+        assertEquals(5.0, withOpt.metrics.sugarGrams!!, absoluteTolerance = 1e-6)
+
+        // Mismatched UnitFamily (VOLUME tbsp for MASS g ingredient) must be excluded from covered count.
+        val mismatched = Recipe(
+            id = RecipeId("r-mismatch"),
+            title = "Mismatched",
+            servings = 1,
+            ingredients = listOf(RecipeIngredient(riceId, 1.0, UnitType.TABLESPOON)),
+        )
+        val mismatchEst = useCase(mismatched, byId, servings = 1)
+        assertEquals(0, mismatchEst.coveredIngredients)
+        assertTrue(mismatchEst.isPartial)
+    }
 }

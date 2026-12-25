@@ -8,6 +8,7 @@ import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.NutritionMetrics
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
@@ -88,6 +89,7 @@ data class CreateIngredientInput(
     val usualPackQty: Double? = null,
     val usualPackUnit: UnitType? = null,
     val initialBatch: BatchInput? = null,
+    val nutritionPer100Unit: NutritionMetrics? = null,
 )
 
 data class UpdateIngredientInput(
@@ -96,6 +98,21 @@ data class UpdateIngredientInput(
     val lowStockThreshold: Double? = null,
     val usualPackQty: Double? = null,
     val usualPackUnit: UnitType? = null,
+    val nutritionPer100Unit: NutritionMetrics? = null,
+)
+
+data class CookRecipeInput(
+    val recipe: Recipe,
+    val servings: Int,
+    val includedOptionalIds: Set<IngredientId> = emptySet(),
+)
+
+data class CookRecipeResult(
+    val cookedServings: Int,
+    val totalCostMinor: Long,
+    val costPerServingMinor: Long,
+    val nutritionPerServing: NutritionMetrics? = null,
+    val reconciledIngredientNames: List<String> = emptyList(),
 )
 
 interface InventoryRepository {
@@ -122,6 +139,7 @@ interface InventoryRepository {
         confirmedTotalBaseQty: Double,
     ): AppResult<Unit>
     suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit>
+    suspend fun cookRecipe(householdId: HouseholdId, input: CookRecipeInput): AppResult<CookRecipeResult>
 }
 
 object NoOpInventoryRepository : InventoryRepository {
@@ -152,6 +170,8 @@ object NoOpInventoryRepository : InventoryRepository {
         AppResult.Success(Unit)
     override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit> =
         AppResult.Success(Unit)
+    override suspend fun cookRecipe(householdId: HouseholdId, input: CookRecipeInput): AppResult<CookRecipeResult> =
+        AppResult.Success(CookRecipeResult(input.servings, 0L, 0L))
 }
 
 data class CreateStoreInput(
@@ -231,9 +251,19 @@ object NoOpRecipeRepository : RecipeRepository {
 
 interface PreparedMealRepository {
     fun observeAvailableMeals(householdId: HouseholdId): Flow<List<PreparedMeal>>
-    suspend fun saveLeftover(householdId: HouseholdId, meal: PreparedMeal): AppResult<Unit>
+    suspend fun saveLeftover(householdId: HouseholdId, meal: PreparedMeal): AppResult<PreparedMeal>
     suspend fun markEaten(householdId: HouseholdId, mealId: PreparedMealId, servings: Int): AppResult<Unit>
     suspend fun discard(householdId: HouseholdId, mealId: PreparedMealId): AppResult<Unit>
+}
+
+object NoOpPreparedMealRepository : PreparedMealRepository {
+    override fun observeAvailableMeals(householdId: HouseholdId): Flow<List<PreparedMeal>> = flowOf(emptyList())
+    override suspend fun saveLeftover(householdId: HouseholdId, meal: PreparedMeal): AppResult<PreparedMeal> =
+        AppResult.Failure(AppError.Unknown("PreparedMealRepository not configured"))
+    override suspend fun markEaten(householdId: HouseholdId, mealId: PreparedMealId, servings: Int): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun discard(householdId: HouseholdId, mealId: PreparedMealId): AppResult<Unit> =
+        AppResult.Success(Unit)
 }
 
 interface ShoppingListRepository {

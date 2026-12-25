@@ -1,5 +1,6 @@
 package id.aktiadi.semi.core.domain
 
+import id.aktiadi.semi.core.model.NutritionMetrics
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitType
 import kotlinx.datetime.LocalDate
@@ -94,6 +95,28 @@ object InventoryValidation {
     fun validateNote(note: String?): AppError.Validation? {
         if (note != null && (note.length > MAX_NOTE_LENGTH || note.encodeToByteArray().size > MAX_NOTE_LENGTH)) {
             return AppError.Validation("Note is too long (max $MAX_NOTE_LENGTH UTF-8 bytes).", field = "note")
+        }
+        return null
+    }
+
+    const val MAX_KCAL = 100_000.0
+    const val MAX_MACRO_GRAMS = 10_000.0
+    const val MAX_SODIUM_MG = 1_000_000.0
+
+    fun validateNutrition(metrics: NutritionMetrics?): AppError.Validation? {
+        if (metrics == null) return null
+        val fields = listOf(
+            Triple("Calories", metrics.kcal, MAX_KCAL),
+            Triple("Sugar", metrics.sugarGrams, MAX_MACRO_GRAMS),
+            Triple("Sodium", metrics.sodiumMg, MAX_SODIUM_MG),
+            Triple("Fat", metrics.fatGrams, MAX_MACRO_GRAMS),
+            Triple("Protein", metrics.proteinGrams, MAX_MACRO_GRAMS),
+            Triple("Carbs", metrics.carbsGrams, MAX_MACRO_GRAMS),
+        )
+        for ((label, value, maxVal) in fields) {
+            if (value != null && (!value.isFinite() || value < 0.0 || value > maxVal)) {
+                return AppError.Validation("$label must be between 0 and ${maxVal.toLong()}.", field = "nutrition")
+            }
         }
         return null
     }

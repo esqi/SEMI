@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,12 +37,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.model.FoodSafetyGuidelines
 import id.aktiadi.semi.core.model.FreshnessStatus
+import id.aktiadi.semi.core.model.GglBadge
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Money
+import id.aktiadi.semi.core.model.NutritionEvaluator
 import id.aktiadi.semi.core.model.PhotoId
+import id.aktiadi.semi.core.model.PreparedMeal
+import id.aktiadi.semi.core.model.QuantityFormatter
+import id.aktiadi.semi.core.model.ServingNutritionEstimate
+import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.ui.platform.decodeImageBitmap
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
+import kotlinx.datetime.LocalDate
 
 @Composable
 fun MoneyText(
@@ -252,4 +262,157 @@ fun PhotoViewerDialog(
             }
         },
     )
+}
+
+@Composable
+fun GglNutritionBadge(
+    badge: GglBadge,
+    modifier: Modifier = Modifier,
+) {
+    val semantics = SemiThemeTokens.semantics
+    val (label, color) = when (badge) {
+        GglBadge.GREEN -> "GGL Safe" to semantics.freshGreen
+        GglBadge.YELLOW -> "GGL Moderate" to semantics.warnAmber
+        GglBadge.RED -> "GGL High" to semantics.dangerRed
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = color,
+        )
+    }
+}
+
+@Composable
+fun NutritionSummaryCard(
+    estimate: ServingNutritionEstimate,
+    modifier: Modifier = Modifier,
+    title: String = "Nutrition per Serving",
+) {
+    val m = estimate.metrics
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                estimate.badge?.let { GglNutritionBadge(it) }
+            }
+            val primaryParts = listOfNotNull(
+                m.kcal?.let { "${QuantityFormatter.formatCompactNumber(it)} kcal" },
+                m.sugarGrams?.let { "Sugar ${QuantityFormatter.formatCompactNumber(it)} g" },
+                m.sodiumMg?.let { "Sodium ${QuantityFormatter.formatCompactNumber(it)} mg" },
+            )
+            if (primaryParts.isNotEmpty()) {
+                Text(
+                    text = primaryParts.joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            val macroParts = listOfNotNull(
+                m.fatGrams?.let { "Fat ${QuantityFormatter.formatCompactNumber(it)} g" },
+                m.proteinGrams?.let { "Protein ${QuantityFormatter.formatCompactNumber(it)} g" },
+                m.carbsGrams?.let { "Carbs ${QuantityFormatter.formatCompactNumber(it)} g" },
+            )
+            if (macroParts.isNotEmpty()) {
+                Text(
+                    text = macroParts.joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = if (estimate.isPartial) {
+                    "Estimated from ${estimate.coveredIngredients} of ${estimate.totalIngredients} ingredients. General guidance (Kemenkes RI G4-G1-L5 & WHO limits), not medical advice."
+                } else {
+                    "General guidance based on Kemenkes RI G4-G1-L5 & WHO daily limits (sugar 50g, sodium 2,000mg), not medical advice."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+fun LeftoverMealCard(
+    meal: PreparedMeal,
+    currencyCode: String,
+    today: LocalDate,
+    canEdit: Boolean,
+    isBusy: Boolean,
+    onEatOne: () -> Unit,
+    onDiscard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val freshness = FoodSafetyGuidelines.freshnessStatus(today, meal.recommendedEatBy)
+    val freshnessLabel = when (freshness) {
+        FreshnessStatus.SAFE -> "Safe • by ${meal.recommendedEatBy}"
+        FreshnessStatus.EAT_TODAY -> "Eat Today • ${meal.recommendedEatBy}"
+        FreshnessStatus.PAST_SAFE_WINDOW -> "Past Safe Window • ${meal.recommendedEatBy}"
+    }
+    val zoneLabel = if (meal.zone == StorageZone.FREEZER) "Freezer" else "Fridge"
+    val gglBadge = meal.nutritionPerServing?.let { NutritionEvaluator.evaluateBadge(it) }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(meal.title, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = buildString {
+                            append("${meal.servingsRemaining}/${meal.servingsInitial} servings left • $zoneLabel")
+                            if (meal.costPerServingMinor > 0L) {
+                                append(" • ${Money(meal.costPerServingMinor, currencyCode).format()}/srv")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                gglBadge?.let { GglNutritionBadge(it) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ExpiryBadge(label = freshnessLabel, status = freshness)
+                if (canEdit) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(onClick = onEatOne, enabled = !isBusy) {
+                            Text("-1 Eaten")
+                        }
+                        TextButton(onClick = onDiscard, enabled = !isBusy) {
+                            Text("Discard", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

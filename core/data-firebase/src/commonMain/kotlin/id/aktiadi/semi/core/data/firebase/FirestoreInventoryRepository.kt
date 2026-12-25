@@ -9,10 +9,14 @@ import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.BatchInput
 import id.aktiadi.semi.core.domain.ComputeFefoDeductionUseCase
+import id.aktiadi.semi.core.domain.ComputeRecipeNutritionUseCase
+import id.aktiadi.semi.core.domain.CookRecipeInput
+import id.aktiadi.semi.core.domain.CookRecipeResult
 import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.RecipeValidation
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.HouseholdId
@@ -28,6 +32,7 @@ import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitConverter
+import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -92,6 +97,7 @@ class FirestoreInventoryRepository(
         val usualPackUnit = input.usualPackUnit
         InventoryValidation.validateLowStockThreshold(lowStockThreshold)?.let { return AppResult.Failure(it) }
         InventoryValidation.validateUsualPack(usualPackQty, usualPackUnit, baseUnit)?.let { return AppResult.Failure(it) }
+        InventoryValidation.validateNutrition(input.nutritionPer100Unit)?.let { return AppResult.Failure(it) }
         if (input.trackingMode == TrackingMode.EXACT && initialBatchInput != null) {
             InventoryValidation.validateBatchQty(initialBatchInput.qty, allowZero = false)?.let { return AppResult.Failure(it) }
             InventoryValidation.validateUnitCompatible(initialBatchInput.unit, baseUnit)?.let { return AppResult.Failure(it) }
@@ -131,6 +137,7 @@ class FirestoreInventoryRepository(
             if (initial?.expiryDate != null) {
                 ingData["nearestExpiry"] = initial.expiryDate.toString()
             }
+            input.nutritionPer100Unit?.toFirestoreMap()?.let { ingData["nutritionPer100Unit"] = it }
 
             val batch = firestore.batch()
             batch.set(ingRef, ingData)
@@ -168,6 +175,7 @@ class FirestoreInventoryRepository(
                 nearestExpiry = initial?.expiryDate,
                 usualPackQty = input.usualPackQty,
                 usualPackUnit = input.usualPackUnit,
+                nutritionPer100Unit = input.nutritionPer100Unit?.takeIf { it.hasAnyMetric },
                 needsReconciliation = false,
             )
         }
@@ -183,6 +191,7 @@ class FirestoreInventoryRepository(
         }
         val cleanName = input.name.trim()
         InventoryValidation.validateLowStockThreshold(input.lowStockThreshold)?.let { return AppResult.Failure(it) }
+        InventoryValidation.validateNutrition(input.nutritionPer100Unit)?.let { return AppResult.Failure(it) }
 
         return runInventoryCall {
             val ingRef = ingredientsRef(householdId).document(ingredientId.value)
@@ -207,6 +216,7 @@ class FirestoreInventoryRepository(
                 "lowStockThreshold" to (input.lowStockThreshold ?: FieldValue.delete),
                 "usualPackQty" to (input.usualPackQty ?: FieldValue.delete),
                 "usualPackUnit" to (input.usualPackUnit?.name ?: FieldValue.delete),
+                "nutritionPer100Unit" to (input.nutritionPer100Unit?.toFirestoreMap() ?: FieldValue.delete),
                 "updatedAt" to FieldValue.serverTimestamp,
             )
             ingRef.update(updates)
@@ -747,6 +757,163 @@ class FirestoreInventoryRepository(
         }
     }
 
+    override suspend fun cookRecipe(
+        householdId: HouseholdId,
+        input: CookRecipeInput,
+    ): AppResult<CookRecipeResult> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        RecipeValidation.validateServings(input.servings)?.let { return AppResult.Failure(it) }
+
+        return runInventoryCall {
+            val baseServings = input.recipe.servings.coerceAtLeast(1)
+            val scale = input.servings.toDouble() / baseServings.toDouble()
+            val activeReqs = input.recipe.ingredients.filter { !it.isOptional || it.ingredientId in input.includedOptionalIds }
+            val distinctIngIds = activeReqs.map { it.ingredientId }.distinct()
+
+            val ingMap = mutableMapOf<IngredientId, Ingredient>()
+            val reconciledNames = mutableListOf<String>()
+            val mismatchedIngIds = mutableSetOf<IngredientId>()
+            for (ingId in distinctIngIds) {
+                val found = ingredientsRef(householdId).document(ingId.value).get().toActiveIngredientOrNull()
+                if (found != null) {
+                    ingMap[ingId] = found
+                } else {
+                    val missingLabel = activeReqs.firstOrNull { it.ingredientId == ingId }?.ingredientName?.ifBlank { null }
+                        ?: "Deleted ingredient"
+                    if (missingLabel !in reconciledNames) reconciledNames.add(missingLabel)
+                }
+            }
+
+            // Aggregate required base qty per EXACT-tracked ingredient; flag unit-mismatched ones
+            val requiredBaseByIng = mutableMapOf<IngredientId, Double>()
+            for (req in activeReqs) {
+                val ing = ingMap[req.ingredientId] ?: continue
+                if (ing.trackingMode != TrackingMode.EXACT) continue
+                val reqBase = UnitConverter.convertOrNull(req.quantity * scale, req.unit, ing.baseUnit)
+                if (reqBase == null) {
+                    mismatchedIngIds.add(ing.id)
+                    if (ing.name !in reconciledNames) reconciledNames.add(ing.name)
+                    continue
+                }
+                if (reqBase.isFinite() && reqBase > 0.0) {
+                    requiredBaseByIng[ing.id] = (requiredBaseByIng[ing.id] ?: 0.0) + reqBase
+                }
+            }
+
+            val sets = mutableListOf<Pair<dev.gitlive.firebase.firestore.DocumentReference, Map<String, Any>>>()
+            val updates = mutableListOf<Pair<dev.gitlive.firebase.firestore.DocumentReference, Map<String, Any?>>>()
+            var totalCostMinor = 0L
+
+            for (mismatchedId in mismatchedIngIds) {
+                if (mismatchedId !in requiredBaseByIng) {
+                    updates.add(
+                        ingredientsRef(householdId).document(mismatchedId.value) to mapOf<String, Any?>(
+                            "needsReconciliation" to true,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    )
+                }
+            }
+
+            for ((ingId, deductBase) in requiredBaseByIng) {
+                val ing = ingMap[ingId] ?: continue
+                val activeBatches = fetchActiveBatches(householdId, ingId)
+                val plan = computeFefo(activeBatches, deductBase)
+                val remainingMap = activeBatches.associate { it.id to it }.toMutableMap()
+
+                for (step in plan.steps) {
+                    val nextQty = (step.batch.remainingQty - step.deductQty).coerceAtLeast(0.0)
+                    remainingMap[step.batch.id] = step.batch.copy(remainingQty = nextQty)
+                    updates.add(
+                        batchesRef(householdId).document(step.batch.id.value) to mapOf<String, Any?>(
+                            "remainingQty" to nextQty,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    )
+                    val effectiveUnitPrice = step.batch.unitCostMinor.takeIf { it > 0L }
+                        ?: ing.bestKnownUnitPriceMinor
+                        ?: ing.latestUnitPriceMinor
+                        ?: 0L
+                    val stepCost = UnitPriceCalculator.estimateCostMinor(
+                        baseQty = step.deductBaseQty,
+                        unitPriceMinor = effectiveUnitPrice,
+                        family = ing.baseUnit.family,
+                    )
+                    totalCostMinor = if (totalCostMinor > Long.MAX_VALUE - stepCost) Long.MAX_VALUE else totalCostMinor + stepCost
+
+                    sets.add(
+                        eventsRef(householdId).document to buildStockEventData(
+                            ingredientId = ingId,
+                            batchId = step.batch.id,
+                            type = StockEventType.COOK,
+                            deltaQty = -step.deductBaseQty,
+                            unit = ing.baseUnit,
+                            unitCostMinor = effectiveUnitPrice,
+                            note = "Cooked ${input.recipe.title}".take(300),
+                            createdBy = uid,
+                        ),
+                    )
+                }
+
+                // If stock fell short, estimate shortfall cost from Price Book and flag needsReconciliation
+                if (plan.needsReconciliation) {
+                    if (ing.name !in reconciledNames) reconciledNames.add(ing.name)
+                    val fallbackUnitPrice = ing.bestKnownUnitPriceMinor ?: ing.latestUnitPriceMinor ?: 0L
+                    val shortfallCost = UnitPriceCalculator.estimateCostMinor(
+                        baseQty = plan.remainingShortfallBaseQty,
+                        unitPriceMinor = fallbackUnitPrice,
+                        family = ing.baseUnit.family,
+                    )
+                    totalCostMinor = if (totalCostMinor > Long.MAX_VALUE - shortfallCost) Long.MAX_VALUE else totalCostMinor + shortfallCost
+                }
+
+                val updatedBatches = remainingMap.values.toList()
+                updates.add(
+                    ingredientsRef(householdId).document(ingId.value) to mapOf<String, Any?>(
+                        "cachedTotalQty" to computeTotalBaseQty(updatedBatches),
+                        "nearestExpiry" to (computeNearestExpiry(updatedBatches)?.toString() ?: FieldValue.delete),
+                        "needsReconciliation" to (ing.needsReconciliation || plan.needsReconciliation || ingId in mismatchedIngIds),
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+            }
+
+            // Commit sets + updates in <= 450 op chunks
+            val allOps = mutableListOf<Triple<dev.gitlive.firebase.firestore.DocumentReference, Map<String, Any>?, Map<String, Any?>?>>()
+            sets.forEach { (ref, data) -> allOps.add(Triple(ref, data, null)) }
+            updates.forEach { (ref, data) -> allOps.add(Triple(ref, null, data)) }
+            for (chunk in allOps.chunked(450)) {
+                val wb = firestore.batch()
+                for ((ref, setData, updateData) in chunk) {
+                    when {
+                        setData != null -> wb.set(ref, setData)
+                        updateData != null -> wb.update(ref, updateData)
+                    }
+                }
+                wb.commit()
+            }
+
+            val costPerServing = kotlin.math.round(totalCostMinor.toDouble() / input.servings.toDouble())
+                .toLong()
+                .coerceAtLeast(0L)
+            val nutritionEstimate = ComputeRecipeNutritionUseCase()(
+                recipe = input.recipe,
+                ingredientsById = ingMap,
+                servings = input.servings,
+                includedOptionalIds = input.includedOptionalIds,
+            )
+
+            CookRecipeResult(
+                cookedServings = input.servings,
+                totalCostMinor = totalCostMinor,
+                costPerServingMinor = costPerServing,
+                nutritionPerServing = nutritionEstimate.metrics.takeIf { it.hasAnyMetric },
+                reconciledIngredientNames = reconciledNames,
+            )
+        }
+    }
+
     private fun photoBlobsRef(householdId: HouseholdId) =
         firestore.collection("households").document(householdId.value).collection("photoBlobs")
 
@@ -833,8 +1000,21 @@ class FirestoreInventoryRepository(
             "createdAt" to FieldValue.serverTimestamp,
         )
         batchId?.let { data["batchId"] = it.value }
-        note?.trim()?.takeIf { it.isNotEmpty() }?.let { data["note"] = it.take(300) }
+        note?.trim()?.takeIf { it.isNotEmpty() }?.let { data["note"] = truncateUtf8(it, 300) }
         return data
+    }
+
+    private fun truncateUtf8(text: String, maxBytes: Int): String {
+        if (text.encodeToByteArray().size <= maxBytes) return text
+        val sb = StringBuilder()
+        var bytes = 0
+        for (ch in text) {
+            val len = ch.toString().encodeToByteArray().size
+            if (bytes + len > maxBytes) break
+            sb.append(ch)
+            bytes += len
+        }
+        return sb.toString()
     }
 
     private fun computeTotalBaseQty(batches: List<StockBatch>): Double =
@@ -873,6 +1053,11 @@ class FirestoreInventoryRepository(
         val lastPurchasedAt = getOrNull<Timestamp>("lastPurchasedAt")?.let {
             it.seconds * 1000L + (it.nanoseconds / 1_000_000L)
         }
+        val nutrition = try {
+            getOrNull<FirestoreNutritionMetrics>("nutritionPer100Unit")?.toModel()
+        } catch (_: Exception) {
+            null
+        }
         val needsRecon = getOrNull<Boolean>("needsReconciliation") ?: false
 
         return Ingredient(
@@ -891,6 +1076,7 @@ class FirestoreInventoryRepository(
             lastPurchasedAtEpochMillis = lastPurchasedAt,
             usualPackQty = packQty,
             usualPackUnit = packUnit,
+            nutritionPer100Unit = nutrition,
             needsReconciliation = needsRecon,
         )
     }
