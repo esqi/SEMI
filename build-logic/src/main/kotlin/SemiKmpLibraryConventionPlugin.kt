@@ -12,6 +12,7 @@ class SemiKmpLibraryConventionPlugin : Plugin<Project> {
         pluginManager.apply("org.jetbrains.kotlin.multiplatform")
         pluginManager.apply("com.android.kotlin.multiplatform.library")
         pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
+        pluginManager.apply("org.jetbrains.kotlinx.kover")
 
         val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
         val derivedNamespace = "id.aktiadi.semi" + path

@@ -93,7 +93,8 @@
     "androidxActivityCompose": "1.13.1",
     "kotlinxCoroutines": "1.11.0",
     "kotlinxSerialization": "1.13.0",
-    "kotlinxDatetime": "0.9.1"
+    "kotlinxDatetime": "0.9.1",
+    "kover": "0.9.11"
   },
   "emulators": {
     "authPort": 9099,
@@ -448,6 +449,13 @@
         "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
       },
       "description": "Runs unit tests, builds Android debug APK, and verifies iOS Kotlin/Native compilation."
+    },
+    "coverage": {
+      "cmd": "./gradlew koverXmlReport koverHtmlReport koverVerify",
+      "env": {
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+      },
+      "description": "Generates HTML/XML Kover reports under build/reports/kover/ and enforces the 62% line-coverage baseline."
     },
     "startEmulators": {
       "cmd": "npx -y firebase-tools@latest emulators:start --only auth,firestore",

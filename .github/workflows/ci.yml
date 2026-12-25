@@ -59,8 +59,60 @@ jobs:
           }
           EOF
 
-      - name: Run unit tests across all modules & assemble Android debug APK
-        run: ./gradlew testAndroidHostTest :androidApp:assembleDebug
+      - name: Run unit tests, generate Kover reports & assemble Android debug APK
+        run: ./gradlew testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug
+
+      - name: Enforce Kover line-coverage baseline
+        run: ./gradlew koverVerify
+
+      - name: Publish Kover coverage summary
+        if: always()
+        env:
+          KOVER_XML_PATH: build/reports/kover/report.xml
+        run: |
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          path = os.environ["KOVER_XML_PATH"]
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not os.path.exists(path) or not summary_path:
+              raise SystemExit(0)
+          root = ET.parse(path).getroot()
+          def pct(counters, kind):
+              for c in counters:
+                  if c.attrib.get("type") == kind:
+                      cov = int(c.attrib.get("covered", 0))
+                      mis = int(c.attrib.get("missed", 0))
+                      tot = cov + mis
+                      return f"{(cov * 100.0 / tot):.1f}% ({cov}/{tot})" if tot else "n/a"
+              return "n/a"
+          overall_line = pct(root.findall("counter"), "LINE")
+          overall_branch = pct(root.findall("counter"), "BRANCH")
+          lines = [
+              "## Kover Code Coverage",
+              f"- **Overall Line:** `{overall_line}` (minimum baseline: `62%`)",
+              f"- **Overall Branch:** `{overall_branch}`",
+              "",
+              "| Package | Line | Branch |",
+              "| :--- | :--- | :--- |",
+          ]
+          for pkg in sorted(root.findall("package"), key=lambda p: p.attrib.get("name", "")):
+              name = pkg.attrib.get("name", "").replace("/", ".")
+              cs = pkg.findall("counter")
+              lines.append(f"| `{name}` | {pct(cs, 'LINE')} | {pct(cs, 'BRANCH')} |")
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload Kover coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kover-coverage-report
+          path: |
+            build/reports/kover/html
+            build/reports/kover/report.xml
+          retention-days: 14
+          if-no-files-found: warn
 
   ios-compile:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')

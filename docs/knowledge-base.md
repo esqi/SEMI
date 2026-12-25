@@ -41,6 +41,7 @@ Managed centrally in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)
 | **kotlinx-coroutines** | `1.11.0` |
 | **kotlinx-serialization-json** | `1.13.0` |
 | **kotlinx-datetime** | `0.9.1` |
+| **Kotlinx Kover** | `0.9.11` (line-coverage reporting & CI baseline gate) |
 
 ---
 
@@ -171,6 +172,9 @@ export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 # Run all unit tests + Android debug APK + iOS Kotlin/Native compile check
 ./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
 
+# Generate HTML/XML Kover reports and enforce line-coverage gate
+./gradlew koverXmlReport koverHtmlReport koverVerify
+
 # Start Firebase Auth (9099), Firestore (8080), and Emulator UI (4000)
 npx -y firebase-tools@latest emulators:start --only auth,firestore
 
@@ -181,9 +185,15 @@ npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-inter
 npx -y firebase-tools@latest deploy --only firestore --non-interactive
 ```
 
+### Code Coverage (Kotlinx Kover `0.9.11`)
+- Configured across all 9 KMP modules via `SemiKmpLibraryConventionPlugin` and aggregated in root [`build.gradle.kts`](../build.gradle.kts).
+- **Exclusions:** `@Composable` and `@Preview` functions, generated Compose/Kotlin classes (`*ComposableSingletons*`, `*BuildConfig*`, `*.Res`, `*.Res$*`, `*$$serializer`, `semi.*.generated.resources`), Firebase SDK wrappers (`id.aktiadi.semi.core.data.firebase`), platform UI bridges (`id.aktiadi.semi.core.ui.platform`), and theme tokens (`id.aktiadi.semi.core.ui.theme`).
+- **Enforced baseline:** `koverVerify` enforces a minimum **`62%`** overall line-coverage threshold (measured baseline ~`64.7%` across non-UI business logic & ViewModels; raise this floor as test coverage grows).
+- **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
+
 ### CI & Distribution Pipelines
 - **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
-  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, executing `./gradlew testAndroidHostTest :androidApp:assembleDebug`.
+  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, generating Kover HTML/XML reports via `./gradlew testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
   - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
 - **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**
   - Automatically runs on code `push` to `main` (skipping `docs/**`, `**/*.md`, `.agents/**`, `llms.txt`, and `.github/pull_request_template.md`), running `./gradlew testAndroidHostTest` before building and uploading the `release` APK to `internal-testers` with release notes derived from the commit subject.
