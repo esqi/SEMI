@@ -155,6 +155,8 @@ jobs:
         env:
           VARIANT: ${{ steps.config.outputs.variant }}
           FORMAT: ${{ steps.config.outputs.format }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: 0.1.${{ github.run_number }}
           ANDROID_KEYSTORE_PATH: ${{ steps.config.outputs.variant == 'release' && format('{0}/release.jks', runner.temp) || '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ steps.config.outputs.variant == 'release' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ steps.config.outputs.variant == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
