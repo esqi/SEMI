@@ -15,6 +15,8 @@ import id.aktiadi.semi.core.domain.NoOpInventoryRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
+import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
@@ -25,8 +27,13 @@ import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.PriceHistoryEntry
+import id.aktiadi.semi.core.model.PriceMode
 import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.ShoppingItemId
+import id.aktiadi.semi.core.model.ShoppingListConfig
+import id.aktiadi.semi.core.model.ShoppingListItem
+import id.aktiadi.semi.core.model.ShoppingPriority
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
@@ -35,8 +42,10 @@ import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.UserId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -174,6 +183,63 @@ class ShoppingAndPurchaseViewModelsTest {
         override fun recordNonFatal(throwable: Throwable, context: Map<String, String>) = Unit
     }
 
+    private class FakeShoppingListRepo : ShoppingListRepository {
+        val configFlow = MutableStateFlow(ShoppingListConfig())
+        val itemsFlow = MutableStateFlow<List<ShoppingListItem>>(emptyList())
+        val deletedIds = mutableListOf<ShoppingItemId>()
+        var failUpdateConfig: AppError? = null
+        var failDeleteItems: AppError? = null
+        private var seq = 1
+
+        override fun observeConfig(householdId: HouseholdId): Flow<ShoppingListConfig> = configFlow
+        override fun observeItems(householdId: HouseholdId): Flow<List<ShoppingListItem>> = itemsFlow
+        override suspend fun getConfigOnce(householdId: HouseholdId) = AppResult.Success(configFlow.value)
+        override suspend fun getItemsOnce(householdId: HouseholdId) = AppResult.Success(itemsFlow.value)
+        override suspend fun updateConfig(householdId: HouseholdId, config: ShoppingListConfig): AppResult<Unit> {
+            failUpdateConfig?.let { return AppResult.Failure(it) }
+            configFlow.value = config
+            return AppResult.Success(Unit)
+        }
+        override suspend fun upsertItem(householdId: HouseholdId, item: ShoppingListItem): AppResult<ShoppingListItem> {
+            val saved = if (item.id.value.isBlank()) item.copy(id = ShoppingItemId("si-${seq++}")) else item
+            itemsFlow.value = itemsFlow.value.filterNot { it.id == saved.id } + saved
+            return AppResult.Success(saved)
+        }
+        override suspend fun upsertItems(householdId: HouseholdId, items: List<ShoppingListItem>): AppResult<Unit> {
+            val saved = items.map { item ->
+                if (item.id.value.isBlank()) item.copy(id = ShoppingItemId("si-${seq++}")) else item
+            }
+            val savedIds = saved.map { it.id }.toSet()
+            itemsFlow.value = itemsFlow.value.filterNot { it.id in savedIds } + saved
+            return AppResult.Success(Unit)
+        }
+        override suspend fun toggleChecked(householdId: HouseholdId, itemId: ShoppingItemId, checked: Boolean): AppResult<Unit> {
+            itemsFlow.value = itemsFlow.value.map { if (it.id == itemId) it.copy(checked = checked) else it }
+            return AppResult.Success(Unit)
+        }
+        override suspend fun uncheckItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>): AppResult<Unit> {
+            val ids = itemIds.toSet()
+            itemsFlow.value = itemsFlow.value.map { if (it.id in ids) it.copy(checked = false) else it }
+            return AppResult.Success(Unit)
+        }
+        override suspend fun updatePriority(householdId: HouseholdId, itemId: ShoppingItemId, priority: ShoppingPriority): AppResult<Unit> {
+            itemsFlow.value = itemsFlow.value.map { if (it.id == itemId) it.copy(priority = priority) else it }
+            return AppResult.Success(Unit)
+        }
+        override suspend fun deleteItem(householdId: HouseholdId, itemId: ShoppingItemId): AppResult<Unit> {
+            deletedIds.add(itemId)
+            itemsFlow.value = itemsFlow.value.filterNot { it.id == itemId }
+            return AppResult.Success(Unit)
+        }
+        override suspend fun deleteItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>): AppResult<Unit> {
+            failDeleteItems?.let { return AppResult.Failure(it) }
+            deletedIds.addAll(itemIds)
+            val ids = itemIds.toSet()
+            itemsFlow.value = itemsFlow.value.filterNot { it.id in ids }
+            return AppResult.Success(Unit)
+        }
+    }
+
     @Test
     fun logPurchaseCreatesStoreInlineIngredientAndLogsWithReceipts() = runTest(testDispatcher) {
         val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
@@ -260,6 +326,233 @@ class ShoppingAndPurchaseViewModelsTest {
     }
 
     @Test
+    fun shoppingViewModelSyncsLowStockBudgetCapAndFitsToBudget() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(
+            id = IngredientId("milk"),
+            name = "Milk",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.MILLILITER,
+            cachedTotalQty = 100.0,
+            lowStockThreshold = 500.0,
+            usualPackQty = 1.0,
+            usualPackUnit = UnitType.LITER,
+            bestKnownUnitPriceMinor = 250L,
+            latestUnitPriceMinor = 300L,
+        )
+        inventory.ingredientsFlow.value = listOf(milk)
+        val shoppingRepo = FakeShoppingListRepo()
+        val analytics = FakeAnalytics()
+
+        val vm = ShoppingViewModel(
+            session, FakeHouseholdRepo(), FakePurchaseRepo(), shoppingRepo, inventory,
+            ShoppingListPlannerUseCase(), analytics, FakeErrors(),
+        )
+        advanceUntilIdle()
+
+        vm.onIntent(ShoppingIntent.SyncLowStock)
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.resolvedItems.size)
+        assertEquals("Milk", vm.state.value.resolvedItems.first().item.label)
+
+        // Add an expensive nice-to-have item and check both items
+        vm.onIntent(ShoppingIntent.AddManualItem(null, "Wagyu Snacks", ShoppingPriority.NICE_TO_HAVE))
+        advanceUntilIdle()
+        val snacks = vm.state.value.resolvedItems.first { it.item.label == "Wagyu Snacks" }.item.copy(estCostMinor = 800L, checked = true)
+        val milkItem = vm.state.value.resolvedItems.first { it.item.label == "Milk" }.item.copy(checked = true)
+        shoppingRepo.upsertItems(HouseholdId("h1"), listOf(snacks, milkItem))
+        vm.onIntent(ShoppingIntent.UpdateBudgetCap("500"))
+        vm.onIntent(ShoppingIntent.SetPriceMode(PriceMode.LOWEST))
+        advanceUntilIdle()
+
+        assertEquals(500L, vm.state.value.basketSummary.budgetCapMinor)
+        assertEquals(550L, vm.state.value.basketSummary.overBudgetMinor)
+        assertEquals(listOf(snacks.id), vm.state.value.fitToBudgetDeferrals.map { it.item.id })
+
+        vm.onIntent(ShoppingIntent.ApplyFitToBudget)
+        advanceUntilIdle()
+        assertEquals(false, shoppingRepo.itemsFlow.value.first { it.id == snacks.id }.checked)
+        assertEquals(true, shoppingRepo.itemsFlow.value.first { it.id == milkItem.id }.checked)
+        assertTrue(analytics.events.any { it.first == "shopping_fit_to_budget_applied" })
+    }
+
+    @Test
+    fun completeTripPreFillsCheckedItemsAndClearsThemOnSave() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(IngredientId("milk"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER)
+        inventory.ingredientsFlow.value = listOf(milk)
+        val purchases = FakePurchaseRepo()
+        val store = Store(StoreId("s1"), "Gyomu Super")
+        purchases.storesFlow.value = listOf(store)
+        val shoppingRepo = FakeShoppingListRepo()
+        shoppingRepo.itemsFlow.value = listOf(
+            ShoppingListItem(
+                id = ShoppingItemId("si-milk"),
+                ingredientId = milk.id,
+                label = "Milk",
+                suggestedPackCount = 2,
+                suggestedPackQty = 1.0,
+                unit = UnitType.LITER,
+                estCostMinor = 400L,
+                suggestedStoreId = store.id,
+                suggestedStoreName = store.name,
+                checked = true,
+            ),
+            ShoppingListItem(
+                id = ShoppingItemId("si-free"),
+                ingredientId = null,
+                label = "Dish Soap",
+                checked = true,
+            ),
+            ShoppingListItem(
+                id = ShoppingItemId("si-uncheck"),
+                ingredientId = null,
+                label = "Sponges",
+                checked = false,
+            ),
+        )
+        val analytics = FakeAnalytics()
+
+        val vm = LogPurchaseViewModel(
+            session, FakeHouseholdRepo(), inventory, purchases, FakePhotoStorage(), analytics,
+            shoppingListRepository = shoppingRepo, todayProvider = { today },
+        )
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.state.value.draftLines.size)
+        assertEquals("Milk", vm.state.value.draftLines.first().ingredientName)
+        assertEquals("Gyomu Super", vm.state.value.selectedStore?.name)
+        assertEquals(setOf(ShoppingItemId("si-milk"), ShoppingItemId("si-free")), vm.state.value.completedShoppingItemIds.toSet())
+
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        assertEquals(listOf(ShoppingItemId("si-uncheck")), shoppingRepo.itemsFlow.value.map { it.id })
+        assertTrue(analytics.events.any { it.first == "shopping_trip_completed" })
+    }
+
+    @Test
+    fun logPurchaseClearsCompletedIdsOnHouseholdSwitchAndHandlesFreeformAndClearFailure() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo().apply {
+            homes.value = listOf(
+                Household(HouseholdId("h1"), "Home A", "JPY", memberIds = listOf("u1")),
+                Household(HouseholdId("h2"), "Home B", "JPY", memberIds = listOf("u1")),
+            )
+        }
+        val shoppingRepo = FakeShoppingListRepo()
+        shoppingRepo.itemsFlow.value = listOf(
+            ShoppingListItem(id = ShoppingItemId("si-free"), label = "Soap", checked = true),
+        )
+        val purchases = FakePurchaseRepo()
+        val vm = LogPurchaseViewModel(
+            session, households, FakeInventoryRepo(), purchases, FakePhotoStorage(), FakeAnalytics(),
+            shoppingListRepository = shoppingRepo, todayProvider = { today },
+        )
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
+        advanceUntilIdle()
+        assertEquals(listOf(ShoppingItemId("si-free")), vm.state.value.completedShoppingItemIds)
+        assertNotNull(vm.state.value.infoMessage)
+
+        // Household switch clears completedShoppingItemIds
+        session.setActiveHousehold(HouseholdId("h2"))
+        advanceUntilIdle()
+        assertEquals(emptyList(), vm.state.value.completedShoppingItemIds)
+        assertEquals(null, vm.state.value.infoMessage)
+
+        // Reload in h2 and clear freeform-only checked items
+        vm.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.ClearCheckedShoppingItemsOnly)
+        advanceUntilIdle()
+        assertTrue(shoppingRepo.itemsFlow.value.isEmpty())
+
+        // Delete failure after purchase save emits warning on PurchaseSaved effect
+        shoppingRepo.itemsFlow.value = listOf(
+            ShoppingListItem(
+                id = ShoppingItemId("si-keep"),
+                ingredientId = IngredientId("milk"),
+                label = "Milk",
+                unit = UnitType.LITER,
+                checked = true,
+            ),
+        )
+        val vm2 = LogPurchaseViewModel(
+            InMemorySessionManager(UserId("u1"), HouseholdId("h1")),
+            FakeHouseholdRepo(),
+            FakeInventoryRepo(),
+            FakePurchaseRepo(),
+            FakePhotoStorage(),
+            FakeAnalytics(),
+            shoppingListRepository = shoppingRepo.apply { failDeleteItems = AppError.OfflineRequired("Offline") },
+            todayProvider = { today },
+        )
+        advanceUntilIdle()
+        vm2.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
+        advanceUntilIdle()
+        val effectDeferred = async { vm2.effects.first { it is LogPurchaseEffect.PurchaseSaved } }
+        vm2.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        val effect = effectDeferred.await() as LogPurchaseEffect.PurchaseSaved
+        assertNotNull(effect.shoppingClearWarning)
+    }
+
+    @Test
+    fun shoppingViewModelRollsBackConfigOnFailureAndBlocksViewerAndClearsMessagesOnSwitch() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(role = MemberRole.OWNER).apply {
+            homes.value = listOf(
+                Household(HouseholdId("h1"), "Home A", "JPY", memberIds = listOf("u1")),
+                Household(HouseholdId("h2"), "Home B", "JPY", memberIds = listOf("u1")),
+            )
+        }
+        val shoppingRepo = FakeShoppingListRepo().apply {
+            failUpdateConfig = AppError.OfflineRequired("Offline")
+        }
+        val vm = ShoppingViewModel(
+            session, households, FakePurchaseRepo(), shoppingRepo, FakeInventoryRepo(),
+            ShoppingListPlannerUseCase(), FakeAnalytics(), FakeErrors(),
+        )
+        advanceUntilIdle()
+
+        // Failed updateConfig rolls back optimistic priceMode change and sets errorMessage
+        vm.onIntent(ShoppingIntent.SetPriceMode(PriceMode.RECENT))
+        advanceUntilIdle()
+        assertEquals(PriceMode.LOWEST, vm.state.value.config.priceMode)
+        assertNotNull(vm.state.value.errorMessage)
+
+        // Household switch clears stale errorMessage
+        session.setActiveHousehold(HouseholdId("h2"))
+        advanceUntilIdle()
+        assertEquals(null, vm.state.value.errorMessage)
+        assertEquals(null, vm.state.value.message)
+
+        // VIEWER cannot mutate config
+        val viewerRepo = FakeShoppingListRepo()
+        val viewerVm = ShoppingViewModel(
+            InMemorySessionManager(UserId("u1"), HouseholdId("h1")),
+            FakeHouseholdRepo(role = MemberRole.VIEWER),
+            FakePurchaseRepo(),
+            viewerRepo,
+            FakeInventoryRepo(),
+            ShoppingListPlannerUseCase(),
+            FakeAnalytics(),
+            FakeErrors(),
+        )
+        advanceUntilIdle()
+        viewerVm.onIntent(ShoppingIntent.SetPriceMode(PriceMode.RECENT))
+        advanceUntilIdle()
+        assertEquals(PriceMode.LOWEST, viewerVm.state.value.config.priceMode)
+        assertEquals(PriceMode.LOWEST, viewerRepo.configFlow.value.priceMode)
+    }
+
+    @Test
     fun shoppingModuleResolvesAllViewModelsViaKoin() = runTest(testDispatcher) {
         val koinApp = koinApplication {
             modules(
@@ -268,6 +561,8 @@ class ShoppingAndPurchaseViewModelsTest {
                     single<HouseholdRepository> { FakeHouseholdRepo() }
                     single<InventoryRepository> { FakeInventoryRepo() }
                     single<PurchaseRepository> { FakePurchaseRepo() }
+                    single<ShoppingListRepository> { FakeShoppingListRepo() }
+                    factory { ShoppingListPlannerUseCase() }
                     single<PhotoStorage> { FakePhotoStorage() }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { FakeErrors() }

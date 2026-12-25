@@ -318,6 +318,8 @@ val recipesModule = module {
             errorReporter = get(),
             preparedMealRepository = get(),
             computeNutrition = get(),
+            shoppingListRepository = get(),
+            shoppingPlanner = get(),
         )
     }
     viewModel {

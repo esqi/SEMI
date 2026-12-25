@@ -28,6 +28,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +83,7 @@ import id.aktiadi.semi.core.ui.components.LeftoverMealCard
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.catch
@@ -470,14 +472,50 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text("Monthly Groceries Budget", style = MaterialTheme.typography.titleMedium)
+                    val budget = state.monthlyBudget
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MoneyText(state.monthlySpent)
-                        val budget = state.monthlyBudget
                         if (budget != null) {
                             Text("of", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             MoneyText(budget)
                         } else {
                             Text("spent", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (budget != null && budget.amountMinor > 0L) {
+                        val ratio = state.monthlySpent.amountMinor.toFloat() / budget.amountMinor.toFloat()
+                        val barColor = when {
+                            ratio > 1f -> SemiThemeTokens.semantics.dangerRed
+                            ratio >= 0.8f -> SemiThemeTokens.semantics.warnAmber
+                            else -> SemiThemeTokens.semantics.freshGreen
+                        }
+                        LinearProgressIndicator(
+                            progress = { ratio.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = barColor,
+                        )
+                        val isUnderOrAt = state.monthlySpent.amountMinor <= budget.amountMinor
+                        val statusText = if (isUnderOrAt) {
+                            "Remaining: ${Money(budget.amountMinor - state.monthlySpent.amountMinor, budget.currencyCode).format()}"
+                        } else {
+                            "Over budget by ${Money(state.monthlySpent.amountMinor - budget.amountMinor, budget.currencyCode).format()}"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isUnderOrAt) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
+                            )
+                            state.activeHousehold?.let { active ->
+                                Text(
+                                    text = "Cycle resets on day ${active.budgetCycleStartDay}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     ExpiryBadge(

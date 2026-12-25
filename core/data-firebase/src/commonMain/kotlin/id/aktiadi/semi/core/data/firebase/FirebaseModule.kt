@@ -15,6 +15,7 @@ import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.ShoppingListRepository
 import org.koin.dsl.module
 
 val firebaseModule = module {
@@ -47,4 +48,5 @@ val firebaseModule = module {
     single<PurchaseRepository> { FirestorePurchaseRepository(get(), get(), get()) }
     single<RecipeRepository> { FirestoreRecipeRepository(get(), get()) }
     single<PreparedMealRepository> { FirestorePreparedMealRepository(get(), get()) }
+    single<ShoppingListRepository> { FirestoreShoppingListRepository(get(), get()) }
 }

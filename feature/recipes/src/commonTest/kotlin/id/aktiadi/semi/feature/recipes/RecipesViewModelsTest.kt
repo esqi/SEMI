@@ -20,6 +20,8 @@ import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.RecipeMatchBucket
 import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
+import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
@@ -34,6 +36,9 @@ import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.Recipe
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.RecipeIngredient
+import id.aktiadi.semi.core.model.ShoppingItemId
+import id.aktiadi.semi.core.model.ShoppingListConfig
+import id.aktiadi.semi.core.model.ShoppingListItem
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
@@ -183,6 +188,27 @@ class RecipesViewModelsTest {
         override fun recordNonFatal(throwable: Throwable, context: Map<String, String>) = Unit
     }
 
+    private class FakeShoppingListRepo : ShoppingListRepository {
+        val configFlow = MutableStateFlow(ShoppingListConfig())
+        val itemsFlow = MutableStateFlow<List<ShoppingListItem>>(emptyList())
+        override fun observeConfig(householdId: HouseholdId): Flow<ShoppingListConfig> = configFlow
+        override fun observeItems(householdId: HouseholdId): Flow<List<ShoppingListItem>> = itemsFlow
+        override suspend fun getConfigOnce(householdId: HouseholdId) = AppResult.Success(configFlow.value)
+        override suspend fun getItemsOnce(householdId: HouseholdId) = AppResult.Success(itemsFlow.value)
+        override suspend fun updateConfig(householdId: HouseholdId, config: ShoppingListConfig) = AppResult.Success(Unit)
+        override suspend fun upsertItem(householdId: HouseholdId, item: ShoppingListItem) = AppResult.Success(item)
+        override suspend fun upsertItems(householdId: HouseholdId, items: List<ShoppingListItem>): AppResult<Unit> {
+            val saved = items.mapIndexed { idx, it -> if (it.id.value.isBlank()) it.copy(id = ShoppingItemId("si-$idx")) else it }
+            itemsFlow.value = saved
+            return AppResult.Success(Unit)
+        }
+        override suspend fun toggleChecked(householdId: HouseholdId, itemId: ShoppingItemId, checked: Boolean) = AppResult.Success(Unit)
+        override suspend fun uncheckItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>) = AppResult.Success(Unit)
+        override suspend fun updatePriority(householdId: HouseholdId, itemId: ShoppingItemId, priority: id.aktiadi.semi.core.model.ShoppingPriority) = AppResult.Success(Unit)
+        override suspend fun deleteItem(householdId: HouseholdId, itemId: ShoppingItemId) = AppResult.Success(Unit)
+        override suspend fun deleteItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>) = AppResult.Success(Unit)
+    }
+
     @Test
     fun recipesViewModelMatchesAndFiltersByBucketAndSearch() = runTest(testDispatcher) {
         val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
@@ -274,9 +300,11 @@ class RecipesViewModelsTest {
                 MutableStateFlow(listOf(Store(StoreId("s1"), "Gyomu Super")))
         }
         val analytics = FakeAnalytics()
+        val shoppingRepo = FakeShoppingListRepo()
 
         val vm = RecipeDetailViewModel(
-            session, FakeHouseholdRepo(), recipes, inventory, fakePurchases, analyticsTracker = analytics, todayProvider = { today },
+            session, FakeHouseholdRepo(), recipes, inventory, fakePurchases,
+            analyticsTracker = analytics, shoppingListRepository = shoppingRepo, todayProvider = { today },
         )
         vm.onIntent(RecipeDetailIntent.Load(RecipeId("r1")))
         advanceUntilIdle()
@@ -287,6 +315,12 @@ class RecipesViewModelsTest {
         assertEquals(RecipeMatchBucket.ALMOST_READY, vm.state.value.matchResult?.bucket)
         assertEquals(200.0, vm.state.value.deficitEstimates.first().missingBaseQty, absoluteTolerance = 1e-9)
         assertEquals("Gyomu Super", vm.state.value.deficitEstimates.first().suggestedStoreName)
+
+        vm.onIntent(RecipeDetailIntent.AddMissingToShopping)
+        advanceUntilIdle()
+        assertEquals(1, shoppingRepo.itemsFlow.value.size)
+        assertEquals("Milk", shoppingRepo.itemsFlow.value.first().label)
+        assertTrue(analytics.events.any { it.first == "recipe_missing_added_to_shopping" })
 
         vm.onIntent(RecipeDetailIntent.DeleteRecipe)
         advanceUntilIdle()
@@ -343,8 +377,10 @@ class RecipesViewModelsTest {
                     single<InventoryRepository> { FakeInventoryRepo() }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<PreparedMealRepository> { NoOpPreparedMealRepository }
+                    single<ShoppingListRepository> { FakeShoppingListRepo() }
                     factory { CalculateRecipeMatchUseCase() }
                     factory { ComputeRecipeNutritionUseCase() }
+                    factory { ShoppingListPlannerUseCase() }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { FakeErrors() }
                 },

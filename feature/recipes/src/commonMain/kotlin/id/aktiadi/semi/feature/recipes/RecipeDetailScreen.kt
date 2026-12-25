@@ -69,6 +69,7 @@ import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
+import id.aktiadi.semi.core.domain.NoOpShoppingListRepository
 import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PreparedMealValidation
 import id.aktiadi.semi.core.domain.PurchaseRepository
@@ -78,6 +79,8 @@ import id.aktiadi.semi.core.domain.RecipeMatchResult
 import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.RecipeValidation
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
+import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.FoodCategory
@@ -170,6 +173,7 @@ sealed interface RecipeDetailIntent {
         val nutritionPerServing: NutritionMetrics?,
     ) : RecipeDetailIntent
     data object DismissCookResult : RecipeDetailIntent
+    data object AddMissingToShopping : RecipeDetailIntent
     data object DeleteRecipe : RecipeDetailIntent
     data object ClearError : RecipeDetailIntent
 }
@@ -192,6 +196,8 @@ class RecipeDetailViewModel(
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val preparedMealRepository: PreparedMealRepository = NoOpPreparedMealRepository,
     private val computeNutrition: ComputeRecipeNutritionUseCase = ComputeRecipeNutritionUseCase(),
+    private val shoppingListRepository: ShoppingListRepository = NoOpShoppingListRepository,
+    private val shoppingPlanner: ShoppingListPlannerUseCase = ShoppingListPlannerUseCase(),
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<RecipeDetailState, RecipeDetailIntent, RecipeDetailEffect>(
     RecipeDetailState(today = todayProvider()),
@@ -359,6 +365,7 @@ class RecipeDetailViewModel(
             is RecipeDetailIntent.Load -> recipeIdFlow.value = intent.recipeId
             is RecipeDetailIntent.CookRecipe -> cookRecipe(intent.servings, intent.includedOptionalIds)
             is RecipeDetailIntent.SaveLeftover -> saveLeftover(intent)
+            RecipeDetailIntent.AddMissingToShopping -> addMissingToShopping()
             RecipeDetailIntent.DeleteRecipe -> deleteRecipe()
             else -> Unit
         }
@@ -463,6 +470,55 @@ class RecipeDetailViewModel(
                 }
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "recipe_detail_save_leftover")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun addMissingToShopping() {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        if (!current.canEdit || current.isBusy || current.deficitEstimates.isEmpty()) return
+
+        updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
+        viewModelScope.launch {
+            val existingItems = when (val itemsRes = shoppingListRepository.getItemsOnce(hid)) {
+                is AppResult.Success -> itemsRes.data
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(itemsRes.error, "recipe_detail_read_shopping_items")
+                    updateState { it.copy(isBusy = false, errorMessage = itemsRes.error.message) }
+                    return@launch
+                }
+            }
+            val config = when (val cfgRes = shoppingListRepository.getConfigOnce(hid)) {
+                is AppResult.Success -> cfgRes.data
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(cfgRes.error, "recipe_detail_read_shopping_config")
+                    id.aktiadi.semi.core.model.ShoppingListConfig()
+                }
+            }
+            val upserts = shoppingPlanner.buildRecipeDeficitUpserts(
+                estimates = current.deficitEstimates,
+                ingredientsById = current.ingredientsById,
+                existingItems = existingItems,
+                priceMode = config.priceMode,
+            )
+            when (val res = shoppingListRepository.upsertItems(hid, upserts)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent(
+                        "recipe_missing_added_to_shopping",
+                        mapOf("count" to upserts.size.toString()),
+                    )
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            message = "Added ${upserts.size} missing item(s) to your shopping list.",
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "recipe_detail_add_shopping")
                     updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
                 }
             }
@@ -781,6 +837,15 @@ fun RecipeDetailScreen(
                                     ) {
                                         Text("Estimated total", style = MaterialTheme.typography.labelLarge)
                                         MoneyText(Money(totalEst.sum(), state.currencyCode))
+                                    }
+                                }
+                                if (state.canEdit) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.onIntent(RecipeDetailIntent.AddMissingToShopping) },
+                                        enabled = !state.isBusy,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    ) {
+                                        Text("Add Missing to Shopping")
                                     }
                                 }
                             }
