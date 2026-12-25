@@ -49,9 +49,10 @@ SEMI/
 
 ## Quick Start (Local Development)
 
-1. **Install JDK 21** (ARM64 on Apple Silicon) and Android SDK (`compileSdk 37.2`):
+1. **Install JDK 25** (ARM64 on Apple Silicon) and Android SDK (`compileSdk 37.2`):
    ```bash
-   export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+   export JAVA_HOME="/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
+   export PATH="$JAVA_HOME/bin:$PATH"
    ```
 2. **Configure local Firebase files (git-ignored — never commit secrets):**
    - Copy `.firebaserc.example` to `.firebaserc` and fill in your Firebase project ID.

@@ -1,7 +1,7 @@
 # SEMI — Engineering Knowledge Base & Runbook
 
 > **Audience:** Contributors & maintainers building SEMI on Android, iOS, and Firebase (Spark Free Plan)  
-> **Last Updated:** 2026-12-24  
+> **Last Updated:** 2026-12-26  
 > **Related:** [System Design & Architecture (`docs/design-doc.md`)](design-doc.md) · [Shared Idea Board (`docs/ideas.md`)](ideas.md)  
 > **Machine-Readable Index:** [`llms.txt`](../llms.txt) · [`docs/kb/manifest.json`](kb/manifest.json) · [`docs/kb/module-map.md`](kb/module-map.md) · [`docs/kb/gotchas.md`](kb/gotchas.md)
 
@@ -13,7 +13,7 @@ This document captures the verified toolchain, platform gotchas, Firebase Spark 
 
 | Tool | Requirement / Verified Version | Notes |
 | :--- | :--- | :--- |
-| **JDK** | OpenJDK **21** (ARM64 on Apple Silicon) | Avoid legacy x86 JDKs on Apple Silicon Macs. Ensure `JAVA_HOME` points to JDK 21 (e.g., `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home`). |
+| **JDK** | OpenJDK **25** LTS (ARM64 on Apple Silicon) | Avoid legacy x86 JDKs on Apple Silicon Macs. Ensure `JAVA_HOME` points to JDK 25 (e.g., `/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home`). |
 | **Android SDK** | `compileSdk 37.2`, `minSdk 26`, `targetSdk 35` | Compose Multiplatform `1.13.0` requires `compileSdk >= 37.1`; SEMI pins `37.2` in `gradle/libs.versions.toml`. |
 | **Gradle Wrapper** | **9.9.4** | Always invoke `./gradlew`. |
 | **Firebase CLI** | `npx -y firebase-tools@latest` | Prefer `npx` over a global install to avoid stale versions. Use `--non-interactive` in scripts/CI. |
@@ -167,8 +167,9 @@ git ls-files -co --exclude-standard | xargs grep -nE 'your-private-project-id|yo
 ## 8. Common Commands Runbook
 
 ```bash
-# Set JDK 21 (Apple Silicon Homebrew example)
-export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+# Set JDK 25 (Apple Silicon Homebrew example; prepend $JAVA_HOME/bin for firebase-tools@latest)
+export JAVA_HOME="/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
+export PATH="$JAVA_HOME/bin:$PATH"
 
 # Run all unit tests + Android debug APK + iOS Kotlin/Native compile check
 ./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
@@ -185,8 +186,8 @@ npx -y firebase-tools@latest emulators:start --only auth,firestore
 # Validate Firestore Security Rules without deploying
 npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive
 
-# Run automated Firestore Security Rules emulator unit tests (pinned to firebase-tools@14 for JDK 21; v16+ requires JDK 25)
-npx -y firebase-tools@14 emulators:exec --project demo-semi-rules-test --only firestore "npm --prefix rules-tests test"
+# Run automated Firestore Security Rules emulator unit tests (uses firebase-tools@latest on JDK 25)
+npx -y firebase-tools@latest emulators:exec --project demo-semi-rules-test --only firestore "npm --prefix rules-tests test"
 
 # Deploy Firestore rules & indexes (once .firebaserc is configured)
 npx -y firebase-tools@latest deploy --only firestore --non-interactive
@@ -200,9 +201,9 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 
 ### CI & Distribution Pipelines
 - **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
-  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, running Detekt and generating Kover HTML/XML reports via `./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
+  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 25 and a placeholder `androidApp/google-services.json`, running Detekt and generating Kover HTML/XML reports via `./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
   - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
-  - `firestore-rules-tests` (`ubuntu-latest`) runs `@firebase/rules-unit-testing` against the local Firestore Emulator (`firebase-tools@14` on JDK 21) via `npm --prefix rules-tests ci`.
+  - `firestore-rules-tests` (`ubuntu-latest`) runs `@firebase/rules-unit-testing` against the local Firestore Emulator (`firebase-tools@latest` on JDK 25) via `npm --prefix rules-tests ci`.
 - **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**
   - Automatically runs on code `push` to `main` (skipping `docs/**`, `**/*.md`, `.agents/**`, `llms.txt`, and `.github/pull_request_template.md`), running `./gradlew testAndroidHostTest` before building and uploading the R8-minified `release` APK (`isMinifyEnabled = true`, `isShrinkResources = true`, `androidApp/proguard-rules.pro`) with dynamic `ANDROID_VERSION_CODE=${github.run_number}` / `ANDROID_VERSION_NAME=0.1.${github.run_number}` to `internal-testers` and release notes derived from the commit subject.
   - Also supports manual `workflow_dispatch` on `main` to build `release` or `debug` APK/AAB with custom tester groups or release notes.

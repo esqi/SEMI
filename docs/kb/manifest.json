@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-26",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
@@ -62,8 +62,8 @@
     "firestoreRulesAuthoring": "Always delegate firestore.rules edits to firestore-rules-author and dry-run validate before deploying."
   },
   "toolchain": {
-    "jdk": "21",
-    "jdkAppleSiliconNote": "Use ARM64 OpenJDK 21 (e.g. /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home); avoid legacy x86 JDKs.",
+    "jdk": "25",
+    "jdkAppleSiliconNote": "Use ARM64 OpenJDK 25 (e.g. /opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home) and prepend $JAVA_HOME/bin to PATH so firebase-tools@latest picks up Java 25; avoid legacy x86 JDKs.",
     "gradle": "9.9.4",
     "agp": "9.5.3",
     "compileSdk": "37.2",
@@ -447,21 +447,21 @@
     "testAndBuild": {
       "cmd": "./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64",
       "env": {
-        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
       },
       "description": "Runs unit tests, builds Android debug APK, and verifies iOS Kotlin/Native compilation."
     },
     "coverage": {
       "cmd": "./gradlew koverXmlReport koverHtmlReport koverVerify",
       "env": {
-        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
       },
       "description": "Generates HTML/XML Kover reports under build/reports/kover/ and enforces the 86% line-coverage baseline."
     },
     "detekt": {
       "cmd": "./gradlew detekt",
       "env": {
-        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
       },
       "description": "Runs Detekt 2.0.0-alpha.8 static analysis across all 9 KMP modules using config/detekt.yml."
     },
@@ -474,11 +474,12 @@
       "description": "Dry-run validates firestore.rules without deploying."
     },
     "testRules": {
-      "cmd": "npx -y firebase-tools@14 emulators:exec --project demo-semi-rules-test --only firestore \"npm --prefix rules-tests test\"",
+      "cmd": "npx -y firebase-tools@latest emulators:exec --project demo-semi-rules-test --only firestore \"npm --prefix rules-tests test\"",
       "env": {
-        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home",
+        "PATH": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home/bin:$PATH"
       },
-      "description": "Runs automated @firebase/rules-unit-testing tests against the local Firestore Emulator (pinned to firebase-tools@14 for JDK 21 compatibility)."
+      "description": "Runs automated @firebase/rules-unit-testing tests against the local Firestore Emulator using JDK 25 ($JAVA_HOME/bin must precede older java binaries on PATH)."
     },
     "deployFirestore": {
       "cmd": "npx -y firebase-tools@latest deploy --only firestore --non-interactive",

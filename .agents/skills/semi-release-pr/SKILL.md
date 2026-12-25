@@ -10,9 +10,9 @@ description: >-
 # SEMI PR & Release Distribution Runbook
 
 ## 1. Local Verification
-Run with ARM64 JDK 21 (avoid legacy x86 JDKs on Apple Silicon):
+Run with ARM64 JDK 25 (avoid legacy x86 JDKs on Apple Silicon):
 ```bash
-export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+export JAVA_HOME="/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
 ./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
 ```
 If iOS/plist or KB files changed:
