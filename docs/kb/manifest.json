@@ -465,6 +465,13 @@
       "cmd": "npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive",
       "description": "Dry-run validates firestore.rules without deploying."
     },
+    "testRules": {
+      "cmd": "npx -y firebase-tools@14 emulators:exec --project demo-semi-rules-test --only firestore \"npm --prefix rules-tests test\"",
+      "env": {
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+      },
+      "description": "Runs automated @firebase/rules-unit-testing tests against the local Firestore Emulator (pinned to firebase-tools@14 for JDK 21 compatibility)."
+    },
     "deployFirestore": {
       "cmd": "npx -y firebase-tools@latest deploy --only firestore --non-interactive",
       "description": "Deploys Firestore rules and indexes using local .firebaserc."

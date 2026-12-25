@@ -52,3 +52,6 @@ iosApp/Pods/
 local.properties
 google-services.json
 GoogleService-Info.plist
+
+# Node rules tests
+rules-tests/node_modules/
