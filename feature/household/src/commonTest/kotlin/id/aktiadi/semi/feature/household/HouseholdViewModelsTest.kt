@@ -7,6 +7,11 @@ import id.aktiadi.semi.core.domain.AuthRepository
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
+import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.NoOpInventoryRepository
+import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
@@ -372,5 +377,60 @@ class HouseholdViewModelsTest {
         val vm = HomeViewModel(session, households, inventoryRepository = fakeInv)
         advanceUntilIdle()
         assertEquals(1, vm.state.value.expiringSoonCount)
+    }
+
+    @Test
+    fun homeViewModelComputesLiveCycleSpendAndRecentPurchases() = runTest(testDispatcher) {
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        households.householdsFlow.value = listOf(
+            Household(HouseholdId("h1"), "Kitchen", "JPY", monthlyGroceryBudgetMinor = 90_000L, budgetCycleStartDay = 25, memberIds = listOf("u1")),
+        )
+        households.membersFlow.value = listOf(HouseholdMember(UserId("u1"), "Owner", MemberRole.OWNER))
+        val today = kotlinx.datetime.LocalDate(2026, 12, 26)
+        val inCycleMillis = kotlinx.datetime.LocalDate(2026, 12, 25)
+            .let { d -> (d.toEpochDays().toLong() * 86_400_000L) + 43_200_000L }
+        val prevCycleMillis = kotlinx.datetime.LocalDate(2026, 11, 24)
+            .let { d -> (d.toEpochDays().toLong() * 86_400_000L) + 43_200_000L }
+        val purchasesFlow = MutableStateFlow(
+            listOf(
+                id.aktiadi.semi.core.model.Purchase(id.aktiadi.semi.core.model.PurchaseId("p1"), storeName = "Gyomu", purchasedAtEpochMillis = inCycleMillis, totalMinor = 3_200L, currencyCode = "JPY"),
+                id.aktiadi.semi.core.model.Purchase(id.aktiadi.semi.core.model.PurchaseId("p2"), storeName = "Old", purchasedAtEpochMillis = prevCycleMillis, totalMinor = 9_999L, currencyCode = "JPY"),
+            ),
+        )
+        val fakePurchases = object : id.aktiadi.semi.core.domain.PurchaseRepository by id.aktiadi.semi.core.domain.NoOpPurchaseRepository {
+            override fun observePurchases(householdId: HouseholdId): Flow<List<id.aktiadi.semi.core.model.Purchase>> = purchasesFlow
+        }
+        val vm = HomeViewModel(session, households, purchaseRepository = fakePurchases, todayProvider = { today })
+        advanceUntilIdle()
+        assertEquals(3_200L, vm.state.value.monthlySpent.amountMinor)
+        assertEquals(2, vm.state.value.recentPurchases.size)
+        assertTrue(vm.state.value.canEdit)
+    }
+
+    @Test
+    fun householdModuleResolvesAllViewModelsViaKoin() = runTest(testDispatcher) {
+        val koinApp = org.koin.dsl.koinApplication {
+            modules(
+                org.koin.dsl.module {
+                    single<AuthRepository> { FakeAuthRepo() }
+                    single<HouseholdRepository> { FakeHouseholdRepo() }
+                    single<SessionManager> { InMemorySessionManager(UserId("u1"), HouseholdId("h1")) }
+                    single<InventoryRepository> { NoOpInventoryRepository }
+                    single<PurchaseRepository> { NoOpPurchaseRepository }
+                    single<AnalyticsTracker> { FakeAnalyticsTracker() }
+                    single<ErrorReporter> { FakeErrorReporter() }
+                },
+                householdModule,
+            )
+        }
+        try {
+            assertNotNull(koinApp.koin.get<AuthViewModel>())
+            assertNotNull(koinApp.koin.get<OnboardingViewModel>())
+            assertNotNull(koinApp.koin.get<HomeViewModel>())
+            assertNotNull(koinApp.koin.get<ManageHomeViewModel>())
+        } finally {
+            koinApp.close()
+        }
     }
 }

@@ -11,7 +11,9 @@ import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
+import id.aktiadi.semi.core.model.PriceHistoryEntry
 import id.aktiadi.semi.core.model.Purchase
+import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.Recipe
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.ShoppingItemId
@@ -21,6 +23,8 @@ import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StockEventType
 import id.aktiadi.semi.core.model.StorageZone
+import id.aktiadi.semi.core.model.Store
+import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.UserId
@@ -150,9 +154,63 @@ object NoOpInventoryRepository : InventoryRepository {
         AppResult.Success(Unit)
 }
 
+data class CreateStoreInput(
+    val name: String,
+    val address: String? = null,
+)
+
+data class LogPurchaseLineInput(
+    val ingredientId: IngredientId,
+    val ingredientName: String,
+    val totalPriceMinor: Long,
+    val packQty: Double,
+    val unit: UnitType,
+    val packCount: Int = 1,
+    val splitBatches: Boolean = false,
+    val expiryDate: LocalDate? = null,
+    val zone: StorageZone? = null,
+)
+
+data class LogPurchaseInput(
+    val storeId: StoreId? = null,
+    val storeName: String,
+    val purchasedAtEpochMillis: Long,
+    val currencyCode: String,
+    val lineItems: List<LogPurchaseLineInput>,
+    val receiptPhotoIds: List<PhotoId> = emptyList(),
+)
+
 interface PurchaseRepository {
+    fun observeStores(householdId: HouseholdId): Flow<List<Store>>
+    suspend fun createStore(householdId: HouseholdId, input: CreateStoreInput): AppResult<Store>
     fun observePurchases(householdId: HouseholdId): Flow<List<Purchase>>
-    suspend fun logPurchase(householdId: HouseholdId, purchase: Purchase): AppResult<Unit>
+    fun observePurchase(householdId: HouseholdId, purchaseId: PurchaseId): Flow<Purchase?>
+    fun observePriceHistory(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<PriceHistoryEntry>>
+    suspend fun logPurchase(householdId: HouseholdId, input: LogPurchaseInput): AppResult<Purchase>
+    suspend fun deletePurchase(
+        householdId: HouseholdId,
+        purchaseId: PurchaseId,
+        removeLinkedBatches: Boolean = true,
+    ): AppResult<Unit>
+}
+
+object NoOpPurchaseRepository : PurchaseRepository {
+    override fun observeStores(householdId: HouseholdId): Flow<List<Store>> = flowOf(emptyList())
+    override suspend fun createStore(householdId: HouseholdId, input: CreateStoreInput): AppResult<Store> =
+        AppResult.Failure(AppError.Unknown("PurchaseRepository not configured"))
+    override fun observePurchases(householdId: HouseholdId): Flow<List<Purchase>> = flowOf(emptyList())
+    override fun observePurchase(householdId: HouseholdId, purchaseId: PurchaseId): Flow<Purchase?> = flowOf(null)
+    override fun observePriceHistory(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+    ): Flow<List<PriceHistoryEntry>> = flowOf(emptyList())
+    override suspend fun logPurchase(householdId: HouseholdId, input: LogPurchaseInput): AppResult<Purchase> =
+        AppResult.Failure(AppError.Unknown("PurchaseRepository not configured"))
+    override suspend fun deletePurchase(
+        householdId: HouseholdId,
+        purchaseId: PurchaseId,
+        removeLinkedBatches: Boolean,
+    ): AppResult<Unit> = AppResult.Success(Unit)
 }
 
 interface RecipeRepository {

@@ -4,7 +4,7 @@ audience: ai-agents
 updated: 2026-12-25
 ---
 
-# SEMI Engineering Gotchas (`KB-001`–`KB-015`)
+# SEMI Engineering Gotchas (`KB-001`–`KB-016`)
 
 Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equivalent lives in [`manifest.json`](manifest.json).
 
@@ -97,3 +97,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** Koin's `*Of` DSL generates `get()` for every constructor parameter, throwing `NoDefinitionFoundException` at runtime even when Kotlin default values exist.
 - **Files:** `feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt`, `feature/inventory/src/commonTest/kotlin/id/aktiadi/semi/feature/inventory/InventoryViewModelsTest.kt`
 - **Check:** `./gradlew testAndroidHostTest`
+
+## KB-016 — GitLive `3.0.0` Rejects `DocumentSnapshot.get<List<Map<String, Any?>>>`
+- **Rule:** Never decode nested Firestore lists/maps with `Any` in GitLive `3.0.0` (`getOrNull<List<Map<String, Any?>>>`). Define a `@Serializable` DTO with explicit typed fields and decode via `getOrNull<List<MyDto>>(...)` (keeping `Map<String, Any>` with omitted nulls for rule-strict writes if needed).
+- **Why:** GitLive `3.0.0` emits an unguarded `SerializersKt.noCompiledSerializer("kotlin.Any")` on `DocumentSnapshot.get<T>`, throwing `SerializationException` at runtime and silently returning empty collections inside `getOrNull`/`try-catch`.
+- **Files:** `core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt`
+- **Check:** Verify nested list reads decode into typed DTOs on both Android and iOS builds.

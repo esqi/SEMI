@@ -137,4 +137,5 @@ class ComputeFefoDeductionUseCase {
 val domainModule = module {
     factory { CalculateRecipeMatchUseCase() }
     factory { ComputeFefoDeductionUseCase() }
+    factory { ComputePriceSummaryUseCase() }
 }

@@ -39,6 +39,7 @@ import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
@@ -56,6 +57,10 @@ import id.aktiadi.semi.feature.inventory.inventoryModule
 import id.aktiadi.semi.feature.recipes.RecipesRoute
 import id.aktiadi.semi.feature.recipes.RecipesScreen
 import id.aktiadi.semi.feature.recipes.recipesModule
+import id.aktiadi.semi.feature.shopping.LogPurchaseRoute
+import id.aktiadi.semi.feature.shopping.LogPurchaseScreen
+import id.aktiadi.semi.feature.shopping.PurchaseDetailRoute
+import id.aktiadi.semi.feature.shopping.PurchaseDetailScreen
 import id.aktiadi.semi.feature.shopping.ShoppingRoute
 import id.aktiadi.semi.feature.shopping.ShoppingScreen
 import id.aktiadi.semi.feature.shopping.shoppingModule
@@ -180,6 +185,8 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
         destination?.hasRoute(IngredientDetailRoute::class) == true -> "ingredient_detail"
         destination?.hasRoute(RecipesRoute::class) == true -> "recipes"
         destination?.hasRoute(ShoppingRoute::class) == true -> "shopping"
+        destination?.hasRoute(LogPurchaseRoute::class) == true -> "log_purchase"
+        destination?.hasRoute(PurchaseDetailRoute::class) == true -> "purchase_detail"
         else -> null
     }
     LaunchedEffect(screenName) {
@@ -223,6 +230,8 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
             composable<HomeRoute> {
                 HomeScreen(
                     onOpenManageHome = { navController.navigate(ManageHomeRoute) },
+                    onLogPurchase = { navController.navigate(LogPurchaseRoute) },
+                    onOpenPurchase = { id -> navController.navigate(PurchaseDetailRoute(id.value)) },
                 )
             }
             composable<ManageHomeRoute> {
@@ -243,7 +252,29 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
                 )
             }
             composable<RecipesRoute> { RecipesScreen() }
-            composable<ShoppingRoute> { ShoppingScreen() }
+            composable<ShoppingRoute> {
+                ShoppingScreen(
+                    onLogPurchase = { navController.navigate(LogPurchaseRoute) },
+                    onOpenPurchase = { id -> navController.navigate(PurchaseDetailRoute(id.value)) },
+                )
+            }
+            composable<LogPurchaseRoute> {
+                LogPurchaseScreen(
+                    onBack = { navController.popBackStack<LogPurchaseRoute>(inclusive = true) },
+                    onSaved = { id ->
+                        navController.navigate(PurchaseDetailRoute(id.value)) {
+                            popUpTo<LogPurchaseRoute> { inclusive = true }
+                        }
+                    },
+                )
+            }
+            composable<PurchaseDetailRoute> { entry ->
+                val route = entry.toRoute<PurchaseDetailRoute>()
+                PurchaseDetailScreen(
+                    purchaseId = PurchaseId(route.purchaseId),
+                    onBack = { navController.popBackStack<PurchaseDetailRoute>(inclusive = true) },
+                )
+            }
         }
     }
 }

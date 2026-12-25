@@ -9,7 +9,9 @@ import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.Household
@@ -135,7 +137,17 @@ class InventoryViewModelsTest {
             return AppResult.Success(Unit)
         }
         override suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch> {
-            val b = StockBatch(BatchId("b1"), ingredientId, input.zone, input.qty, input.unit, input.expiryDate, input.unitCostMinor, input.barcodePhotoId, input.expiryPhotoId)
+            val b = StockBatch(
+                id = BatchId("b1"),
+                ingredientId = ingredientId,
+                zone = input.zone,
+                remainingQty = input.qty,
+                unit = input.unit,
+                expiryDate = input.expiryDate,
+                unitCostMinor = input.unitCostMinor,
+                barcodePhotoId = input.barcodePhotoId,
+                expiryPhotoId = input.expiryPhotoId,
+            )
             batchesFlow.value = batchesFlow.value + b
             return AppResult.Success(b)
         }
@@ -338,6 +350,7 @@ class InventoryViewModelsTest {
                     single<id.aktiadi.semi.core.domain.SessionManager> { InMemorySessionManager(UserId("u1"), HouseholdId("h1")) }
                     single<HouseholdRepository> { FakeHouseholdRepo() }
                     single<InventoryRepository> { FakeInventoryRepo() }
+                    single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<PhotoStorage> { FakePhotoStorage() }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { FakeErrors() }
@@ -351,5 +364,55 @@ class InventoryViewModelsTest {
         } finally {
             koinApp.close()
         }
+    }
+
+    @Test
+    fun ingredientDetailObservesPriceHistoryAndStores() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo()
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(
+            id = IngredientId("milk"),
+            name = "Milk",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.MILLILITER,
+            bestKnownStoreId = id.aktiadi.semi.core.model.StoreId("s1"),
+            bestKnownUnitPriceMinor = 185L,
+            latestUnitPriceMinor = 200L,
+        )
+        inventory.ingredientsFlow.value = listOf(milk)
+        val fakePurchases = object : id.aktiadi.semi.core.domain.PurchaseRepository by id.aktiadi.semi.core.domain.NoOpPurchaseRepository {
+            override fun observeStores(householdId: HouseholdId) =
+                MutableStateFlow(listOf(id.aktiadi.semi.core.model.Store(id.aktiadi.semi.core.model.StoreId("s1"), "Gyomu Super")))
+            override fun observePriceHistory(householdId: HouseholdId, ingredientId: IngredientId) =
+                MutableStateFlow(
+                    listOf(
+                        id.aktiadi.semi.core.model.PriceHistoryEntry(
+                            id = id.aktiadi.semi.core.model.PriceHistoryId("ph1"),
+                            ingredientId = milk.id,
+                            storeId = id.aktiadi.semi.core.model.StoreId("s1"),
+                            unitPriceMinor = 185L,
+                            packQty = 1.0,
+                            unit = UnitType.LITER,
+                            purchasedAtEpochMillis = 1_700_000_000_000L,
+                        ),
+                    ),
+                )
+        }
+
+        val vm = IngredientDetailViewModel(
+            sessionManager = session,
+            householdRepository = households,
+            inventoryRepository = inventory,
+            photoStorage = FakePhotoStorage(),
+            purchaseRepository = fakePurchases,
+            todayProvider = { today },
+        )
+        vm.onIntent(IngredientDetailIntent.Load(milk.id))
+        advanceUntilIdle()
+
+        assertEquals(1, vm.state.value.priceHistory.size)
+        assertEquals("Gyomu Super", vm.state.value.storesById[id.aktiadi.semi.core.model.StoreId("s1")]?.name)
     }
 }

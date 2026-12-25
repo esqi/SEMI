@@ -46,3 +46,7 @@ value class PhotoId(val value: String)
 @Serializable
 @JvmInline
 value class ShoppingItemId(val value: String)
+
+@Serializable
+@JvmInline
+value class PriceHistoryId(val value: String)
