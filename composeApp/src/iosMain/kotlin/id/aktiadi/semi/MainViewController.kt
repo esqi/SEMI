@@ -8,6 +8,7 @@ import platform.UIKit.UIViewController
 
 private var koinStarted = false
 
+@Suppress("FunctionNaming")
 fun MainViewController(): UIViewController = ComposeUIViewController {
     SemiApp()
 }

@@ -22,6 +22,9 @@ class SemiKmpLibraryConventionPlugin : Plugin<Project> {
 
         extensions.configure<KotlinMultiplatformExtension> {
             jvmToolchain(21)
+            compilerOptions {
+                freeCompilerArgs.add("-Xexpect-actual-classes")
+            }
 
             (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryExtension>("androidLibrary") {
                 namespace = derivedNamespace

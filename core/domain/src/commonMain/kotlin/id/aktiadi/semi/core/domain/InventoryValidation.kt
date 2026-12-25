@@ -141,4 +141,48 @@ object InventoryValidation {
         }
         return AppResult.Success(parsed)
     }
+
+    fun parseOptionalNutrition(
+        kcalText: String,
+        sugarText: String,
+        sodiumText: String,
+        fatText: String,
+        proteinText: String,
+        carbsText: String,
+    ): AppResult<NutritionMetrics?> {
+        val kcal = when (val r = parseOptionalPositiveDouble(kcalText, "kcal")) {
+            is AppResult.Success -> r.data
+            is AppResult.Failure -> return r
+        }
+        val sugar = when (val r = parseOptionalPositiveDouble(sugarText, "sugar")) {
+            is AppResult.Success -> r.data
+            is AppResult.Failure -> return r
+        }
+        val sodium = when (val r = parseOptionalPositiveDouble(sodiumText, "sodium")) {
+            is AppResult.Success -> r.data
+            is AppResult.Failure -> return r
+        }
+        val fat = when (val r = parseOptionalPositiveDouble(fatText, "fat")) {
+            is AppResult.Success -> r.data
+            is AppResult.Failure -> return r
+        }
+        val protein = when (val r = parseOptionalPositiveDouble(proteinText, "protein")) {
+            is AppResult.Success -> r.data
+            is AppResult.Failure -> return r
+        }
+        val carbs = when (val r = parseOptionalPositiveDouble(carbsText, "carbs")) {
+            is AppResult.Success -> r.data
+            is AppResult.Failure -> return r
+        }
+        val metrics = NutritionMetrics(
+            kcal = kcal,
+            sugarGrams = sugar,
+            sodiumMg = sodium,
+            fatGrams = fat,
+            proteinGrams = protein,
+            carbsGrams = carbs,
+        )
+        validateNutrition(metrics)?.let { return AppResult.Failure(it) }
+        return AppResult.Success(metrics.takeIf { it.hasAnyMetric })
+    }
 }

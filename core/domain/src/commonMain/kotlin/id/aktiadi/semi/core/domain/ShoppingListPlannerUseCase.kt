@@ -254,14 +254,14 @@ class ShoppingListPlannerUseCase {
             val ingMatchesFamily = ing != null && ing.baseUnit.family == baseUnit.family
             val pack = PackSizeCalculator.suggest(
                 deficitBaseQty = mergedDeficit,
-                usualPackQty = if (ingMatchesFamily) ing?.usualPackQty else null,
-                usualPackUnit = if (ingMatchesFamily) ing?.usualPackUnit else null,
+                usualPackQty = if (ingMatchesFamily) ing.usualPackQty else null,
+                usualPackUnit = if (ingMatchesFamily) ing.usualPackUnit else null,
                 fallbackBaseUnit = baseUnit,
             )
             val unitPrice = if (ingMatchesFamily) {
                 when (priceMode) {
-                    PriceMode.LOWEST -> ing?.bestKnownUnitPriceMinor ?: ing?.latestUnitPriceMinor
-                    PriceMode.RECENT -> ing?.latestUnitPriceMinor ?: ing?.bestKnownUnitPriceMinor
+                    PriceMode.LOWEST -> ing.bestKnownUnitPriceMinor ?: ing.latestUnitPriceMinor
+                    PriceMode.RECENT -> ing.latestUnitPriceMinor ?: ing.bestKnownUnitPriceMinor
                 }
             } else {
                 null

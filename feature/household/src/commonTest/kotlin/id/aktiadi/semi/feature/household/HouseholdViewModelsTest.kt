@@ -410,9 +410,9 @@ class HouseholdViewModelsTest {
         households.membersFlow.value = listOf(HouseholdMember(UserId("u1"), "Owner", MemberRole.OWNER))
         val today = kotlinx.datetime.LocalDate(2026, 12, 26)
         val inCycleMillis = kotlinx.datetime.LocalDate(2026, 12, 25)
-            .let { d -> (d.toEpochDays().toLong() * 86_400_000L) + 43_200_000L }
+            .let { d -> (d.toEpochDays() * 86_400_000L) + 43_200_000L }
         val prevCycleMillis = kotlinx.datetime.LocalDate(2026, 11, 24)
-            .let { d -> (d.toEpochDays().toLong() * 86_400_000L) + 43_200_000L }
+            .let { d -> (d.toEpochDays() * 86_400_000L) + 43_200_000L }
         val purchasesFlow = MutableStateFlow(
             listOf(
                 id.aktiadi.semi.core.model.Purchase(id.aktiadi.semi.core.model.PurchaseId("p1"), storeName = "Gyomu", purchasedAtEpochMillis = inCycleMillis, totalMinor = 3_200L, currencyCode = "JPY"),
