@@ -141,6 +141,7 @@ data class RecipeIngredient(
     val quantity: Double,
     val unit: UnitType,
     val isOptional: Boolean = false,
+    val ingredientName: String = "",
 )
 
 @Serializable
@@ -151,6 +152,8 @@ data class Recipe(
     val source: RecipeSource = RecipeSource.USER,
     val ingredients: List<RecipeIngredient> = emptyList(),
     val steps: List<String> = emptyList(),
+    val prepMinutes: Int? = null,
+    val cookMinutes: Int? = null,
 )
 
 @Serializable

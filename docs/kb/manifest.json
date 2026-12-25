@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "SEMI-10 & SEMI-11 implemented (purchase logger, receipt photos, price book), ready for SEMI-12",
+    "status": "SEMI-12 & SEMI-13 implemented (recipe catalog CRUD & local matcher), ready for SEMI-14",
     "platforms": [
       "android",
       "ios"
@@ -208,6 +208,7 @@
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirebaseTelemetry.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreRecipeRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePhotoStorage.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.kt",
         "core/data-firebase/src/androidMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.android.kt",
@@ -289,7 +290,9 @@
       "plugin": "semi.kmp.feature",
       "role": "Recipes tab, Ready/Almost-Ready matcher, Cook This FEFO flow, leftovers, and GGL nutrition estimates.",
       "keyFiles": [
-        "feature/recipes/src/commonMain/kotlin/id/aktiadi/semi/feature/recipes/RecipesScreen.kt"
+        "feature/recipes/src/commonMain/kotlin/id/aktiadi/semi/feature/recipes/RecipesScreen.kt",
+        "feature/recipes/src/commonMain/kotlin/id/aktiadi/semi/feature/recipes/RecipeDetailScreen.kt",
+        "feature/recipes/src/commonMain/kotlin/id/aktiadi/semi/feature/recipes/RecipeEditorScreen.kt"
       ],
       "allowedDependencies": [
         ":core:model",

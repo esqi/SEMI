@@ -9,6 +9,8 @@ import id.aktiadi.semi.core.model.RecipeIngredient
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StorageZone
+import id.aktiadi.semi.core.model.Store
+import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
 import kotlinx.datetime.LocalDate
@@ -118,5 +120,97 @@ class UseCasesTest {
         val plan = fefoUseCase(batches, deductBaseQty = 500.0)
         assertTrue(plan.needsReconciliation)
         assertEquals(250.0, plan.remainingShortfallBaseQty, absoluteTolerance = 1e-9)
+    }
+
+    @Test
+    fun ranksReadyExpiringFirstAndComputesDeficitEstimates() {
+        val today = LocalDate(2026, 12, 25)
+        val milkId = IngredientId("milk")
+        val eggId = IngredientId("egg")
+        val gyomu = Store(StoreId("s1"), "Gyomu Super")
+        val byId = mapOf(
+            milkId to Ingredient(
+                id = milkId,
+                name = "Milk",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.MILLILITER,
+                cachedTotalQty = 150.0,
+                nearestExpiry = LocalDate(2026, 12, 26),
+                bestKnownStoreId = gyomu.id,
+                bestKnownUnitPriceMinor = 200L,
+                usualPackQty = 1.0,
+                usualPackUnit = UnitType.LITER,
+            ),
+            eggId to Ingredient(
+                id = eggId,
+                name = "Egg",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.PIECE,
+                cachedTotalQty = 6.0,
+                nearestExpiry = LocalDate(2027, 1, 15),
+            ),
+        )
+        val freshReady = Recipe(RecipeId("r1"), "Boiled Eggs", 2, ingredients = listOf(RecipeIngredient(eggId, 2.0, UnitType.PIECE)))
+        val expiringReady = Recipe(RecipeId("r2"), "Egg Milk Toast", 1, ingredients = listOf(RecipeIngredient(eggId, 1.0, UnitType.PIECE), RecipeIngredient(milkId, 100.0, UnitType.MILLILITER)))
+        val almostReady = Recipe(RecipeId("r3"), "Milk Pudding", 2, ingredients = listOf(RecipeIngredient(milkId, 500.0, UnitType.MILLILITER, ingredientName = "Milk")))
+
+        val ranked = matchUseCase.rankMatches(
+            listOf(
+                matchUseCase(freshReady, byId, today),
+                matchUseCase(almostReady, byId, today),
+                matchUseCase(expiringReady, byId, today),
+            ),
+        )
+        assertEquals(listOf(RecipeId("r2"), RecipeId("r1"), RecipeId("r3")), ranked.map { it.recipe.id })
+        assertEquals(1, ranked.first().usesExpiringSoonCount)
+
+        // Deficit: 500 - 150 = 350 mL -> pack rounds up to 1 × 1 L (1000 mL) -> ¥200 at Gyomu Super
+        val estimates = matchUseCase.computeDeficitEstimates(ranked.last(), byId, mapOf(gyomu.id to gyomu))
+        assertEquals(1, estimates.size)
+        val est = estimates.first()
+        assertEquals(350.0, est.missingBaseQty, absoluteTolerance = 1e-9)
+        assertEquals(200L, est.estimatedCostMinor)
+        assertEquals("Gyomu Super", est.suggestedStoreName)
+
+        // Scaling 2x: 1000 - 150 = 850 mL missing
+        val scaled = matchUseCase(almostReady, byId, today, servingMultiplier = 2.0)
+        assertEquals(850.0, scaled.missingDeficits[milkId]!!, absoluteTolerance = 1e-9)
+    }
+
+    @Test
+    fun deduplicatesIssueCountAndGuardsMixedFamilyLevelStaples() {
+        val flourId = IngredientId("flour")
+        val saltId = IngredientId("salt")
+        val byId = mapOf(
+            flourId to Ingredient(flourId, "Flour", StorageZone.PANTRY, TrackingMode.EXACT, UnitType.GRAM, cachedTotalQty = 50.0),
+            saltId to Ingredient(
+                id = saltId,
+                name = "Salt",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.LEVEL,
+                baseUnit = UnitType.GRAM,
+                stapleLevel = StapleLevel.OUT,
+                bestKnownUnitPriceMinor = 300L,
+            ),
+        )
+        val recipe = Recipe(
+            id = RecipeId("mixed"),
+            title = "Mixed Units",
+            servings = 1,
+            ingredients = listOf(
+                RecipeIngredient(flourId, 100.0, UnitType.GRAM),
+                RecipeIngredient(flourId, 1.0, UnitType.CUP),
+                RecipeIngredient(saltId, 1.0, UnitType.TEASPOON),
+            ),
+        )
+        val result = matchUseCase(recipe, byId)
+        // flour is in BOTH missingDeficits and incompatibleIngredients, so issueCount must be 2 (not 3).
+        assertEquals(2, result.issueCount)
+        // salt is LEVEL with baseUnit=GRAM but requested in TEASPOON (VOLUME), so no mismatched price estimate.
+        val estimates = matchUseCase.computeDeficitEstimates(result, byId)
+        val saltEst = estimates.first { it.ingredientId == saltId }
+        assertEquals(null, saltEst.estimatedCostMinor)
     }
 }

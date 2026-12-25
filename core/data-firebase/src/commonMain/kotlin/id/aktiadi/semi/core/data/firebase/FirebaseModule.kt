@@ -12,6 +12,7 @@ import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import org.koin.dsl.module
 
@@ -43,4 +44,5 @@ val firebaseModule = module {
     single<PhotoStorage> { FirestorePhotoStorage(get(), get()) }
     single<InventoryRepository> { FirestoreInventoryRepository(get(), get(), get(), get()) }
     single<PurchaseRepository> { FirestorePurchaseRepository(get(), get(), get()) }
+    single<RecipeRepository> { FirestoreRecipeRepository(get(), get()) }
 }

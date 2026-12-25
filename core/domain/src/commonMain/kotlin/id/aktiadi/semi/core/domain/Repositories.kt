@@ -215,8 +215,18 @@ object NoOpPurchaseRepository : PurchaseRepository {
 
 interface RecipeRepository {
     fun observeRecipes(householdId: HouseholdId): Flow<List<Recipe>>
-    suspend fun upsertRecipe(householdId: HouseholdId, recipe: Recipe): AppResult<Unit>
+    fun observeRecipe(householdId: HouseholdId, recipeId: RecipeId): Flow<Recipe?>
+    suspend fun upsertRecipe(householdId: HouseholdId, recipe: Recipe): AppResult<Recipe>
     suspend fun deleteRecipe(householdId: HouseholdId, recipeId: RecipeId): AppResult<Unit>
+}
+
+object NoOpRecipeRepository : RecipeRepository {
+    override fun observeRecipes(householdId: HouseholdId): Flow<List<Recipe>> = flowOf(emptyList())
+    override fun observeRecipe(householdId: HouseholdId, recipeId: RecipeId): Flow<Recipe?> = flowOf(null)
+    override suspend fun upsertRecipe(householdId: HouseholdId, recipe: Recipe): AppResult<Recipe> =
+        AppResult.Failure(AppError.Unknown("RecipeRepository not configured"))
+    override suspend fun deleteRecipe(householdId: HouseholdId, recipeId: RecipeId): AppResult<Unit> =
+        AppResult.Success(Unit)
 }
 
 interface PreparedMealRepository {
