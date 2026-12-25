@@ -31,13 +31,19 @@ kover {
                     "androidx.compose.runtime.Composable",
                     "androidx.compose.ui.tooling.preview.Preview",
                 )
-                // Exclude Compose/Kotlin generated classes and resources.
+                // Exclude Compose/Kotlin generated classes, synthetic Compose UI *ScreenKt lambda hosts, and resources.
                 classes(
                     "*ComposableSingletons*",
                     "*BuildConfig*",
                     "*.Res",
                     "*.Res\$*",
                     "*\$\$serializer",
+                    "id.aktiadi.semi.feature.*.*ScreenKt",
+                    "id.aktiadi.semi.feature.*.*ScreenKt\$*",
+                    "id.aktiadi.semi.AppKt",
+                    "id.aktiadi.semi.AppKt\$*",
+                    "id.aktiadi.semi.core.ui.components.CommonComponentsKt",
+                    "id.aktiadi.semi.core.ui.components.CommonComponentsKt\$*",
                 )
                 // Exclude Firebase SDK wrappers (require live Firebase/emulator), generated resources, and platform UI bridges/theme tokens.
                 packages(
@@ -50,7 +56,7 @@ kover {
         }
         verify {
             rule("Minimum line coverage baseline") {
-                minBound(62)
+                minBound(86)
             }
         }
     }

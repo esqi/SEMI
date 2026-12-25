@@ -82,6 +82,9 @@ class HouseholdViewModelsTest {
         var lastInviteRole: MemberRole? = null
         var observeInvitesCallCount: Int = 0
         var lastCreatedBudgetMinor: Long? = null
+        var lastRemovedMemberId: UserId? = null
+        var lastTransferredOwnerId: UserId? = null
+        var leftHouseholdId: HouseholdId? = null
 
         override fun observeHouseholds(userId: UserId): Flow<List<Household>> = householdsFlow
         override fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>> = membersFlow
@@ -127,9 +130,25 @@ class HouseholdViewModelsTest {
             return AppResult.Success(HouseholdId("h-joined"))
         }
 
-        override suspend fun removeMember(householdId: HouseholdId, memberUserId: UserId): AppResult<Unit> = AppResult.Success(Unit)
-        override suspend fun leaveHousehold(householdId: HouseholdId): AppResult<Unit> = AppResult.Success(Unit)
-        override suspend fun transferOwnership(householdId: HouseholdId, newOwnerId: UserId): AppResult<Unit> = AppResult.Success(Unit)
+        override suspend fun removeMember(householdId: HouseholdId, memberUserId: UserId): AppResult<Unit> {
+            lastRemovedMemberId = memberUserId
+            return AppResult.Success(Unit)
+        }
+        override suspend fun leaveHousehold(householdId: HouseholdId): AppResult<Unit> {
+            leftHouseholdId = householdId
+            return AppResult.Success(Unit)
+        }
+        override suspend fun transferOwnership(householdId: HouseholdId, newOwnerId: UserId): AppResult<Unit> {
+            lastTransferredOwnerId = newOwnerId
+            membersFlow.value = membersFlow.value.map {
+                when (it.userId) {
+                    newOwnerId -> it.copy(role = MemberRole.OWNER)
+                    UserId("u1") -> it.copy(role = MemberRole.MEMBER)
+                    else -> it
+                }
+            }
+            return AppResult.Success(Unit)
+        }
         override suspend fun deleteHousehold(householdId: HouseholdId): AppResult<Unit> = AppResult.Success(Unit)
     }
 
@@ -475,5 +494,75 @@ class HouseholdViewModelsTest {
         vm.onIntent(HomeIntent.DiscardLeftover(meal.id))
         advanceUntilIdle()
         assertEquals(meal.id, discardedId)
+    }
+
+    @Test
+    fun manageHomeAndHomeViewModelsCoverSettingsInvitesMembersAndValidation() = runTest(testDispatcher) {
+        val auth = FakeAuthRepo()
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        val analytics = FakeAnalyticsTracker()
+        val errors = FakeErrorReporter()
+        households.householdsFlow.value = listOf(
+            Household(HouseholdId("h1"), "Kitchen", "JPY", monthlyGroceryBudgetMinor = 50_000L, budgetCycleStartDay = 1, memberIds = listOf("u1", "u2")),
+        )
+        households.membersFlow.value = listOf(
+            HouseholdMember(UserId("u1"), "Owner", MemberRole.OWNER),
+            HouseholdMember(UserId("u2"), "Partner", MemberRole.MEMBER),
+        )
+
+        val manageVm = ManageHomeViewModel(auth, households, session, analytics, errors)
+        advanceUntilIdle()
+
+        // Invalid settings: blank name, bad cycle day
+        manageVm.onIntent(ManageHomeIntent.NameChanged(""))
+        manageVm.onIntent(ManageHomeIntent.SaveSettings)
+        assertNotNull(manageVm.state.value.errorMessage)
+
+        manageVm.onIntent(ManageHomeIntent.NameChanged("Updated Kitchen")) // clears errorMessage
+        assertEquals(null, manageVm.state.value.errorMessage)
+        manageVm.onIntent(ManageHomeIntent.CycleDayChanged("99"))
+        manageVm.onIntent(ManageHomeIntent.SaveSettings)
+        assertNotNull(manageVm.state.value.errorMessage)
+
+        manageVm.onIntent(ManageHomeIntent.CycleDayChanged("25")) // clears errorMessage
+        assertEquals(null, manageVm.state.value.errorMessage)
+        manageVm.onIntent(ManageHomeIntent.CurrencyChanged("USD"))
+        manageVm.onIntent(ManageHomeIntent.MonthlyBudgetChanged("600"))
+        manageVm.onIntent(ManageHomeIntent.SaveSettings)
+        advanceUntilIdle()
+        assertEquals("Settings saved.", manageVm.state.value.message)
+
+        // Invites & member actions
+        manageVm.onIntent(ManageHomeIntent.InviteRoleChanged(MemberRole.VIEWER))
+        manageVm.onIntent(ManageHomeIntent.CreateInvite)
+        advanceUntilIdle()
+        assertEquals(MemberRole.VIEWER, households.lastInviteRole)
+
+        manageVm.onIntent(ManageHomeIntent.RevokeInvite("K7P9M2"))
+        advanceUntilIdle()
+        assertTrue(households.invitesFlow.value.isEmpty())
+
+        manageVm.onIntent(ManageHomeIntent.RemoveMember(UserId("u2")))
+        advanceUntilIdle()
+        assertEquals(UserId("u2"), households.lastRemovedMemberId)
+        manageVm.onIntent(ManageHomeIntent.TransferOwnership(UserId("u2")))
+        advanceUntilIdle()
+        assertEquals(UserId("u2"), households.lastTransferredOwnerId)
+        manageVm.onIntent(ManageHomeIntent.LeaveHome)
+        advanceUntilIdle()
+        assertEquals(HouseholdId("h1"), households.leftHouseholdId)
+
+        // HomeViewModel validation errors
+        val homeVm = HomeViewModel(session, households, analytics, errors)
+        advanceUntilIdle()
+        homeVm.onIntent(HomeIntent.CreateHousehold("", "JPY"))
+        assertNotNull(homeVm.state.value.errorMessage)
+        homeVm.onIntent(HomeIntent.ClearError)
+        assertEquals(null, homeVm.state.value.errorMessage)
+        homeVm.onIntent(HomeIntent.JoinByCode("1"))
+        assertNotNull(homeVm.state.value.errorMessage)
+        homeVm.onIntent(HomeIntent.Refresh)
+        assertEquals("Kitchen", homeVm.state.value.householdName)
     }
 }

@@ -105,7 +105,12 @@ class InventoryViewModelsTest {
         var lastReconciled: Double? = null
         var deletedIngredientId: IngredientId? = null
         var lastLevel: StapleLevel? = null
+        var lastUpdatedIngredient: UpdateIngredientInput? = null
+        var lastUpdatedBatch: Pair<BatchId, BatchInput>? = null
+        var lastDeletedBatchId: BatchId? = null
         var failCreate: AppError? = null
+        var failBatch: AppError? = null
+        var failUpdate: AppError? = null
 
         override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
         override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> = batchesFlow
@@ -126,7 +131,11 @@ class InventoryViewModelsTest {
             ingredientsFlow.value = ingredientsFlow.value + ing
             return AppResult.Success(ing)
         }
-        override suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput) = AppResult.Success(Unit)
+        override suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput): AppResult<Unit> {
+            failUpdate?.let { return AppResult.Failure(it) }
+            lastUpdatedIngredient = input
+            return AppResult.Success(Unit)
+        }
         override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> {
             lastLevel = level
             ingredientsFlow.value = ingredientsFlow.value.map { if (it.id == ingredientId) it.copy(stapleLevel = level) else it }
@@ -137,6 +146,7 @@ class InventoryViewModelsTest {
             return AppResult.Success(Unit)
         }
         override suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch> {
+            failBatch?.let { return AppResult.Failure(it) }
             val b = StockBatch(
                 id = BatchId("b1"),
                 ingredientId = ingredientId,
@@ -151,7 +161,11 @@ class InventoryViewModelsTest {
             batchesFlow.value = batchesFlow.value + b
             return AppResult.Success(b)
         }
-        override suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput) = AppResult.Success(Unit)
+        override suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput): AppResult<Unit> {
+            failBatch?.let { return AppResult.Failure(it) }
+            lastUpdatedBatch = batchId to input
+            return AppResult.Success(Unit)
+        }
         override suspend fun adjustStock(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId?, signedDeltaQty: Double, unit: UnitType, eventType: StockEventType, note: String?): AppResult<Unit> {
             lastAdjust = Triple(signedDeltaQty, unit, eventType)
             return AppResult.Success(Unit)
@@ -160,7 +174,10 @@ class InventoryViewModelsTest {
             lastReconciled = confirmedTotalBaseQty
             return AppResult.Success(Unit)
         }
-        override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId) = AppResult.Success(Unit)
+        override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit> {
+            lastDeletedBatchId = batchId
+            return AppResult.Success(Unit)
+        }
         override suspend fun cookRecipe(householdId: HouseholdId, input: id.aktiadi.semi.core.domain.CookRecipeInput) =
             AppResult.Success(id.aktiadi.semi.core.domain.CookRecipeResult(input.servings, 0L, 0L))
     }
@@ -428,5 +445,167 @@ class InventoryViewModelsTest {
 
         val invalid = parseOptionalNutrition("-5", "", "", "", "", "")
         assertTrue(invalid is AppResult.Failure)
+    }
+
+    @Test
+    fun ingredientDetailSavesUpdatesAndRollsBackBatchPhotosAndValidatesInputs() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.OWNER)
+        val inventory = FakeInventoryRepo()
+        val photos = FakePhotoStorage()
+        val analytics = FakeAnalytics()
+        val errors = FakeErrors()
+        val milk = Ingredient(IngredientId("milk"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 500.0)
+        inventory.ingredientsFlow.value = listOf(milk)
+        val existingBatch = StockBatch(BatchId("b-existing"), milk.id, StorageZone.FRIDGE, 500.0, UnitType.MILLILITER)
+        inventory.batchesFlow.value = listOf(existingBatch)
+
+        val vm = IngredientDetailViewModel(session, households, inventory, photos, analytics, errors) { today }
+        vm.onIntent(IngredientDetailIntent.Load(milk.id))
+        advanceUntilIdle()
+
+        // Invalid batch qty & date format
+        vm.onIntent(IngredientDetailIntent.SaveBatch(null, StorageZone.FRIDGE, "0", UnitType.MILLILITER, "", "", null, null, null, null))
+        assertNotNull(vm.state.value.errorMessage)
+        vm.onIntent(IngredientDetailIntent.ClearMessages)
+        vm.onIntent(IngredientDetailIntent.SaveBatch(null, StorageZone.FRIDGE, "500", UnitType.MILLILITER, "2026/12/30", "", null, null, null, null))
+        assertNotNull(vm.state.value.errorMessage)
+        vm.onIntent(IngredientDetailIntent.ClearMessages)
+
+        // Create new batch with both barcode + expiry photos
+        vm.onIntent(
+            IngredientDetailIntent.SaveBatch(
+                editingBatch = null,
+                zone = StorageZone.FRIDGE,
+                qtyText = "1",
+                unit = UnitType.LITER,
+                expiryText = "2026-12-31",
+                unitCostText = "250",
+                keepBarcodePhotoId = null,
+                keepExpiryPhotoId = null,
+                newBarcodeBytes = byteArrayOf(1, 2),
+                newExpiryBytes = byteArrayOf(3, 4),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(2, photos.savedCount)
+        assertTrue(analytics.events.any { it.first == "batch_added" })
+
+        // Update existing batch
+        vm.onIntent(
+            IngredientDetailIntent.SaveBatch(
+                editingBatch = existingBatch,
+                zone = StorageZone.FREEZER,
+                qtyText = "250",
+                unit = UnitType.MILLILITER,
+                expiryText = "2027-01-10",
+                unitCostText = "120",
+                keepBarcodePhotoId = null,
+                keepExpiryPhotoId = null,
+                newBarcodeBytes = null,
+                newExpiryBytes = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(existingBatch.id, inventory.lastUpdatedBatch?.first)
+        assertTrue(analytics.events.any { it.first == "batch_edited" })
+
+        // Failure rolls back newly uploaded photos
+        inventory.failBatch = AppError.OfflineRequired("Offline")
+        vm.onIntent(
+            IngredientDetailIntent.SaveBatch(
+                editingBatch = null,
+                zone = StorageZone.FRIDGE,
+                qtyText = "500",
+                unit = UnitType.MILLILITER,
+                expiryText = "",
+                unitCostText = "",
+                keepBarcodePhotoId = null,
+                keepExpiryPhotoId = null,
+                newBarcodeBytes = byteArrayOf(9, 9),
+                newExpiryBytes = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf(PhotoId("photo-3")), photos.deletedIds)
+        inventory.failBatch = null
+
+        // Update ingredient validation & valid save with nutrition
+        vm.onIntent(IngredientDetailIntent.UpdateIngredient("", StorageZone.FRIDGE, "", "", UnitType.LITER))
+        assertNotNull(vm.state.value.errorMessage)
+        vm.onIntent(IngredientDetailIntent.UpdateIngredient("Whole Milk", StorageZone.FRIDGE, "200", "1", UnitType.LITER, kcalText = "61", sugarText = "4.8"))
+        advanceUntilIdle()
+        assertEquals("Whole Milk", inventory.lastUpdatedIngredient?.name)
+        assertEquals(61.0, inventory.lastUpdatedIngredient?.nutritionPer100Unit?.kcal)
+
+        // SetStapleLevel, DeleteBatch, PhotoViewed
+        vm.onIntent(IngredientDetailIntent.SetStapleLevel(StapleLevel.LOW))
+        advanceUntilIdle()
+        assertEquals(StapleLevel.LOW, inventory.lastLevel)
+        vm.onIntent(IngredientDetailIntent.DeleteBatch(existingBatch.id))
+        advanceUntilIdle()
+        assertEquals(existingBatch.id, inventory.lastDeletedBatchId)
+        vm.onIntent(IngredientDetailIntent.PhotoViewed("barcode"))
+        assertTrue(analytics.events.any { it.first == "photo_viewed" })
+    }
+
+    @Test
+    fun fridgeViewModelFiltersByZoneAndSearchAndHandlesCreateFailure() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo().apply {
+            ingredientsFlow.value = listOf(
+                Ingredient(IngredientId("i1"), "Butter", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.GRAM, cachedTotalQty = 200.0),
+                Ingredient(IngredientId("i2"), "Pasta", StorageZone.PANTRY, TrackingMode.EXACT, UnitType.GRAM, cachedTotalQty = 500.0),
+            )
+            failCreate = AppError.OfflineRequired("Offline")
+        }
+        val vm = FridgeViewModel(session, FakeHouseholdRepo(MemberRole.OWNER), inventory, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(FridgeIntent.SelectZone(StorageZone.PANTRY))
+        assertEquals(listOf("i2"), vm.state.value.visibleIngredients.map { it.id.value })
+        vm.onIntent(FridgeIntent.SelectZone(null))
+        vm.onIntent(FridgeIntent.SearchChanged("butt"))
+        assertEquals(listOf("i1"), vm.state.value.visibleIngredients.map { it.id.value })
+
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.GRAM,
+                hasInitialBatch = false,
+                initialQtyText = "",
+                initialUnit = UnitType.GRAM,
+                initialExpiryText = "",
+            ),
+        )
+        assertNotNull(vm.state.value.errorMessage)
+        vm.onIntent(FridgeIntent.ClearError)
+        assertEquals(null, vm.state.value.errorMessage)
+
+        // Valid CreateIngredient triggers repository failure path
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "Cheese",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.GRAM,
+                hasInitialBatch = false,
+                initialQtyText = "",
+                initialUnit = UnitType.GRAM,
+                initialExpiryText = "",
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals("Offline", vm.state.value.errorMessage)
     }
 }

@@ -187,8 +187,8 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 
 ### Code Coverage (Kotlinx Kover `0.9.11`)
 - Configured across all 9 KMP modules via `SemiKmpLibraryConventionPlugin` and aggregated in root [`build.gradle.kts`](../build.gradle.kts).
-- **Exclusions:** `@Composable` and `@Preview` functions, generated Compose/Kotlin classes (`*ComposableSingletons*`, `*BuildConfig*`, `*.Res`, `*.Res$*`, `*$$serializer`, `semi.*.generated.resources`), Firebase SDK wrappers (`id.aktiadi.semi.core.data.firebase`), platform UI bridges (`id.aktiadi.semi.core.ui.platform`), and theme tokens (`id.aktiadi.semi.core.ui.theme`).
-- **Enforced baseline:** `koverVerify` enforces a minimum **`62%`** overall line-coverage threshold (measured baseline ~`64.7%` across non-UI business logic & ViewModels; raise this floor as test coverage grows).
+- **Exclusions:** `@Composable` and `@Preview` functions, generated Compose/Kotlin classes (`*ComposableSingletons*`, `*BuildConfig*`, `*.Res`, `*.Res$*`, `*$$serializer`, `semi.*.generated.resources`), synthetic Compose UI lambda host files (`id.aktiadi.semi.feature.*.*ScreenKt*`, `id.aktiadi.semi.AppKt*`, `id.aktiadi.semi.core.ui.components.CommonComponentsKt*`, which also sweeps in a few small top-level helpers like `parseOptionalNutrition` and `truncateUtf8`), Firebase SDK wrappers (`id.aktiadi.semi.core.data.firebase`), platform UI bridges (`id.aktiadi.semi.core.ui.platform`), and theme tokens (`id.aktiadi.semi.core.ui.theme`).
+- **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.5%`** line / **`53.2%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model`; raise this floor as test coverage grows).
 - **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
 
 ### CI & Distribution Pipelines
