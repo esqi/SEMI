@@ -1,11 +1,17 @@
 # SEMI — Our Home Kitchen, Recipe & Budget App
 
+[![CI](https://github.com/esqi/SEMI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/esqi/SEMI/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Coverage](https://img.shields.io/badge/coverage-88.7%25%20line%20%28gate%2086%25%29-brightgreen)
+
 **SEMI** (*Stock, Expenses, Menu & Inventory*) is a shared Android & iOS app built with **Kotlin Multiplatform**, **Compose Multiplatform**, and **Firebase (Spark Free Plan)** to make everyday kitchen management effortless:
 
-- **Know what's in the fridge & pantry** (including expiry dates, batch tracking, and low-stock alerts).
-- **See what you can cook right now**—or what's just 1–3 ingredients away, with leftover suggestions and safe storage guidance.
-- **Shop smarter** with an automatic shopping list showing estimated prices, suggested stores, smart pack-size rounding, and a trip budget meter.
-- **Keep everyone in sync** so both partners see the same fridge, recipes, and grocery list in real time.
+### Phase 1 MVP (Complete)
+- **Household & Auth:** Firebase Auth (email/password + Google Sign-In), multi-household switcher, role boundaries (`OWNER`/`MEMBER`/`VIEWER`), 6-char invites & deep links.
+- **Fridge & Pantry Inventory:** Ingredient catalog, storage zones (`FRIDGE`/`FREEZER`/`PANTRY`), `StockBatch` expiry tracking, quick `+/-`, waste logging, reconciliation, and compressed `<= 150 KB` batch photos.
+- **Purchase Logger & Price Book:** Fast receipt logging, inline store/ingredient creation, combined or split packs, up to 5 receipt photos, self-learning Price Book, and live Home cycle spend.
+- **Recipes, Leftovers & Nutrition:** Recipe CRUD, live Ready/Almost-Ready expiring-first matcher, *Cook This* FEFO deduction, *PreparedMeal* leftovers with food safety guidelines, and optional Kemenkes RI G4-G1-L5 / WHO GGL nutrition badges.
+- **Rolling Shopping List & Budgets:** Auto-sync low stock & recipe deficits, smart pack-size round-up, `Lowest Price`/`Most Recent` estimates, `By Store`/`By Category` grouping, Home monthly budget progress bar, Trip Budget Cap + *Fit to Budget* deferral preview, and *Complete Shopping Trip*.
 
 ---
 
@@ -55,10 +61,11 @@ SEMI/
    ```bash
    npx -y firebase-tools@latest emulators:start --only auth,firestore
    ```
-4. **Run tests & verify builds:**
+4. **Run tests, coverage gate & verify builds:**
    ```bash
-   ./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
+   ./gradlew testAndroidHostTest koverXmlReport koverHtmlReport koverVerify :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
    ```
+   Coverage HTML report: `build/reports/kover/html/index.html` (enforced baseline: **`86%`** line coverage across non-UI business logic & ViewModels; currently **`88.7%`**).
 5. **Deploy Firestore rules and indexes:**
    ```bash
    npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive
