@@ -237,7 +237,7 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
             composable<HomeRoute> {
                 HomeScreen(
                     onOpenManageHome = { navController.navigate(ManageHomeRoute) },
-                    onLogPurchase = { navController.navigate(LogPurchaseRoute) },
+                    onLogPurchase = { navController.navigate(LogPurchaseRoute(fromShoppingTrip = false)) },
                     onOpenPurchase = { id -> navController.navigate(PurchaseDetailRoute(id.value)) },
                 )
             }
@@ -286,12 +286,15 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
             }
             composable<ShoppingRoute> {
                 ShoppingScreen(
-                    onLogPurchase = { navController.navigate(LogPurchaseRoute) },
+                    onLogPurchase = { navController.navigate(LogPurchaseRoute(fromShoppingTrip = false)) },
+                    onCompleteTrip = { navController.navigate(LogPurchaseRoute(fromShoppingTrip = true)) },
                     onOpenPurchase = { id -> navController.navigate(PurchaseDetailRoute(id.value)) },
                 )
             }
-            composable<LogPurchaseRoute> {
+            composable<LogPurchaseRoute> { entry ->
+                val route = entry.toRoute<LogPurchaseRoute>()
                 LogPurchaseScreen(
+                    fromShoppingTrip = route.fromShoppingTrip,
                     onBack = { navController.popBackStack<LogPurchaseRoute>(inclusive = true) },
                     onSaved = { id ->
                         navController.navigate(PurchaseDetailRoute(id.value)) {

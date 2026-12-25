@@ -75,10 +75,13 @@ import id.aktiadi.semi.core.domain.LogPurchaseInput
 import id.aktiadi.semi.core.domain.LogPurchaseLineInput
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.NoOpShoppingListRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
+import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.HouseholdId
@@ -91,6 +94,8 @@ import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.QuantityFormatter
+import id.aktiadi.semi.core.model.ShoppingItemId
+import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
@@ -109,6 +114,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -124,7 +130,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 @Serializable
-data object LogPurchaseRoute
+data class LogPurchaseRoute(val fromShoppingTrip: Boolean = false)
 
 data class DraftReceiptPhoto(
     val localId: Int,
@@ -142,7 +148,9 @@ data class LogPurchaseState(
     val purchaseDateText: String = todayLocalDate().toString(),
     val draftLines: List<LogPurchaseLineInput> = emptyList(),
     val draftPhotos: List<DraftReceiptPhoto> = emptyList(),
+    val completedShoppingItemIds: List<ShoppingItemId> = emptyList(),
     val isBusy: Boolean = false,
+    val infoMessage: String? = null,
     val errorMessage: String? = null,
 ) {
     val totalMinor: Long
@@ -167,12 +175,15 @@ sealed interface LogPurchaseIntent {
     data class AddReceiptPhoto(val bytes: ByteArray) : LogPurchaseIntent
     data class RemoveReceiptPhoto(val localId: Int) : LogPurchaseIntent
     data class PhotoPickerError(val message: String) : LogPurchaseIntent
+    data object LoadFromShoppingTrip : LogPurchaseIntent
+    data object ClearCheckedShoppingItemsOnly : LogPurchaseIntent
     data object SavePurchase : LogPurchaseIntent
     data object ClearError : LogPurchaseIntent
 }
 
 sealed interface LogPurchaseEffect {
-    data class PurchaseSaved(val purchaseId: PurchaseId) : LogPurchaseEffect
+    data class PurchaseSaved(val purchaseId: PurchaseId, val shoppingClearWarning: String? = null) : LogPurchaseEffect
+    data object ShoppingItemsCleared : LogPurchaseEffect
     data class StoreCreated(val store: Store) : LogPurchaseEffect
     data class IngredientCreated(val ingredient: Ingredient) : LogPurchaseEffect
 }
@@ -186,11 +197,14 @@ class LogPurchaseViewModel(
     private val photoStorage: PhotoStorage,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
+    private val shoppingListRepository: ShoppingListRepository = NoOpShoppingListRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<LogPurchaseState, LogPurchaseIntent, LogPurchaseEffect>(
     LogPurchaseState(purchaseDateText = todayProvider().toString()),
 ) {
     private var nextPhotoLocalId = 1
+    private var loadedTripHouseholdId: HouseholdId? = null
+    private var loadingTripHouseholdId: HouseholdId? = null
 
     init {
         viewModelScope.launch {
@@ -252,6 +266,10 @@ class LogPurchaseViewModel(
                     } else {
                         state.selectedStore?.let { sel -> ctx.stores.firstOrNull { it.id == sel.id } }
                     }
+                    if (householdSwitched) {
+                        loadedTripHouseholdId = null
+                        loadingTripHouseholdId = null
+                    }
                     state.copy(
                         activeHouseholdId = ctx.householdId,
                         currencyCode = ctx.currencyCode,
@@ -262,6 +280,9 @@ class LogPurchaseViewModel(
                         customStoreName = if (householdSwitched) "" else state.customStoreName,
                         draftLines = if (householdSwitched) emptyList() else state.draftLines,
                         draftPhotos = if (householdSwitched) emptyList() else state.draftPhotos,
+                        completedShoppingItemIds = if (householdSwitched) emptyList() else state.completedShoppingItemIds,
+                        infoMessage = if (householdSwitched) null else state.infoMessage,
+                        errorMessage = if (householdSwitched) null else state.errorMessage,
                     )
                 }
             }
@@ -318,8 +339,132 @@ class LogPurchaseViewModel(
         when (intent) {
             is LogPurchaseIntent.CreateStoreInline -> createStoreInline(intent.name, intent.address)
             is LogPurchaseIntent.CreateIngredientInline -> createIngredientInline(intent)
+            LogPurchaseIntent.LoadFromShoppingTrip -> loadFromShoppingTrip()
+            LogPurchaseIntent.ClearCheckedShoppingItemsOnly -> clearCheckedShoppingItemsOnly()
             LogPurchaseIntent.SavePurchase -> savePurchase()
             else -> Unit
+        }
+    }
+
+    private fun loadFromShoppingTrip() {
+        viewModelScope.launch {
+            val hid = state.value.activeHouseholdId ?: sessionManager.activeHouseholdId.first { it != null } ?: return@launch
+            if (loadedTripHouseholdId == hid || loadingTripHouseholdId == hid) return@launch
+            loadingTripHouseholdId = hid
+            val items = when (val itemsRes = shoppingListRepository.getItemsOnce(hid)) {
+                is AppResult.Success -> itemsRes.data
+                is AppResult.Failure -> {
+                    if (loadingTripHouseholdId == hid) loadingTripHouseholdId = null
+                    errorReporter.reportIfUnexpected(itemsRes.error, "log_purchase_load_trip_items")
+                    if (state.value.activeHouseholdId == hid) {
+                        updateState { it.copy(errorMessage = itemsRes.error.message) }
+                    }
+                    return@launch
+                }
+            }
+            val config = when (val cfgRes = shoppingListRepository.getConfigOnce(hid)) {
+                is AppResult.Success -> cfgRes.data
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(cfgRes.error, "log_purchase_load_trip_config")
+                    ShoppingListConfig()
+                }
+            }
+            val checked = items.filter { it.checked }
+            val ingList = try {
+                inventoryRepository.observeIngredients(hid).first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (state.value.activeHouseholdId == hid) state.value.ingredients else emptyList()
+            }
+            val storeList = try {
+                purchaseRepository.observeStores(hid).first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (state.value.activeHouseholdId == hid) state.value.stores else emptyList()
+            }
+            // Drop stale async load if the user switched households while awaiting.
+            if (state.value.activeHouseholdId != hid) {
+                if (loadingTripHouseholdId == hid) loadingTripHouseholdId = null
+                return@launch
+            }
+            loadedTripHouseholdId = hid
+            loadingTripHouseholdId = null
+            if (checked.isEmpty()) return@launch
+
+            val ingById = ingList.associateBy { it.id }
+            val storeById = storeList.associateBy { it.id }
+            val resolved = ShoppingListPlannerUseCase().resolveItems(checked, ingById, storeById, config.priceMode)
+
+            val lines = resolved.mapNotNull { entry ->
+                val item = entry.item
+                val ingId = item.ingredientId ?: return@mapNotNull null
+                val ing = ingById[ingId]
+                val unit = item.unit ?: ing?.baseUnit ?: return@mapNotNull null
+                LogPurchaseLineInput(
+                    ingredientId = ingId,
+                    ingredientName = ing?.name ?: item.label,
+                    totalPriceMinor = entry.resolvedEstCostMinor ?: 0L,
+                    packQty = item.suggestedPackQty ?: 1.0,
+                    unit = unit,
+                    packCount = (item.suggestedPackCount ?: 1).coerceIn(1, PurchaseValidation.MAX_PACK_COUNT),
+                    splitBatches = false,
+                    zone = ing?.defaultZone,
+                )
+            }
+            val distinctStoreIds = resolved.mapNotNull { it.resolvedStoreId }.distinct()
+            val sharedStore = if (distinctStoreIds.size == 1) storeById[distinctStoreIds.first()] else null
+            val skippedCount = checked.size - lines.size
+            val infoMsg = if (skippedCount > 0) {
+                if (lines.isEmpty()) {
+                    "$skippedCount checked item(s) aren't linked to fridge ingredients. Add an item below to log a purchase, or clear them from your shopping list."
+                } else {
+                    "$skippedCount unlinked/incompatible checked item(s) skipped from stock lines; they will still be cleared when you save."
+                }
+            } else {
+                null
+            }
+            updateState { s ->
+                s.copy(
+                    draftLines = if (s.draftLines.isEmpty()) lines else s.draftLines,
+                    completedShoppingItemIds = checked.map { it.id },
+                    selectedStore = s.selectedStore ?: sharedStore,
+                    customStoreName = s.customStoreName.ifBlank { sharedStore?.name.orEmpty() },
+                    infoMessage = infoMsg,
+                )
+            }
+        }
+    }
+
+    private fun clearCheckedShoppingItemsOnly() {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val ids = current.completedShoppingItemIds
+        if (!current.canEdit || current.isBusy || ids.isEmpty()) return
+
+        updateState { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val del = shoppingListRepository.deleteItems(hid, ids)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent(
+                        "shopping_trip_completed",
+                        mapOf("cleared_count" to ids.size.toString(), "freeform_only" to "true"),
+                    )
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            completedShoppingItemIds = emptyList(),
+                            infoMessage = null,
+                        )
+                    }
+                    emitEffect(LogPurchaseEffect.ShoppingItemsCleared)
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(del.error, "log_purchase_clear_freeform")
+                    updateState { it.copy(isBusy = false, errorMessage = del.error.message) }
+                }
+            }
         }
     }
 
@@ -463,6 +608,22 @@ class LogPurchaseViewModel(
                 when (val res = purchaseRepository.logPurchase(hid, input)) {
                     is AppResult.Success -> {
                         committed = true
+                        val completedIds = current.completedShoppingItemIds
+                        var clearWarning: String? = null
+                        if (completedIds.isNotEmpty()) {
+                            withContext(NonCancellable) {
+                                when (val del = shoppingListRepository.deleteItems(hid, completedIds)) {
+                                    is AppResult.Success -> analyticsTracker.logEvent(
+                                        "shopping_trip_completed",
+                                        mapOf("cleared_count" to completedIds.size.toString()),
+                                    )
+                                    is AppResult.Failure -> {
+                                        errorReporter.reportIfUnexpected(del.error, "log_purchase_clear_shopping")
+                                        clearWarning = "Purchase saved, but checked shopping list items could not be cleared. Please remove them manually."
+                                    }
+                                }
+                            }
+                        }
                         analyticsTracker.logEvent(
                             "purchase_logged",
                             mapOf(
@@ -476,10 +637,12 @@ class LogPurchaseViewModel(
                                 isBusy = false,
                                 draftLines = emptyList(),
                                 draftPhotos = emptyList(),
+                                completedShoppingItemIds = emptyList(),
+                                infoMessage = null,
                                 errorMessage = null,
                             )
                         }
-                        emitEffect(LogPurchaseEffect.PurchaseSaved(res.data.id))
+                        emitEffect(LogPurchaseEffect.PurchaseSaved(res.data.id, clearWarning))
                     }
                     is AppResult.Failure -> {
                         errorReporter.reportIfUnexpected(res.error, "log_purchase_save")
@@ -509,6 +672,7 @@ class LogPurchaseViewModel(
 fun LogPurchaseScreen(
     onBack: () -> Unit,
     onSaved: (PurchaseId) -> Unit,
+    fromShoppingTrip: Boolean = false,
     modifier: Modifier = Modifier,
     viewModel: LogPurchaseViewModel = koinViewModel(),
 ) {
@@ -517,6 +681,14 @@ fun LogPurchaseScreen(
     var showNewStoreDialog by rememberSaveable { mutableStateOf(false) }
     var showAddItemSheet by rememberSaveable { mutableStateOf(false) }
     var pendingCreatedIngredientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedPurchaseIdPendingWarning by rememberSaveable { mutableStateOf<String?>(null) }
+    var clearWarningText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(fromShoppingTrip, state.activeHouseholdId) {
+        if (fromShoppingTrip && state.activeHouseholdId != null) {
+            viewModel.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
+        }
+    }
 
     val receiptPicker = rememberPhotoPickerLauncher(
         onPhotoSelected = { bytes -> viewModel.onIntent(LogPurchaseIntent.AddReceiptPhoto(bytes)) },
@@ -526,7 +698,16 @@ fun LogPurchaseScreen(
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is LogPurchaseEffect.PurchaseSaved -> onSaved(effect.purchaseId)
+                is LogPurchaseEffect.PurchaseSaved -> {
+                    val warn = effect.shoppingClearWarning
+                    if (warn != null) {
+                        clearWarningText = warn
+                        savedPurchaseIdPendingWarning = effect.purchaseId.value
+                    } else {
+                        onSaved(effect.purchaseId)
+                    }
+                }
+                LogPurchaseEffect.ShoppingItemsCleared -> onBack()
                 is LogPurchaseEffect.StoreCreated -> {
                     showNewStoreDialog = false
                     showStoreSheet = false
@@ -595,6 +776,27 @@ fun LogPurchaseScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
+                state.infoMessage?.let { msg ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            if (state.canEdit && state.draftLines.isEmpty() && state.completedShoppingItemIds.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { viewModel.onIntent(LogPurchaseIntent.ClearCheckedShoppingItemsOnly) },
+                                    enabled = !state.isBusy,
+                                ) {
+                                    Text("Clear Checked Items")
+                                }
+                            }
+                        }
+                    }
+                }
                 state.errorMessage?.let { ErrorBanner(it) }
                 if (!state.canEdit) {
                     ErrorBanner("View-only members cannot log purchases.")
@@ -924,6 +1126,31 @@ fun LogPurchaseScreen(
             onDismiss = {
                 viewModel.onIntent(LogPurchaseIntent.ClearError)
                 showAddItemSheet = false
+            },
+        )
+    }
+
+    val pendingPurchaseId = savedPurchaseIdPendingWarning
+    val warning = clearWarningText
+    if (pendingPurchaseId != null && warning != null) {
+        AlertDialog(
+            onDismissRequest = {
+                clearWarningText = null
+                savedPurchaseIdPendingWarning = null
+                onSaved(PurchaseId(pendingPurchaseId))
+            },
+            title = { Text("Purchase saved") },
+            text = { Text(warning) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clearWarningText = null
+                        savedPurchaseIdPendingWarning = null
+                        onSaved(PurchaseId(pendingPurchaseId))
+                    },
+                ) {
+                    Text("View Purchase")
+                }
             },
         )
     }

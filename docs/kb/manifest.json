@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Epic SEMI-4 complete (SEMI-12..14, SEMI-18, SEMI-19), ready for Epic SEMI-5 (SEMI-15..17)",
+    "status": "Phase 1 MVP complete (Epics SEMI-1..5: SEMI-6..19)",
     "platforms": [
       "android",
       "ios"
@@ -183,6 +183,8 @@
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/PhotoStorage.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Repositories.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/SessionManager.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/ShoppingListPlannerUseCase.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/ShoppingValidation.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Telemetry.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/UseCases.kt"
       ],
@@ -210,6 +212,7 @@
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreRecipeRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePreparedMealRepository.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreShoppingListRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePhotoStorage.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.kt",
         "core/data-firebase/src/androidMain/kotlin/id/aktiadi/semi/core/data/firebase/NativePhotoBlobStore.android.kt",

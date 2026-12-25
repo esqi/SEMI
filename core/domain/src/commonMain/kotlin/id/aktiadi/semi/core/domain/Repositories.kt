@@ -20,6 +20,7 @@ import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.ShoppingItemId
 import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.ShoppingListItem
+import id.aktiadi.semi.core.model.ShoppingPriority
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StockEventType
@@ -269,7 +270,39 @@ object NoOpPreparedMealRepository : PreparedMealRepository {
 interface ShoppingListRepository {
     fun observeConfig(householdId: HouseholdId): Flow<ShoppingListConfig>
     fun observeItems(householdId: HouseholdId): Flow<List<ShoppingListItem>>
+    suspend fun getConfigOnce(householdId: HouseholdId): AppResult<ShoppingListConfig>
+    suspend fun getItemsOnce(householdId: HouseholdId): AppResult<List<ShoppingListItem>>
     suspend fun updateConfig(householdId: HouseholdId, config: ShoppingListConfig): AppResult<Unit>
-    suspend fun upsertItem(householdId: HouseholdId, item: ShoppingListItem): AppResult<Unit>
+    suspend fun upsertItem(householdId: HouseholdId, item: ShoppingListItem): AppResult<ShoppingListItem>
+    suspend fun upsertItems(householdId: HouseholdId, items: List<ShoppingListItem>): AppResult<Unit>
     suspend fun toggleChecked(householdId: HouseholdId, itemId: ShoppingItemId, checked: Boolean): AppResult<Unit>
+    suspend fun uncheckItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>): AppResult<Unit>
+    suspend fun updatePriority(householdId: HouseholdId, itemId: ShoppingItemId, priority: ShoppingPriority): AppResult<Unit>
+    suspend fun deleteItem(householdId: HouseholdId, itemId: ShoppingItemId): AppResult<Unit>
+    suspend fun deleteItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>): AppResult<Unit>
+}
+
+object NoOpShoppingListRepository : ShoppingListRepository {
+    override fun observeConfig(householdId: HouseholdId): Flow<ShoppingListConfig> = flowOf(ShoppingListConfig())
+    override fun observeItems(householdId: HouseholdId): Flow<List<ShoppingListItem>> = flowOf(emptyList())
+    override suspend fun getConfigOnce(householdId: HouseholdId): AppResult<ShoppingListConfig> =
+        AppResult.Success(ShoppingListConfig())
+    override suspend fun getItemsOnce(householdId: HouseholdId): AppResult<List<ShoppingListItem>> =
+        AppResult.Success(emptyList())
+    override suspend fun updateConfig(householdId: HouseholdId, config: ShoppingListConfig): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun upsertItem(householdId: HouseholdId, item: ShoppingListItem): AppResult<ShoppingListItem> =
+        AppResult.Failure(AppError.Unknown("ShoppingListRepository not configured"))
+    override suspend fun upsertItems(householdId: HouseholdId, items: List<ShoppingListItem>): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun toggleChecked(householdId: HouseholdId, itemId: ShoppingItemId, checked: Boolean): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun uncheckItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun updatePriority(householdId: HouseholdId, itemId: ShoppingItemId, priority: ShoppingPriority): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun deleteItem(householdId: HouseholdId, itemId: ShoppingItemId): AppResult<Unit> =
+        AppResult.Success(Unit)
+    override suspend fun deleteItems(householdId: HouseholdId, itemIds: List<ShoppingItemId>): AppResult<Unit> =
+        AppResult.Success(Unit)
 }

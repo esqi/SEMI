@@ -193,4 +193,5 @@ data class ShoppingListItem(
     val suggestedStoreName: String? = null,
     val priority: ShoppingPriority = ShoppingPriority.MUST_HAVE,
     val checked: Boolean = false,
+    val category: String? = null,
 )
