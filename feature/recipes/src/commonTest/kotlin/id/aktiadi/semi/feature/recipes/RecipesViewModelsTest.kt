@@ -191,10 +191,14 @@ class RecipesViewModelsTest {
     private class FakeShoppingListRepo : ShoppingListRepository {
         val configFlow = MutableStateFlow(ShoppingListConfig())
         val itemsFlow = MutableStateFlow<List<ShoppingListItem>>(emptyList())
+        var failGetItems: AppError? = null
         override fun observeConfig(householdId: HouseholdId): Flow<ShoppingListConfig> = configFlow
         override fun observeItems(householdId: HouseholdId): Flow<List<ShoppingListItem>> = itemsFlow
         override suspend fun getConfigOnce(householdId: HouseholdId) = AppResult.Success(configFlow.value)
-        override suspend fun getItemsOnce(householdId: HouseholdId) = AppResult.Success(itemsFlow.value)
+        override suspend fun getItemsOnce(householdId: HouseholdId): AppResult<List<ShoppingListItem>> {
+            failGetItems?.let { return AppResult.Failure(it) }
+            return AppResult.Success(itemsFlow.value)
+        }
         override suspend fun updateConfig(householdId: HouseholdId, config: ShoppingListConfig) = AppResult.Success(Unit)
         override suspend fun upsertItem(householdId: HouseholdId, item: ShoppingListItem) = AppResult.Success(item)
         override suspend fun upsertItems(householdId: HouseholdId, items: List<ShoppingListItem>): AppResult<Unit> {
@@ -452,5 +456,69 @@ class RecipesViewModelsTest {
         listVm.onIntent(RecipesIntent.DiscardLeftover(PreparedMealId("pm-1")))
         advanceUntilIdle()
         assertEquals(PreparedMealId("pm-1"), meals.lastDiscarded)
+    }
+
+    @Test
+    fun recipeDetailAndEditorCoverValidationAndErrorPaths() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo().apply {
+            ingredientsFlow.value = listOf(
+                Ingredient(IngredientId("milk"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 100.0),
+            )
+        }
+        val recipes = FakeRecipeRepo().apply {
+            recipesFlow.value = listOf(
+                Recipe(RecipeId("r1"), "Latte", 1, ingredients = listOf(RecipeIngredient(IngredientId("milk"), 300.0, UnitType.MILLILITER, ingredientName = "Milk"))),
+            )
+        }
+        val shoppingRepo = FakeShoppingListRepo().apply {
+            failGetItems = AppError.OfflineRequired("Offline")
+        }
+        val detailVm = RecipeDetailViewModel(
+            session, FakeHouseholdRepo(), recipes, inventory, NoOpPurchaseRepository,
+            shoppingListRepository = shoppingRepo, todayProvider = { today },
+        )
+        detailVm.onIntent(RecipeDetailIntent.Load(RecipeId("r1")))
+        advanceUntilIdle()
+
+        // AddMissingToShopping surfaces getItemsOnce failure cleanly
+        detailVm.onIntent(RecipeDetailIntent.AddMissingToShopping)
+        advanceUntilIdle()
+        assertNotNull(detailVm.state.value.errorMessage)
+        detailVm.onIntent(RecipeDetailIntent.ClearError)
+
+        // SaveLeftover validation errors: bad date, blank title, PANTRY zone
+        detailVm.onIntent(RecipeDetailIntent.SaveLeftover("Latte", FoodCategory.GENERAL, StorageZone.FRIDGE, 1, "bad-date", 0L, null))
+        assertNotNull(detailVm.state.value.errorMessage)
+        detailVm.onIntent(RecipeDetailIntent.ClearError)
+        detailVm.onIntent(RecipeDetailIntent.SaveLeftover("", FoodCategory.GENERAL, StorageZone.FRIDGE, 1, "2026-12-27", 0L, null))
+        assertNotNull(detailVm.state.value.errorMessage)
+        detailVm.onIntent(RecipeDetailIntent.ClearError)
+        detailVm.onIntent(RecipeDetailIntent.SaveLeftover("Latte", FoodCategory.GENERAL, StorageZone.PANTRY, 1, "2026-12-27", 0L, null))
+        assertNotNull(detailVm.state.value.errorMessage)
+
+        // RecipeEditor validation errors + RemoveIngredient + RemoveStep
+        val editorVm = RecipeEditorViewModel(session, FakeHouseholdRepo(), recipes, inventory)
+        advanceUntilIdle()
+        editorVm.onIntent(RecipeEditorIntent.Save)
+        assertNotNull(editorVm.state.value.errorMessage)
+        editorVm.onIntent(RecipeEditorIntent.ClearError)
+        editorVm.onIntent(RecipeEditorIntent.TitleChanged("Toast"))
+        editorVm.onIntent(RecipeEditorIntent.ServingsChanged("0"))
+        editorVm.onIntent(RecipeEditorIntent.Save)
+        assertNotNull(editorVm.state.value.errorMessage)
+        editorVm.onIntent(RecipeEditorIntent.ClearError)
+        editorVm.onIntent(RecipeEditorIntent.ServingsChanged("2"))
+        editorVm.onIntent(RecipeEditorIntent.Save) // no ingredients
+        assertNotNull(editorVm.state.value.errorMessage)
+
+        editorVm.onIntent(RecipeEditorIntent.AddIngredient(RecipeIngredient(IngredientId("milk"), 100.0, UnitType.MILLILITER)))
+        editorVm.onIntent(RecipeEditorIntent.RemoveIngredient(0))
+        assertTrue(editorVm.state.value.recipeIngredients.isEmpty())
+        editorVm.onIntent(RecipeEditorIntent.AddStep("Warm milk"))
+        editorVm.onIntent(RecipeEditorIntent.RemoveStep(0))
+        assertTrue(editorVm.state.value.steps.isEmpty())
+        editorVm.onIntent(RecipeEditorIntent.ClearError)
+        assertEquals(null, editorVm.state.value.errorMessage)
     }
 }

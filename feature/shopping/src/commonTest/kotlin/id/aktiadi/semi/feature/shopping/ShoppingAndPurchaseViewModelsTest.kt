@@ -553,6 +553,109 @@ class ShoppingAndPurchaseViewModelsTest {
     }
 
     @Test
+    fun shoppingAndLogPurchaseCoverRemainingValidationAndListMutations() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(
+            id = IngredientId("milk"),
+            name = "Milk",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.MILLILITER,
+            cachedTotalQty = 1000.0,
+            lowStockThreshold = 200.0,
+            usualPackQty = 1.0,
+            usualPackUnit = UnitType.LITER,
+            bestKnownUnitPriceMinor = 200L,
+        )
+        inventory.ingredientsFlow.value = listOf(milk)
+        val shoppingRepo = FakeShoppingListRepo()
+        val vm = ShoppingViewModel(
+            session, FakeHouseholdRepo(), FakePurchaseRepo(), shoppingRepo, inventory,
+            ShoppingListPlannerUseCase(), FakeAnalytics(), FakeErrors(),
+        )
+        advanceUntilIdle()
+
+        // SyncLowStock when all items are above threshold shows info message
+        vm.onIntent(ShoppingIntent.SyncLowStock)
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.message)
+        vm.onIntent(ShoppingIntent.ClearMessages)
+
+        // Blank manual label error
+        vm.onIntent(ShoppingIntent.AddManualItem(null, "   ", ShoppingPriority.MUST_HAVE))
+        assertNotNull(vm.state.value.errorMessage)
+
+        // Add linked catalog ingredient, then re-add to merge, toggle checked/priority, group by category, delete
+        vm.onIntent(ShoppingIntent.AddManualItem(milk, milk.name, ShoppingPriority.MUST_HAVE))
+        advanceUntilIdle()
+        val added = shoppingRepo.itemsFlow.value.single()
+        assertEquals(ShoppingPriority.MUST_HAVE, added.priority)
+        vm.onIntent(ShoppingIntent.AddManualItem(milk, milk.name, ShoppingPriority.NICE_TO_HAVE))
+        advanceUntilIdle()
+        assertEquals(1, shoppingRepo.itemsFlow.value.size)
+        assertEquals(ShoppingPriority.NICE_TO_HAVE, shoppingRepo.itemsFlow.value.single().priority)
+
+        vm.onIntent(ShoppingIntent.ToggleChecked(added.id, true))
+        advanceUntilIdle()
+        assertTrue(shoppingRepo.itemsFlow.value.single().checked)
+
+        vm.onIntent(ShoppingIntent.TogglePriority(shoppingRepo.itemsFlow.value.single()))
+        advanceUntilIdle()
+        assertEquals(ShoppingPriority.MUST_HAVE, shoppingRepo.itemsFlow.value.single().priority)
+
+        vm.onIntent(ShoppingIntent.SetGroupBy(id.aktiadi.semi.core.model.ShoppingGroupBy.CATEGORY))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.groupedItems.containsKey("Fridge"))
+
+        // Clear budget cap and reject negative cap
+        vm.onIntent(ShoppingIntent.UpdateBudgetCap("-100"))
+        assertNotNull(vm.state.value.errorMessage)
+        vm.onIntent(ShoppingIntent.UpdateBudgetCap(""))
+        advanceUntilIdle()
+        assertEquals(null, shoppingRepo.configFlow.value.budgetCapMinor)
+
+        vm.onIntent(ShoppingIntent.DeleteItem(added.id))
+        advanceUntilIdle()
+        assertTrue(shoppingRepo.itemsFlow.value.isEmpty())
+
+        // LogPurchase validation & mutations
+        val purchases = FakePurchaseRepo()
+        val lpVm = LogPurchaseViewModel(session, FakeHouseholdRepo(), inventory, purchases, FakePhotoStorage(), FakeAnalytics()) { today }
+        advanceUntilIdle()
+        lpVm.onIntent(LogPurchaseIntent.CustomStoreNameChanged("Corner Shop"))
+        lpVm.onIntent(LogPurchaseIntent.PurchaseDateChanged("bad-date"))
+        lpVm.onIntent(LogPurchaseIntent.SavePurchase)
+        assertNotNull(lpVm.state.value.errorMessage)
+
+        lpVm.onIntent(LogPurchaseIntent.PurchaseDateChanged("2026-12-25"))
+        repeat(6) { lpVm.onIntent(LogPurchaseIntent.AddReceiptPhoto(byteArrayOf(it.toByte()))) }
+        assertEquals(5, lpVm.state.value.draftPhotos.size)
+        assertNotNull(lpVm.state.value.errorMessage)
+        val firstPhotoId = lpVm.state.value.draftPhotos.first().localId
+        lpVm.onIntent(LogPurchaseIntent.RemoveReceiptPhoto(firstPhotoId))
+        assertEquals(4, lpVm.state.value.draftPhotos.size)
+
+        val line = LogPurchaseLineInput(milk.id, "Milk", 250L, 1.0, UnitType.LITER)
+        lpVm.onIntent(LogPurchaseIntent.AddLineItem(line))
+        assertEquals(1, lpVm.state.value.draftLines.size)
+        lpVm.onIntent(LogPurchaseIntent.RemoveLineItem(0))
+        assertTrue(lpVm.state.value.draftLines.isEmpty())
+
+        lpVm.onIntent(LogPurchaseIntent.CreateStoreInline("Gyomu", ""))
+        advanceUntilIdle()
+        assertEquals("Gyomu", lpVm.state.value.selectedStore?.name)
+        assertEquals(null, lpVm.state.value.errorMessage)
+        lpVm.onIntent(LogPurchaseIntent.CreateStoreInline("gyomu", "")) // duplicate
+        assertNotNull(lpVm.state.value.errorMessage)
+        lpVm.onIntent(LogPurchaseIntent.SelectStore(null))
+        lpVm.onIntent(LogPurchaseIntent.PhotoPickerError("Camera failed"))
+        assertEquals("Camera failed", lpVm.state.value.errorMessage)
+        lpVm.onIntent(LogPurchaseIntent.ClearError)
+        assertEquals(null, lpVm.state.value.errorMessage)
+    }
+
+    @Test
     fun shoppingModuleResolvesAllViewModelsViaKoin() = runTest(testDispatcher) {
         val koinApp = koinApplication {
             modules(

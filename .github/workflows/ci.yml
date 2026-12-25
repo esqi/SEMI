@@ -89,7 +89,7 @@ jobs:
           overall_branch = pct(root.findall("counter"), "BRANCH")
           lines = [
               "## Kover Code Coverage",
-              f"- **Overall Line:** `{overall_line}` (minimum baseline: `62%`)",
+              f"- **Overall Line:** `{overall_line}` (minimum baseline: `86%`)",
               f"- **Overall Branch:** `{overall_branch}`",
               "",
               "| Package | Line | Branch |",
