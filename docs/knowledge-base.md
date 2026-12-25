@@ -42,6 +42,7 @@ Managed centrally in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)
 | **kotlinx-serialization-json** | `1.13.0` |
 | **kotlinx-datetime** | `0.9.1` |
 | **Kotlinx Kover** | `0.9.11` (line-coverage reporting & CI baseline gate) |
+| **Detekt** | `2.0.0-alpha.8` (`dev.detekt`, static analysis across KMP modules) |
 
 ---
 
@@ -175,6 +176,9 @@ export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 # Generate HTML/XML Kover reports and enforce line-coverage gate
 ./gradlew koverXmlReport koverHtmlReport koverVerify
 
+# Run Detekt static analysis across all KMP modules
+./gradlew detekt
+
 # Start Firebase Auth (9099), Firestore (8080), and Emulator UI (4000)
 npx -y firebase-tools@latest emulators:start --only auth,firestore
 
@@ -190,13 +194,13 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 
 ### Code Coverage (Kotlinx Kover `0.9.11`)
 - Configured across all 9 KMP modules via `SemiKmpLibraryConventionPlugin` and aggregated in root [`build.gradle.kts`](../build.gradle.kts).
-- **Exclusions:** `@Composable` and `@Preview` functions, generated Compose/Kotlin classes (`*ComposableSingletons*`, `*BuildConfig*`, `*.Res`, `*.Res$*`, `*$$serializer`, `semi.*.generated.resources`), synthetic Compose UI lambda host files (`id.aktiadi.semi.feature.*.*ScreenKt*`, `id.aktiadi.semi.AppKt*`, `id.aktiadi.semi.core.ui.components.CommonComponentsKt*`, which also sweeps in a few small top-level helpers like `parseOptionalNutrition` and `truncateUtf8`), Firebase SDK wrappers (`id.aktiadi.semi.core.data.firebase`), platform UI bridges (`id.aktiadi.semi.core.ui.platform`), and theme tokens (`id.aktiadi.semi.core.ui.theme`).
-- **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.7%`** line / **`53.5%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model`; raise this floor as test coverage grows).
+- **Exclusions:** `@Composable` and `@Preview` functions, generated Compose/Kotlin classes (`*ComposableSingletons*`, `*BuildConfig*`, `*.Res`, `*.Res$*`, `*$$serializer`, `semi.*.generated.resources`), synthetic Compose UI lambda host files (`id.aktiadi.semi.feature.*.*ScreenKt*`, `id.aktiadi.semi.feature.*.*SheetsKt*`, `id.aktiadi.semi.AppKt*`, `id.aktiadi.semi.core.ui.components.CommonComponentsKt*`), Firebase SDK wrappers (`id.aktiadi.semi.core.data.firebase`), platform UI bridges (`id.aktiadi.semi.core.ui.platform`), and theme tokens (`id.aktiadi.semi.core.ui.theme`).
+- **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.8%`** line / **`53.9%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model` incl. `DateAndTextHelpersKt`; raise this floor as test coverage grows).
 - **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
 
 ### CI & Distribution Pipelines
 - **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
-  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, generating Kover HTML/XML reports via `./gradlew testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
+  - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 21 and a placeholder `androidApp/google-services.json`, running Detekt and generating Kover HTML/XML reports via `./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
   - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
   - `firestore-rules-tests` (`ubuntu-latest`) runs `@firebase/rules-unit-testing` against the local Firestore Emulator (`firebase-tools@14` on JDK 21) via `npm --prefix rules-tests ci`.
 - **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**

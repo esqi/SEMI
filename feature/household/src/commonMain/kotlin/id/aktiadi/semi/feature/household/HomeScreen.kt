@@ -76,6 +76,7 @@ import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.formatEpochMillisDate
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
@@ -93,15 +94,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 @Serializable
 data object HomeRoute
@@ -578,7 +575,7 @@ fun HomeScreen(
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
                                 Text(
-                                    text = "${formatHomeDate(purchase.purchasedAtEpochMillis)} • ${purchase.lineItems.size} items",
+                                    text = "${formatEpochMillisDate(purchase.purchasedAtEpochMillis)} • ${purchase.lineItems.size} items",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -829,10 +826,3 @@ fun HomeScreen(
         )
     }
 }
-
-@OptIn(ExperimentalTime::class)
-private fun formatHomeDate(epochMillis: Long): String =
-    Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
-        .date
-        .toString()

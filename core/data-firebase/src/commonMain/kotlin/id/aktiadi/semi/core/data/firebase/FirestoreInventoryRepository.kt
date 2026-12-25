@@ -33,6 +33,7 @@ import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
+import id.aktiadi.semi.core.model.truncateUtf8
 import id.aktiadi.semi.core.model.UnitType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -1002,19 +1003,6 @@ class FirestoreInventoryRepository(
         batchId?.let { data["batchId"] = it.value }
         note?.trim()?.takeIf { it.isNotEmpty() }?.let { data["note"] = truncateUtf8(it, 300) }
         return data
-    }
-
-    private fun truncateUtf8(text: String, maxBytes: Int): String {
-        if (text.encodeToByteArray().size <= maxBytes) return text
-        val sb = StringBuilder()
-        var bytes = 0
-        for (ch in text) {
-            val len = ch.toString().encodeToByteArray().size
-            if (bytes + len > maxBytes) break
-            sb.append(ch)
-            bytes += len
-        }
-        return sb.toString()
     }
 
     private fun computeTotalBaseQty(batches: List<StockBatch>): Double =

@@ -8,6 +8,23 @@ plugins {
     alias(libs.plugins.googleServices) apply false
     alias(libs.plugins.firebaseCrashlytics) apply false
     alias(libs.plugins.kover)
+    alias(libs.plugins.detekt) apply false
+}
+
+subprojects {
+    if (subprojects.isEmpty() && name != "androidApp") {
+        apply(plugin = "dev.detekt")
+        extensions.configure<dev.detekt.gradle.extensions.DetektExtension>("detekt") {
+            buildUponDefaultConfig.set(true)
+            config.setFrom(rootProject.file("config/detekt.yml"))
+            ignoreFailures.set(false)
+            source.setFrom(
+                "src/commonMain/kotlin",
+                "src/androidMain/kotlin",
+                "src/iosMain/kotlin",
+            )
+        }
+    }
 }
 
 dependencies {
@@ -40,6 +57,8 @@ kover {
                     "*\$\$serializer",
                     "id.aktiadi.semi.feature.*.*ScreenKt",
                     "id.aktiadi.semi.feature.*.*ScreenKt\$*",
+                    "id.aktiadi.semi.feature.*.*SheetsKt",
+                    "id.aktiadi.semi.feature.*.*SheetsKt\$*",
                     "id.aktiadi.semi.AppKt",
                     "id.aktiadi.semi.AppKt\$*",
                     "id.aktiadi.semi.core.ui.components.CommonComponentsKt",

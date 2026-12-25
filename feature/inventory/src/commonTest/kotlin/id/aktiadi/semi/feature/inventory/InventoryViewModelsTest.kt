@@ -437,13 +437,13 @@ class InventoryViewModelsTest {
 
     @Test
     fun parseOptionalNutritionAcceptsEmptyAndRejectsNegatives() {
-        val empty = parseOptionalNutrition("", "", "", "", "", "")
+        val empty = id.aktiadi.semi.core.domain.InventoryValidation.parseOptionalNutrition("", "", "", "", "", "")
         assertTrue(empty is AppResult.Success && empty.data == null)
 
-        val valid = parseOptionalNutrition("120", "4.5", "300", "", "", "")
+        val valid = id.aktiadi.semi.core.domain.InventoryValidation.parseOptionalNutrition("120", "4.5", "300", "", "", "")
         assertTrue(valid is AppResult.Success && valid.data?.kcal == 120.0 && valid.data?.sodiumMg == 300.0)
 
-        val invalid = parseOptionalNutrition("-5", "", "", "", "", "")
+        val invalid = id.aktiadi.semi.core.domain.InventoryValidation.parseOptionalNutrition("-5", "", "", "", "", "")
         assertTrue(invalid is AppResult.Failure)
     }
 

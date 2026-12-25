@@ -36,9 +36,9 @@ data class CurrencySpec(
         val trimmed = raw.trim().replace(" ", "")
         if (trimmed.isEmpty()) return null
         if (minorDigits == 0) {
-            val dotGrouped = Regex("^\\d{1,3}(?:\\.\\d{3})*$")
-            val commaGrouped = Regex("^\\d{1,3}(?:,\\d{3})*$")
-            val plainWhole = Regex("^\\d+$")
+            val dotGrouped = Regex("""^\d{1,3}(?:\.\d{3})*$""")
+            val commaGrouped = Regex("""^\d{1,3}(?:,\d{3})*$""")
+            val plainWhole = Regex("""^\d+$""")
             if (!plainWhole.matches(trimmed) && !dotGrouped.matches(trimmed) && !commaGrouped.matches(trimmed)) {
                 throw IllegalArgumentException("Enter a valid whole number amount for $code.")
             }
