@@ -25,6 +25,7 @@ python3 -m json.tool docs/kb/manifest.json > /dev/null
 Delegate a read-only `research` subagent to review `git diff main` and any untracked files for:
 - Firebase Spark-plan compliance and zero-PII telemetry (no emails, passwords, names, invite codes, or home names).
 - Debug cold-start safety (default-off Analytics/Crashlytics collection in manifest/plist).
+- Koin DI safety (verify `viewModelOf`/`singleOf`/`factoryOf` bindings resolve only registered types — no unregistered default lambdas/primitives — and every feature module has a `koinApplication` resolution test).
 - Edge-to-edge `WindowInsets` (no double top/bottom padding, `consumeWindowInsets(innerPadding)` before `imePadding()`, `safeDrawing` cutout safety).
 - Camera & sheet state (`rememberSaveable` across Activity recreation, temp-file cleanup on cancel/error, off-Main image encoding/decoding).
 - Firestore data safety (chunked `WriteBatch` `<= 450` ops, atomic `photoBlobs` deletion + `NonCancellable` ViewModel rollback, UTF-8 byte-length validation, negative-delta guard on `WASTE`/`COOK`).
