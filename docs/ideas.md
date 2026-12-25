@@ -1,6 +1,6 @@
 # SEMI — Shared Idea Board & Wishlist
 
-Welcome! This page is our plain-language space to shape **SEMI** together before we start building it. No technical jargon—just what would actually help in our kitchen and grocery runs every day.
+Welcome! This page is our plain-language space to shape **SEMI** together as we build and refine it. No technical jargon—just what would actually help in our kitchen and grocery runs every day.
 
 ---
 
@@ -27,15 +27,15 @@ Pick whichever way is easiest for you:
 
 | Feature | What It Does in Plain English | Status / Your Thoughts? |
 | :--- | :--- | :--- |
-| **Shared Home** | Both of our phones stay in sync—when one person buys milk or finishes eggs, the other sees it right away. | Proposed |
-| **Fridge, Freezer & Pantry** | See what we have, where it's stored, and which items are expiring soon so food doesn't go to waste. | Proposed |
-| **Simple Pantry Staples** | Everyday basics (salt, oil, soy sauce, spices) just use **Full / Low / Out** instead of weighing grams. | Proposed |
-| **Quick Grocery Logging** | Log what we bought and where; it automatically refills the fridge and remembers the price for next time. | Proposed |
-| **What Can We Cook?** | Shows recipes we can make **right now** (prioritizing expiring food) and **almost ready** meals missing 1–2 items. | Proposed |
-| **Smart Shopping List** | Missing recipe items and low-stock items go straight to the list with estimated cost and which store is best. | Proposed |
-| **Trip Budget Meter** | Set how much money you want to spend on a grocery run and mark items **Must-Have** vs. **Nice-to-Have** to stay on budget. | Proposed |
-| **Leftovers & Next-Day Menu Ideas** | After cooking, save any unfinished food to the fridge or freezer—the next day it pops up at the top of **Home** & **Recipes** with safe fridge storage guidelines (seafood 1–2 days, rice/egg/santan 2–3 days, meat/general dishes 3–4 days, freezer 2–3 months) and quick **Mark Eaten / Discard** buttons. | Proposed |
-| **Nutrition & GGL Estimate (Simple)** | Optionally record calories, sugar, and salt/sodium per ingredient; SEMI estimates nutrition per serving with a simple **Green / Yellow / Red** badge based on Kemenkes GGL & WHO daily limits. | Proposed |
+| **Shared Home** | Both of our phones stay in sync—when one person buys milk or finishes eggs, the other sees it right away. | Shipped (Phase 1) |
+| **Fridge, Freezer & Pantry** | See what we have, where it's stored, and which items are expiring soon so food doesn't go to waste. | Shipped (Phase 1) |
+| **Simple Pantry Staples** | Everyday basics (salt, oil, soy sauce, spices) just use **Full / Low / Out** instead of weighing grams. | Shipped (Phase 1) |
+| **Quick Grocery Logging** | Log what we bought and where; it automatically refills the fridge and remembers the price for next time. | Shipped (Phase 1) |
+| **What Can We Cook?** | Shows recipes we can make **right now** (prioritizing expiring food) and **almost ready** meals missing 1–2 items. | Shipped (Phase 1) |
+| **Smart Shopping List** | Missing recipe items and low-stock items go straight to the list with estimated cost and which store is best. | Shipped (Phase 1) |
+| **Trip Budget Meter** | Set how much money you want to spend on a grocery run and mark items **Must-Have** vs. **Nice-to-Have** to stay on budget. | Shipped (Phase 1) |
+| **Leftovers & Next-Day Menu Ideas** | After cooking, save any unfinished food to the fridge or freezer—the next day it pops up at the top of **Home** & **Recipes** with safe fridge storage guidelines (seafood 1–2 days, rice/egg/santan 2–3 days, meat/general dishes 3–4 days, freezer 2–3 months) and quick **Mark Eaten / Discard** buttons. | Shipped (Phase 1) |
+| **Nutrition & GGL Estimate (Simple)** | Optionally record calories, sugar, and salt/sodium per ingredient; SEMI estimates nutrition per serving with a simple **Green / Yellow / Red** badge based on Kemenkes GGL & WHO daily limits. | Shipped (Phase 1) |
 
 ### Later Ideas (Phases 2–4)
 

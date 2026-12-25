@@ -1,10 +1,10 @@
-# SEMI — Draft System Design & Requirements Document
+# SEMI — System Design & Requirements Document
 
-> **Status:** Draft v0.6 (`SEMI-7` Auth & Multi-Household Complete — Ready for `SEMI-8`)  
+> **Status:** v1.0 (Phase 1 MVP Complete — Epics SEMI-1..5 / SEMI-6..19)  
 > **Project:** **SEMI** (*Stock, Expenses, Menu & Inventory*)  
 > **Platforms:** Android & iOS (Kotlin Multiplatform + Compose Multiplatform)  
 > **Backend:** Firebase (Auth + Cloud Firestore, via GitLive Firebase KMP SDK — Spark Free Plan compatible)  
-> **Last Updated:** 2026-12-25  
+> **Last Updated:** 2026-12-26  
 > **Runbook:** [Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](knowledge-base.md)
 
 ---
@@ -42,9 +42,9 @@ Rather than building every feature (AI recipes, OCR, maps, full finance, billing
 | **Presentation & State** | **Strict MVI** (`MviViewModel<State, Intent, Effect>`, `StateFlow`, pure `Reducer`, `Channel<UiEffect>`) | Uniform, testable, replayable state management across all `:feature:*` modules. |
 | **Language & Concurrency** | Kotlin `2.5.0`, Coroutines `1.11.0` & `Flow` | Reactive state streams across local cache and remote snapshots. |
 | **Dependency Injection** | **Koin BOM `4.2.2`** (`koin-compose-viewmodel`), initialized in `SemiApplication` / `initSemiIos()` | Lightweight multiplatform DI across shared modules and Android/iOS entry points. |
-| **Build & Android Tooling** | Gradle `9.9.4`, AGP `9.5.3` (`:androidApp` + `:composeApp` split), `compileSdk 37.2`, `build-logic/` convention plugins | Satisfies AGP 9.x KMP plugin split and Compose Multiplatform `1.13.0` SDK requirement. |
+| **Build & Android Tooling** | **JDK 25 LTS**, Gradle `9.9.4`, AGP `9.5.3` (`:androidApp` + `:composeApp` split), `compileSdk 37.2`, R8 release minification, `build-logic/` convention plugins | Satisfies AGP 9.x KMP plugin split, Compose Multiplatform `1.13.0` SDK requirement, and lean minified release builds. |
 | **iOS SDK Integration** | **Swift Package Manager (SPM)** for `firebase-ios-sdk` + `iosApp` Xcode project (`ENABLE_USER_SCRIPT_SANDBOXING = NO`) | Consumes shared `ComposeApp` static framework without CocoaPods. |
-| **Testing & CI** | `kotlin.test` + `kotlinx-coroutines-test` (`25/25` passing), Auth/Firestore Emulators (auto-connected in debug), GitHub Actions | Fast `commonTest` unit coverage + automated Android build & test checks. |
+| **Testing & CI** | `kotlin.test` + `kotlinx-coroutines-test` (`115/115` passing), Kover `0.9.11` (`88.9%` line / `86%` gate), Detekt `2.0.0-alpha.8`, Firestore Security Rules emulator tests (`8/8` tests), GitHub Actions CI + Firebase App Distribution | Fast `commonTest` unit coverage, automated static analysis, rules verification, and automated Android build/distribution checks. |
 | **Date / Time** | `kotlinx-datetime` `0.9.1` | Cross-platform expiry, UTC timestamps, and timezone-safe day calculations. |
 | **Money Representation** | `Long` minor units + `String` ISO currency code (`ULong`-safe formatting) | Exact arithmetic; avoids floating-point drift and `Long.MIN_VALUE` overflow. |
 | **Auth & Cloud Backend** | Firebase Auth + Cloud Firestore (**GitLive Firebase KMP SDK `3.0.0`**) | Fastest MVP path to multi-user Android/iOS real-time sync on the **100% free Firebase Spark plan** without operating custom servers. |
@@ -389,6 +389,15 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Deep Link Domain:** Primary shareable link **`https://semi.aktiadi.id/join/{code}`** (split `android:autoVerify="true"` filters per host, plus `https://aktiadi.id/semi/join/{code}` and `semi://join/{code}` fallback, ASCII-only validation).
 - **UI & Hardening:** `AuthScreen`, `OnboardingScreen` (neutral Create Home / Join via 6-char code), `HomeScreen` Switcher pill (`ModalBottomSheet`) + Settings gear opening `ManageHomeScreen` (settings, invites Copy/Share/Revoke, members Remove/Transfer Ownership, Sign Out/Leave/Delete), `SemiApp()` Auth/Household gate, currency-aware `CurrencySpec.parseMajorToMinor`/`formatMinorForInput`, and 3 rounds of independent code review completed (`36/36` unit tests passing, Android debug APK built, iOS Kotlin/Native compiled).
 
+**Resolved in v1.0 (Phase 1 MVP Complete — `SEMI-8`..`SEMI-19` & Repo Hardening):**
+- **Epics `SEMI-2`–`SEMI-5` Shipped:**
+  - **Inventory (`:feature:inventory`):** Ingredient catalog (`Exact` and `Level` modes), storage zones (`FRIDGE`/`FREEZER`/`PANTRY`), `StockBatch` expiry tracking, quick `+/-`, waste logging, reconciliation (`Needs Check`), batch photos (`<= 150 KB` native `Blob`), and optional `nutritionPer100Unit`.
+  - **Purchase Logger & Price Book (`:feature:shopping` / `:feature:inventory`):** Fast receipt logging, inline store/ingredient creation, combined or split packs, up to 5 receipt photos, self-learning Price Book, and live Home cycle spend.
+  - **Recipes, Leftovers & Nutrition (`:feature:recipes`):** Recipe CRUD, live Ready/Almost-Ready expiring-first matcher, *Cook This* FEFO deduction, `preparedMeals` leftovers with food-safety defaults & next-day menu suggestions, and optional Kemenkes RI G4-G1-L5 / WHO GGL badges.
+  - **Rolling Shopping List & Trip Budgets (`:feature:shopping`):** Auto-sync low stock & recipe deficits, smart pack-size round-up, `Lowest Price`/`Most Recent` estimates, `By Store`/`By Category` grouping, Home monthly budget progress bar, Trip Budget Cap + *Fit to Budget* deferral preview, and *Complete Shopping Trip*.
+- **Repo Hardening & CI:** Kover `0.9.11` (`88.9%` line / `53.9%` branch, `86%` gate), Detekt `2.0.0-alpha.8` (0 issues across all 9 KMP modules), R8 release minification (`5.0 MiB` APK) with dynamic CI `versionCode`, automated Firestore Security Rules emulator test suite (`8/8` tests on `firebase-tools@latest`), GitHub `main-linear-ci` ruleset + Dependabot + `MIT` license + `SECURITY.md`, screen/ViewModel/sheet splits, shared `DateAndTextHelpers`, and **JDK 25 LTS** upgrade (`jvmToolchain(25)`, `JavaVersion.VERSION_25`).
+
 **Remaining Next Steps:**
-1. **Phase 4 Auto-Posting:** Decide whether a grocery trip auto-posts a summary `EXPENSE` into `households/{id}/financeTransactions` by default or uses an opt-in toggle.
-2. **Next Milestone:** Start **`SEMI-8`** (Ingredient catalog with `Exact` and `Level` tracking modes in `:feature:inventory`).
+1. **Phase 1 Dogfooding & App Links:** Run real household loops on the latest Firebase App Distribution release APK and host `/.well-known/assetlinks.json` (with release signing SHA-256) on `semi.aktiadi.id` / `aktiadi.id` for direct Android App Link handling.
+2. **Phase 2 Planning:** Scope and `/plan` on-device barcode scanning + Open Food Facts auto-fill, on-device receipt/expiry OCR, offline TKPI/USDA nutrition search, local expiry/leftover reminders, store coordinates (*Nearest* vs. *Cheapest*), and custom unit density overrides.
+3. **Phase 4 Auto-Posting Decision:** Decide whether a grocery trip auto-posts a summary `EXPENSE` into `households/{id}/financeTransactions` by default or uses an opt-in toggle.

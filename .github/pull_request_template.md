@@ -38,4 +38,4 @@
 - [ ] **Public repo hygiene:** No `.firebaserc`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, personal Firebase IDs, or private internal URLs committed.
 - [ ] **Module boundaries:** `:feature:*` modules remain decoupled from `:core:data-firebase`, and `:feature:finance` remains decoupled from `:feature:inventory`.
 - [ ] **Docs & Knowledge Base:** Updated `docs/design-doc.md`, `docs/knowledge-base.md`, and `docs/kb/` (`manifest.json`, `module-map.md`, `gotchas.md`) if architecture, dependencies, commands, or pitfalls changed.
-- [ ] **Gotchas reviewed:** Checked relevant `KB-001`–`KB-010` rules (e.g., native `Blob`, `CancellationException` rethrow, platform Koin bootstrap, `collectAsStateWithLifecycle()`).
+- [ ] **Gotchas reviewed:** Checked relevant `KB-001`–`KB-016` rules (e.g., native `Blob`, `CancellationException` rethrow, platform Koin bootstrap, `collectAsStateWithLifecycle()`).

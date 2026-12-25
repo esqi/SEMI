@@ -11,13 +11,13 @@
 
 ## Machine-Readable Knowledge Base
 - [Project Rules (`AGENTS.md`)](AGENTS.md): Mandatory workspace guardrails for AI coding agents.
-- [Structured Manifest (`docs/kb/manifest.json`)](docs/kb/manifest.json): Canonical JSON facts (toolchain, exact versions, 10-module graph, Firestore collections, runnable commands, `KB-001`..`KB-010` pitfalls).
+- [Structured Manifest (`docs/kb/manifest.json`)](docs/kb/manifest.json): Canonical JSON facts (toolchain, exact versions, 10-module graph, Firestore collections, runnable commands, `KB-001`..`KB-016` pitfalls).
 - [Module Map (`docs/kb/module-map.md`)](docs/kb/module-map.md): Compact ownership table, entry points, and dependency boundaries.
-- [Pitfall & Gotcha Cards (`docs/kb/gotchas.md`)](docs/kb/gotchas.md): ID-indexed engineering rules (`KB-001`..`KB-010`) with symptom, root cause, fix, files, and check.
+- [Pitfall & Gotcha Cards (`docs/kb/gotchas.md`)](docs/kb/gotchas.md): ID-indexed engineering rules (`KB-001`..`KB-016`) with symptom, root cause, fix, files, and check.
 
 ## Human-Readable Documentation & Source Anchors
 - [Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](docs/knowledge-base.md): Detailed setup guide, patterns, and troubleshooting.
-- [System Design & Architecture (`docs/design-doc.md`)](docs/design-doc.md): Draft v0.5 system design, data model, MVP specs, and phased roadmap.
+- [System Design & Architecture (`docs/design-doc.md`)](docs/design-doc.md): v1.0 system design, data model, MVP specs, and phased roadmap.
 - [Shared Idea Board (`docs/ideas.md`)](docs/ideas.md): Feature ideas and wishlist.
 - [Version Catalog (`gradle/libs.versions.toml`)](gradle/libs.versions.toml): Pinned dependency and plugin versions.
 - [Firestore Security Rules (`firestore.rules`)](firestore.rules): Multi-tenant household security rules and schema comments.
