@@ -187,14 +187,24 @@ internal fun AddPurchaseItemSheet(
     // Keep photo bytes in remember (not rememberSaveable) to avoid Android Bundle size limits.
     var barcodeBytes by remember(editingLine) { mutableStateOf(initialBarcodeBytes) }
     var expiryPhotoBytes by remember(editingLine) { mutableStateOf(initialExpiryBytes) }
+    var keepBarcodePhotoIdValue by rememberSaveable(editingLine) { mutableStateOf(editingLine?.barcodePhotoId?.value) }
+    var keepExpiryPhotoIdValue by rememberSaveable(editingLine) { mutableStateOf(editingLine?.expiryPhotoId?.value) }
+    val keepBarcodePhotoId = keepBarcodePhotoIdValue?.let(::PhotoId)
+    val keepExpiryPhotoId = keepExpiryPhotoIdValue?.let(::PhotoId)
     var activePhotoTarget by remember { mutableStateOf<String?>(null) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val photoLauncher = rememberPhotoPickerLauncher(
         onPhotoSelected = { bytes ->
             when (activePhotoTarget) {
-                "barcode" -> barcodeBytes = bytes
-                "expiry" -> expiryPhotoBytes = bytes
+                "barcode" -> {
+                    barcodeBytes = bytes
+                    keepBarcodePhotoIdValue = null
+                }
+                "expiry" -> {
+                    expiryPhotoBytes = bytes
+                    keepExpiryPhotoIdValue = null
+                }
             }
             activePhotoTarget = null
         },
@@ -205,6 +215,14 @@ internal fun AddPurchaseItemSheet(
     )
 
     val selectedIngredient = ingredients.firstOrNull { it.id.value == selectedIngredientId }
+    val deletedEditingLine = editingLine?.takeIf {
+        selectedIngredient == null && it.ingredientId.value == selectedIngredientId
+    }
+    val activeIngredientId = selectedIngredient?.id ?: deletedEditingLine?.ingredientId
+    val activeDisplayName = selectedIngredient?.name
+        ?: deletedEditingLine?.ingredientName?.ifBlank { "Deleted Ingredient" }
+    val activeBaseUnit = selectedIngredient?.baseUnit ?: deletedEditingLine?.unit ?: UnitType.GRAM
+    val activeDefaultZone = selectedIngredient?.defaultZone ?: deletedEditingLine?.zone ?: StorageZone.FRIDGE
 
     LaunchedEffect(selectedCreatedId, ingredients) {
         if (selectedCreatedId != null && ingredients.any { it.id.value == selectedCreatedId }) {
@@ -220,15 +238,16 @@ internal fun AddPurchaseItemSheet(
             expiryText = ""
             barcodeBytes = null
             expiryPhotoBytes = null
+            keepBarcodePhotoIdValue = null
+            keepExpiryPhotoIdValue = null
             localError = null
             onClearError()
             onConsumeCreatedId()
         }
     }
 
-    val compatibleUnits = remember(selectedIngredient?.baseUnit) {
-        val base = selectedIngredient?.baseUnit ?: UnitType.GRAM
-        UnitType.entries.filter { it.family == base.family }
+    val compatibleUnits = remember(activeBaseUnit) {
+        UnitType.entries.filter { it.family == activeBaseUnit.family }
     }
 
     val priceEvalResult = remember(priceText, spec) {
@@ -242,7 +261,7 @@ internal fun AddPurchaseItemSheet(
     val priceEvalError = priceEvalResult.second
     val hasMathOperator = remember(priceText) { PriceExpressionEvaluator.hasOperator(priceText) }
 
-    val previewText = remember(evaluatedPriceMinor, packQtyText, packCountText, unitName, selectedIngredient) {
+    val previewText = remember(evaluatedPriceMinor, packQtyText, packCountText, unitName, currencyCode) {
         val priceMinor = evaluatedPriceMinor
         val packQty = packQtyText.replace(',', '.').toDoubleOrNull()
         val packCount = packCountText.toIntOrNull() ?: 1
@@ -328,7 +347,7 @@ internal fun AddPurchaseItemSheet(
                         },
                     ) { Text("Create & Select") }
                 }
-            } else if (selectedIngredient == null) {
+            } else if (activeIngredientId == null) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -354,6 +373,8 @@ internal fun AddPurchaseItemSheet(
                                 expiryText = ""
                                 barcodeBytes = null
                                 expiryPhotoBytes = null
+                                keepBarcodePhotoIdValue = null
+                                keepExpiryPhotoIdValue = null
                                 localError = null
                                 onClearError()
                             }
@@ -381,7 +402,7 @@ internal fun AddPurchaseItemSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(selectedIngredient.name, style = MaterialTheme.typography.titleMedium)
+                    Text(activeDisplayName.orEmpty(), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { selectedIngredientId = null }) { Text("Change") }
                 }
                 OutlinedTextField(
@@ -467,9 +488,10 @@ internal fun AddPurchaseItemSheet(
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val hasBarcodePhoto = barcodeBytes != null || keepBarcodePhotoId != null
                 PhotoAttachmentRow(
                     label = "Barcode photo (optional)",
-                    hasPhoto = barcodeBytes != null,
+                    hasPhoto = hasBarcodePhoto,
                     isBusy = isBusy,
                     canEdit = true,
                     onTakePhoto = {
@@ -480,15 +502,19 @@ internal fun AddPurchaseItemSheet(
                         activePhotoTarget = "barcode"
                         photoLauncher.launchGallery()
                     },
-                    onRemovePhoto = if (barcodeBytes != null) {
-                        { barcodeBytes = null }
+                    onRemovePhoto = if (hasBarcodePhoto) {
+                        {
+                            barcodeBytes = null
+                            keepBarcodePhotoIdValue = null
+                        }
                     } else {
                         null
                     },
                 )
+                val hasExpiryPhoto = expiryPhotoBytes != null || keepExpiryPhotoId != null
                 PhotoAttachmentRow(
                     label = "Expiry photo (optional)",
-                    hasPhoto = expiryPhotoBytes != null,
+                    hasPhoto = hasExpiryPhoto,
                     isBusy = isBusy,
                     canEdit = true,
                     onTakePhoto = {
@@ -499,8 +525,11 @@ internal fun AddPurchaseItemSheet(
                         activePhotoTarget = "expiry"
                         photoLauncher.launchGallery()
                     },
-                    onRemovePhoto = if (expiryPhotoBytes != null) {
-                        { expiryPhotoBytes = null }
+                    onRemovePhoto = if (hasExpiryPhoto) {
+                        {
+                            expiryPhotoBytes = null
+                            keepExpiryPhotoIdValue = null
+                        }
                     } else {
                         null
                     },
@@ -545,12 +574,12 @@ internal fun AddPurchaseItemSheet(
                                 return@Button
                             }
                         }
-                        val unit = UnitType.entries.firstOrNull { it.name == unitName } ?: selectedIngredient.baseUnit
-                        val zone = StorageZone.entries.firstOrNull { it.name == zoneName } ?: selectedIngredient.defaultZone
+                        val unit = UnitType.entries.firstOrNull { it.name == unitName } ?: activeBaseUnit
+                        val zone = StorageZone.entries.firstOrNull { it.name == zoneName } ?: activeDefaultZone
                         onSaveLine(
                             LogPurchaseLineInput(
-                                ingredientId = selectedIngredient.id,
-                                ingredientName = selectedIngredient.name,
+                                ingredientId = activeIngredientId,
+                                ingredientName = activeDisplayName.orEmpty(),
                                 totalPriceMinor = priceMinor,
                                 packQty = packQty,
                                 unit = unit,
@@ -558,8 +587,8 @@ internal fun AddPurchaseItemSheet(
                                 splitBatches = splitBatches && count > 1,
                                 expiryDate = expiry,
                                 zone = zone,
-                                barcodePhotoId = editingLine?.barcodePhotoId,
-                                expiryPhotoId = editingLine?.expiryPhotoId,
+                                barcodePhotoId = if (barcodeBytes == null) keepBarcodePhotoId else null,
+                                expiryPhotoId = if (expiryPhotoBytes == null) keepExpiryPhotoId else null,
                             ),
                             barcodeBytes,
                             expiryPhotoBytes,

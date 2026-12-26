@@ -104,6 +104,7 @@ import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.formatEpochMillisDate
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.MoneyText
@@ -130,7 +131,10 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 @Serializable
-data class LogPurchaseRoute(val fromShoppingTrip: Boolean = false)
+data class LogPurchaseRoute(
+    val fromShoppingTrip: Boolean = false,
+    val editPurchaseId: String? = null,
+)
 
 data class DraftReceiptPhoto(
     val localId: Int,
@@ -176,6 +180,11 @@ data class LogPurchaseState(
     val draftLines: List<LogPurchaseLineInput> = emptyList(),
     val draftLinePhotos: List<DraftLinePhotos> = emptyList(),
     val draftPhotos: List<DraftReceiptPhoto> = emptyList(),
+    val existingReceiptPhotoIds: List<PhotoId> = emptyList(),
+    val editingPurchaseId: PurchaseId? = null,
+    val isLoadingPurchase: Boolean = false,
+    val editLoadFailed: Boolean = false,
+    val syncLinkedBatches: Boolean = false,
     val completedShoppingItemIds: List<ShoppingItemId> = emptyList(),
     val isBusy: Boolean = false,
     val infoMessage: String? = null,
@@ -185,6 +194,9 @@ data class LogPurchaseState(
         get() = draftLines.fold(0L) { acc, item ->
             if (acc > Long.MAX_VALUE - item.totalPriceMinor) Long.MAX_VALUE else acc + item.totalPriceMinor
         }
+
+    val totalReceiptPhotoCount: Int
+        get() = existingReceiptPhotoIds.size + draftPhotos.size
 
     fun photosForLine(index: Int): DraftLinePhotos =
         draftLinePhotos.getOrElse(index) { DraftLinePhotos() }
@@ -215,6 +227,9 @@ sealed interface LogPurchaseIntent {
     data class RemoveLineItem(val index: Int) : LogPurchaseIntent
     data class AddReceiptPhoto(val bytes: ByteArray) : LogPurchaseIntent
     data class RemoveReceiptPhoto(val localId: Int) : LogPurchaseIntent
+    data class RemoveExistingReceiptPhoto(val photoId: PhotoId) : LogPurchaseIntent
+    data class SetSyncLinkedBatches(val enabled: Boolean) : LogPurchaseIntent
+    data class LoadForEdit(val purchaseId: PurchaseId) : LogPurchaseIntent
     data class PhotoPickerError(val message: String) : LogPurchaseIntent
     data object LoadFromShoppingTrip : LogPurchaseIntent
     data object ClearCheckedShoppingItemsOnly : LogPurchaseIntent
@@ -246,6 +261,8 @@ class LogPurchaseViewModel(
     private var nextPhotoLocalId = 1
     private var loadedTripHouseholdId: HouseholdId? = null
     private var loadingTripHouseholdId: HouseholdId? = null
+    private var loadedEditKey: Pair<HouseholdId, PurchaseId>? = null
+    private var loadingEditKey: Pair<HouseholdId, PurchaseId>? = null
 
     init {
         viewModelScope.launch {
@@ -310,10 +327,13 @@ class LogPurchaseViewModel(
                     if (householdSwitched) {
                         loadedTripHouseholdId = null
                         loadingTripHouseholdId = null
+                        loadedEditKey = null
+                        loadingEditKey = null
                     }
+                    val keepEditingCurrency = state.editingPurchaseId != null && !householdSwitched
                     state.copy(
                         activeHouseholdId = ctx.householdId,
-                        currencyCode = ctx.currencyCode,
+                        currencyCode = if (keepEditingCurrency) state.currencyCode else ctx.currencyCode,
                         canEdit = ctx.canEdit,
                         stores = ctx.stores,
                         ingredients = ctx.ingredients,
@@ -322,6 +342,11 @@ class LogPurchaseViewModel(
                         draftLines = if (householdSwitched) emptyList() else state.draftLines,
                         draftLinePhotos = if (householdSwitched) emptyList() else state.draftLinePhotos,
                         draftPhotos = if (householdSwitched) emptyList() else state.draftPhotos,
+                        existingReceiptPhotoIds = if (householdSwitched) emptyList() else state.existingReceiptPhotoIds,
+                        editingPurchaseId = if (householdSwitched) null else state.editingPurchaseId,
+                        isLoadingPurchase = if (householdSwitched) false else state.isLoadingPurchase,
+                        editLoadFailed = if (householdSwitched) false else state.editLoadFailed,
+                        syncLinkedBatches = if (householdSwitched) false else state.syncLinkedBatches,
                         completedShoppingItemIds = if (householdSwitched) emptyList() else state.completedShoppingItemIds,
                         infoMessage = if (householdSwitched) null else state.infoMessage,
                         errorMessage = if (householdSwitched) null else state.errorMessage,
@@ -388,7 +413,7 @@ class LogPurchaseViewModel(
             draftLinePhotos = state.draftLinePhotos.filterIndexed { i, _ -> i != intent.index },
         )
         is LogPurchaseIntent.AddReceiptPhoto -> {
-            if (state.draftPhotos.size >= PurchaseValidation.MAX_RECEIPT_PHOTOS) {
+            if (state.totalReceiptPhotoCount >= PurchaseValidation.MAX_RECEIPT_PHOTOS) {
                 state.copy(errorMessage = "Attach at most ${PurchaseValidation.MAX_RECEIPT_PHOTOS} receipt photos.")
             } else {
                 val id = nextPhotoLocalId++
@@ -401,6 +426,10 @@ class LogPurchaseViewModel(
         is LogPurchaseIntent.RemoveReceiptPhoto -> state.copy(
             draftPhotos = state.draftPhotos.filterNot { it.localId == intent.localId },
         )
+        is LogPurchaseIntent.RemoveExistingReceiptPhoto -> state.copy(
+            existingReceiptPhotoIds = state.existingReceiptPhotoIds.filterNot { it == intent.photoId },
+        )
+        is LogPurchaseIntent.SetSyncLinkedBatches -> state.copy(syncLinkedBatches = intent.enabled)
         is LogPurchaseIntent.PhotoPickerError -> state.copy(errorMessage = intent.message)
         LogPurchaseIntent.ClearError -> state.copy(errorMessage = null)
         else -> state
@@ -410,10 +439,93 @@ class LogPurchaseViewModel(
         when (intent) {
             is LogPurchaseIntent.CreateStoreInline -> createStoreInline(intent.name, intent.address)
             is LogPurchaseIntent.CreateIngredientInline -> createIngredientInline(intent)
+            is LogPurchaseIntent.LoadForEdit -> loadForEdit(intent.purchaseId)
             LogPurchaseIntent.LoadFromShoppingTrip -> loadFromShoppingTrip()
             LogPurchaseIntent.ClearCheckedShoppingItemsOnly -> clearCheckedShoppingItemsOnly()
             LogPurchaseIntent.SavePurchase -> savePurchase()
             else -> Unit
+        }
+    }
+
+    private fun loadForEdit(purchaseId: PurchaseId) {
+        viewModelScope.launch {
+            val hid = state.value.activeHouseholdId ?: sessionManager.activeHouseholdId.first { it != null } ?: return@launch
+            val key = hid to purchaseId
+            if (loadedEditKey == key || loadingEditKey == key) return@launch
+            loadingEditKey = key
+            updateState {
+                it.copy(
+                    isLoadingPurchase = true,
+                    editLoadFailed = false,
+                    errorMessage = null,
+                )
+            }
+            val purchase = try {
+                purchaseRepository.observePurchase(hid, purchaseId).first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val storeList = try {
+                purchaseRepository.observeStores(hid).first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (state.value.activeHouseholdId == hid) state.value.stores else emptyList()
+            }
+            if (state.value.activeHouseholdId != hid) {
+                if (loadingEditKey == key) loadingEditKey = null
+                return@launch
+            }
+            loadingEditKey = null
+            if (purchase == null) {
+                updateState {
+                    it.copy(
+                        editingPurchaseId = null,
+                        isLoadingPurchase = false,
+                        editLoadFailed = true,
+                        errorMessage = "Purchase not found.",
+                    )
+                }
+                return@launch
+            }
+            loadedEditKey = key
+            val mappedLines = purchase.lineItems.map { item ->
+                val count = (item.packCount ?: 1).coerceIn(1, PurchaseValidation.MAX_PACK_COUNT)
+                val qty = item.packQty ?: (if (count > 1) item.quantity / count else item.quantity)
+                LogPurchaseLineInput(
+                    ingredientId = item.ingredientId,
+                    ingredientName = item.ingredientName.ifBlank { "Ingredient" },
+                    totalPriceMinor = item.totalPriceMinor,
+                    packQty = qty,
+                    unit = item.unit,
+                    packCount = count,
+                    splitBatches = item.splitBatches,
+                    expiryDate = item.expiryDate,
+                    zone = item.zone,
+                    barcodePhotoId = item.barcodePhotoId,
+                    expiryPhotoId = item.expiryPhotoId,
+                )
+            }
+            val matchedStore = purchase.storeId?.let { sid -> storeList.firstOrNull { it.id == sid } }
+            updateState { s ->
+                s.copy(
+                    editingPurchaseId = purchase.id,
+                    isLoadingPurchase = false,
+                    editLoadFailed = false,
+                    currencyCode = purchase.currencyCode ?: s.currencyCode,
+                    selectedStore = matchedStore,
+                    customStoreName = purchase.storeName.ifBlank { matchedStore?.name.orEmpty() },
+                    purchaseDateText = formatEpochMillisDate(purchase.purchasedAtEpochMillis),
+                    draftLines = mappedLines,
+                    draftLinePhotos = List(mappedLines.size) { DraftLinePhotos() },
+                    existingReceiptPhotoIds = purchase.receiptPhotoIds,
+                    draftPhotos = emptyList(),
+                    syncLinkedBatches = false,
+                    errorMessage = null,
+                )
+            }
         }
     }
 
@@ -633,7 +745,7 @@ class LogPurchaseViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
-        if (current.draftPhotos.size > PurchaseValidation.MAX_RECEIPT_PHOTOS) {
+        if (current.totalReceiptPhotoCount > PurchaseValidation.MAX_RECEIPT_PHOTOS) {
             updateState { s ->
                 s.copy(errorMessage = "Attach at most ${PurchaseValidation.MAX_RECEIPT_PHOTOS} receipt photos.")
             }
@@ -734,62 +846,93 @@ class LogPurchaseViewModel(
                     )
                 }
 
+                val allReceiptPhotoIds = current.existingReceiptPhotoIds + receiptPhotoIds
                 val input = LogPurchaseInput(
                     storeId = current.selectedStore?.id,
                     storeName = storeName,
                     purchasedAtEpochMillis = purchasedAtMillis,
                     currencyCode = current.currencyCode,
                     lineItems = enrichedLines,
-                    receiptPhotoIds = receiptPhotoIds,
+                    receiptPhotoIds = allReceiptPhotoIds,
                 )
-                when (val res = purchaseRepository.logPurchase(hid, input)) {
+                val editId = current.editingPurchaseId
+                val saveRes = if (editId != null) {
+                    purchaseRepository.updatePurchase(hid, editId, input, current.syncLinkedBatches)
+                } else {
+                    purchaseRepository.logPurchase(hid, input)
+                }
+                when (saveRes) {
                     is AppResult.Success -> {
                         committed = true
-                        val completedIds = current.completedShoppingItemIds
-                        var clearWarning: String? = null
-                        if (completedIds.isNotEmpty()) {
-                            withContext(NonCancellable) {
-                                when (val del = shoppingListRepository.deleteItems(hid, completedIds)) {
-                                    is AppResult.Success -> analyticsTracker.logEvent(
-                                        "shopping_trip_completed",
-                                        mapOf("cleared_count" to completedIds.size.toString()),
-                                    )
-                                    is AppResult.Failure -> {
-                                        errorReporter.reportIfUnexpected(del.error, "log_purchase_clear_shopping")
-                                        clearWarning = "Purchase saved, but checked shopping list items could not be cleared. Please remove them manually."
-                                    }
-                                }
-                            }
+                        val clearWarning = if (editId == null) {
+                            clearCompletedShoppingItems(hid, current.completedShoppingItemIds)
+                        } else {
+                            null
                         }
-                        analyticsTracker.logEvent(
-                            "purchase_logged",
-                            mapOf(
-                                "item_count" to current.draftLines.size.toString(),
-                                "receipt_count" to receiptPhotoIds.size.toString(),
-                                "has_store" to (storeName.isNotEmpty()).toString(),
-                            ),
-                        )
+                        if (editId == null) {
+                            analyticsTracker.logEvent(
+                                "purchase_logged",
+                                mapOf(
+                                    "item_count" to current.draftLines.size.toString(),
+                                    "receipt_count" to allReceiptPhotoIds.size.toString(),
+                                    "has_store" to (storeName.isNotEmpty()).toString(),
+                                ),
+                            )
+                        } else {
+                            analyticsTracker.logEvent(
+                                "purchase_updated",
+                                mapOf(
+                                    "item_count" to current.draftLines.size.toString(),
+                                    "receipt_count" to allReceiptPhotoIds.size.toString(),
+                                    "sync_batches" to current.syncLinkedBatches.toString(),
+                                    "has_store" to (storeName.isNotEmpty()).toString(),
+                                ),
+                            )
+                        }
                         updateState {
                             it.copy(
                                 isBusy = false,
                                 draftLines = emptyList(),
                                 draftLinePhotos = emptyList(),
                                 draftPhotos = emptyList(),
+                                existingReceiptPhotoIds = emptyList(),
                                 completedShoppingItemIds = emptyList(),
                                 infoMessage = null,
                                 errorMessage = null,
                             )
                         }
-                        emitEffect(LogPurchaseEffect.PurchaseSaved(res.data.id, clearWarning))
+                        emitEffect(LogPurchaseEffect.PurchaseSaved(saveRes.data.id, clearWarning))
                     }
                     is AppResult.Failure -> {
-                        errorReporter.reportIfUnexpected(res.error, "log_purchase_save")
-                        updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                        errorReporter.reportIfUnexpected(saveRes.error, if (editId != null) "log_purchase_update" else "log_purchase_save")
+                        updateState { it.copy(isBusy = false, errorMessage = saveRes.error.message) }
                     }
                 }
             } finally {
                 if (!committed) {
                     rollbackPhotos(hid, uploadedPhotoIds)
+                }
+            }
+        }
+    }
+
+    private suspend fun clearCompletedShoppingItems(
+        householdId: HouseholdId,
+        completedIds: List<ShoppingItemId>,
+    ): String? {
+        if (completedIds.isEmpty()) return null
+        return withContext(NonCancellable) {
+            when (val del = shoppingListRepository.deleteItems(householdId, completedIds)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent(
+                        "shopping_trip_completed",
+                        mapOf("cleared_count" to completedIds.size.toString()),
+                    )
+                    null
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(del.error, "log_purchase_clear_shopping")
+                    "Purchase saved, but checked shopping list items could not be cleared. Please remove them manually."
                 }
             }
         }

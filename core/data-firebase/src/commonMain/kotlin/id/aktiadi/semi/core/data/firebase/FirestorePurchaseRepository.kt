@@ -12,6 +12,7 @@ import id.aktiadi.semi.core.domain.ComputePriceSummaryUseCase
 import id.aktiadi.semi.core.domain.CreateStoreInput
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.LogPurchaseInput
+import id.aktiadi.semi.core.domain.LogPurchaseLineInput
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.model.BatchId
@@ -54,6 +55,9 @@ private data class FirestorePurchaseLineItem(
     val unitCostMinor: Long = 0L,
     val zone: String? = null,
     val expiryDate: String? = null,
+    val splitBatches: Boolean = false,
+    val barcodePhotoId: String? = null,
+    val expiryPhotoId: String? = null,
 )
 
 private class PurchaseValidationException(val error: AppError.Validation) : Exception(error.message)
@@ -235,6 +239,7 @@ class FirestorePurchaseRepository(
                 totalPurchaseMinor = saturatingAdd(totalPurchaseMinor, line.totalPriceMinor)
                 val displayName = line.ingredientName.trim().ifEmpty { meta.name }
 
+                val isSplit = line.splitBatches && line.packCount > 1
                 modelLines.add(
                     PurchaseLineItem(
                         ingredientId = line.ingredientId,
@@ -247,6 +252,9 @@ class FirestorePurchaseRepository(
                         packQty = line.packQty,
                         expiryDate = line.expiryDate,
                         zone = zone,
+                        splitBatches = isSplit,
+                        barcodePhotoId = line.barcodePhotoId,
+                        expiryPhotoId = line.expiryPhotoId,
                     ),
                 )
 
@@ -260,8 +268,11 @@ class FirestorePurchaseRepository(
                     "packCount" to line.packCount,
                     "unitCostMinor" to unitPriceMinor,
                     "zone" to zone.name,
+                    "splitBatches" to isSplit,
                 )
                 line.expiryDate?.let { lineMap["expiryDate"] = it.toString() }
+                line.barcodePhotoId?.let { lineMap["barcodePhotoId"] = it.value }
+                line.expiryPhotoId?.let { lineMap["expiryPhotoId"] = it.value }
                 serializedLines.add(lineMap)
 
                 // Create combined or separate batches
@@ -409,6 +420,419 @@ class FirestorePurchaseRepository(
                 createdBy = UserId(uid),
             )
         }
+    }
+
+    override suspend fun updatePurchase(
+        householdId: HouseholdId,
+        purchaseId: PurchaseId,
+        input: LogPurchaseInput,
+        syncLinkedBatches: Boolean,
+    ): AppResult<Purchase> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        PurchaseValidation.validatePurchaseLines(input.lineItems)?.let { return AppResult.Failure(it) }
+        PurchaseValidation.validateReceiptPhotos(input.receiptPhotoIds)?.let { return AppResult.Failure(it) }
+        val cleanStoreName = input.storeName.trim()
+        if (cleanStoreName.isNotEmpty()) {
+            PurchaseValidation.validateStoreName(cleanStoreName)?.let { return AppResult.Failure(it) }
+        }
+        val currencyCode = input.currencyCode.trim().uppercase()
+        if (!Regex("^[A-Z]{3}$").matches(currencyCode)) {
+            return AppResult.Failure(AppError.Validation("Invalid currency code.", field = "currencyCode"))
+        }
+        val cleanStoreId = input.storeId?.value?.takeIf { it.isNotBlank() }?.let(::StoreId)
+
+        return runPurchaseCall {
+            val purchasedAtTs = epochMillisToTimestamp(input.purchasedAtEpochMillis)
+            val purchaseRef = purchasesRef(householdId).document(purchaseId.value)
+            val oldPurchase = purchaseRef.get().toActivePurchaseOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: purchase ${purchaseId.value}")
+
+            val linkedPriceDocs = priceHistoryRef(householdId)
+                .where { "purchaseId" equalTo purchaseId.value }
+                .get()
+                .documents
+            val linkedPriceIds = linkedPriceDocs.map { it.id }.toSet()
+
+            val activeLinkedBatches = if (syncLinkedBatches) {
+                batchesRef(householdId)
+                    .where { "purchaseId" equalTo purchaseId.value }
+                    .get()
+                    .documents
+                    .mapNotNull { it.toActiveBatchOrNull() }
+            } else {
+                emptyList()
+            }
+            val removedBatchIds = activeLinkedBatches.map { it.id }.toSet()
+
+            val newIngIds = input.lineItems.map { it.ingredientId }.distinct()
+            val newIngIdSet = newIngIds.toSet()
+            val affectedIngIds = buildSet {
+                oldPurchase.lineItems.forEach { add(it.ingredientId) }
+                linkedPriceDocs.mapNotNull { it.toPriceHistoryOrNull()?.ingredientId }.forEach { add(it) }
+                activeLinkedBatches.forEach { add(it.ingredientId) }
+                addAll(newIngIds)
+            }
+
+            val ingSnapshots = mutableMapOf<IngredientId, IngredientMeta>()
+            val existingBatchesByIng = mutableMapOf<IngredientId, List<StockBatch>>()
+            val existingHistoryByIng = mutableMapOf<IngredientId, List<PriceHistoryEntry>>()
+            for (ingId in affectedIngIds) {
+                val snap = ingredientsRef(householdId).document(ingId.value).get()
+                val meta = snap.toIngredientMetaOrNull()
+                if (meta == null) {
+                    if (syncLinkedBatches && ingId in newIngIdSet) {
+                        throw PurchaseValidationException(
+                            AppError.Validation(
+                                "One of the selected ingredients no longer exists. Remove it or uncheck 'Update linked fridge stock batches'.",
+                                field = "lineItems",
+                            ),
+                        )
+                    }
+                    continue
+                }
+                ingSnapshots[ingId] = meta
+                existingHistoryByIng[ingId] = fetchPriceHistory(householdId, ingId)
+                    .filterNot { it.id.value in linkedPriceIds }
+                if (syncLinkedBatches) {
+                    existingBatchesByIng[ingId] = fetchActiveBatches(householdId, ingId)
+                }
+            }
+
+            for (line in input.lineItems) {
+                val meta = ingSnapshots[line.ingredientId] ?: continue
+                InventoryValidation.validateUnitCompatible(line.unit, meta.baseUnit)?.let {
+                    throw PurchaseValidationException(it)
+                }
+            }
+
+            val ops = mutableListOf<BatchOp>()
+            for (doc in linkedPriceDocs) {
+                ops.add(BatchOp.DeleteDoc(doc.reference))
+            }
+            if (syncLinkedBatches) {
+                appendSoftDeleteBatchesOps(householdId, uid, activeLinkedBatches, "Purchase edited", ops)
+            }
+
+            val serializedLines = mutableListOf<Map<String, Any>>()
+            val modelLines = mutableListOf<PurchaseLineItem>()
+            val addedBatchesByIng = mutableMapOf<IngredientId, MutableList<StockBatch>>()
+            val addedHistoryByIng = mutableMapOf<IngredientId, MutableList<PriceHistoryEntry>>()
+            val lastPackByIng = mutableMapOf<IngredientId, Pair<Double, UnitType>>()
+            var totalPurchaseMinor = 0L
+
+            for (line in input.lineItems) {
+                val meta = ingSnapshots[line.ingredientId]
+                val totalQty = line.packQty * line.packCount
+                val totalBaseQty = UnitConverter.toBase(Quantity(totalQty, line.unit))
+                val unitPriceMinor = UnitPriceCalculator.computeUnitPriceMinor(
+                    totalPriceMinor = line.totalPriceMinor,
+                    totalBaseQty = totalBaseQty,
+                    family = line.unit.family,
+                )
+                val zone = line.zone ?: meta?.defaultZone ?: StorageZone.FRIDGE
+                val displayName = line.ingredientName.trim().ifEmpty { meta?.name.orEmpty() }
+                val isSplit = line.splitBatches && line.packCount > 1
+                totalPurchaseMinor = saturatingAdd(totalPurchaseMinor, line.totalPriceMinor)
+
+                modelLines.add(
+                    PurchaseLineItem(
+                        ingredientId = line.ingredientId,
+                        totalPriceMinor = line.totalPriceMinor,
+                        quantity = totalQty,
+                        unit = line.unit,
+                        packCount = line.packCount,
+                        unitCostMinor = unitPriceMinor,
+                        ingredientName = displayName,
+                        packQty = line.packQty,
+                        expiryDate = line.expiryDate,
+                        zone = zone,
+                        splitBatches = isSplit,
+                        barcodePhotoId = line.barcodePhotoId,
+                        expiryPhotoId = line.expiryPhotoId,
+                    ),
+                )
+                val lineMap = mutableMapOf<String, Any>(
+                    "ingredientId" to line.ingredientId.value,
+                    "ingredientName" to displayName,
+                    "totalPriceMinor" to line.totalPriceMinor,
+                    "quantity" to totalQty,
+                    "unit" to line.unit.name,
+                    "packQty" to line.packQty,
+                    "packCount" to line.packCount,
+                    "unitCostMinor" to unitPriceMinor,
+                    "zone" to zone.name,
+                    "splitBatches" to isSplit,
+                )
+                line.expiryDate?.let { lineMap["expiryDate"] = it.toString() }
+                line.barcodePhotoId?.let { lineMap["barcodePhotoId"] = it.value }
+                line.expiryPhotoId?.let { lineMap["expiryPhotoId"] = it.value }
+                serializedLines.add(lineMap)
+
+                if (syncLinkedBatches && meta != null) {
+                    val created = appendLineBatchAndBuyOps(
+                        householdId = householdId,
+                        purchaseId = purchaseId,
+                        uid = uid,
+                        cleanStoreName = cleanStoreName,
+                        line = line,
+                        zone = zone,
+                        meta = meta,
+                        totalQty = totalQty,
+                        totalBaseQty = totalBaseQty,
+                        unitPriceMinor = unitPriceMinor,
+                        ops = ops,
+                    )
+                    addedBatchesByIng.getOrPut(line.ingredientId) { mutableListOf() }.addAll(created)
+                }
+
+                val phRef = priceHistoryRef(householdId).document
+                val phData = mutableMapOf<String, Any>(
+                    "ingredientId" to line.ingredientId.value,
+                    "purchaseId" to purchaseId.value,
+                    "unitPriceMinor" to unitPriceMinor,
+                    "packQty" to line.packQty,
+                    "unit" to line.unit.name,
+                    "purchasedAt" to purchasedAtTs,
+                    "createdAt" to FieldValue.serverTimestamp,
+                )
+                cleanStoreId?.let { phData["storeId"] = it.value }
+                ops.add(BatchOp.SetDoc(phRef, phData))
+                addedHistoryByIng.getOrPut(line.ingredientId) { mutableListOf() }.add(
+                    PriceHistoryEntry(
+                        id = PriceHistoryId(phRef.id),
+                        ingredientId = line.ingredientId,
+                        storeId = cleanStoreId,
+                        purchaseId = purchaseId,
+                        unitPriceMinor = unitPriceMinor,
+                        packQty = line.packQty,
+                        unit = line.unit,
+                        purchasedAtEpochMillis = input.purchasedAtEpochMillis,
+                    ),
+                )
+                lastPackByIng[line.ingredientId] = line.packQty to line.unit
+            }
+
+            // Use UpdateDoc so immutable fields createdBy and createdAt remain unchanged.
+            val purchaseUpdate = mutableMapOf<String, Any?>(
+                "storeId" to (cleanStoreId?.value ?: FieldValue.delete),
+                "storeName" to (cleanStoreName.ifEmpty { null } ?: FieldValue.delete),
+                "purchasedAt" to purchasedAtTs,
+                "totalMinor" to totalPurchaseMinor,
+                "currencyCode" to currencyCode,
+                "lineItems" to serializedLines,
+                "receiptPhotoIds" to (input.receiptPhotoIds.map { it.value }.ifEmpty { null } ?: FieldValue.delete),
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            ops.add(0, BatchOp.UpdateDoc(purchaseRef, purchaseUpdate))
+
+            val photoDeletes = collectObsoletePhotoDeletes(
+                oldPurchase = oldPurchase,
+                input = input,
+                syncLinkedBatches = syncLinkedBatches,
+                activeLinkedBatches = activeLinkedBatches,
+                existingBatchesByIng = existingBatchesByIng,
+                removedBatchIds = removedBatchIds,
+            )
+            for (photoId in photoDeletes) {
+                ops.add(BatchOp.DeleteDoc(photoBlobsRef(householdId).document(photoId.value)))
+            }
+
+            for ((ingId, meta) in ingSnapshots) {
+                val allHistory = existingHistoryByIng[ingId].orEmpty() + addedHistoryByIng[ingId].orEmpty()
+                val summary = computePriceSummary(allHistory)
+                val updateData = mutableMapOf<String, Any?>(
+                    "bestKnownStoreId" to (summary.bestKnownStoreId?.value ?: FieldValue.delete),
+                    "bestKnownUnitPriceMinor" to (summary.bestKnownUnitPriceMinor ?: FieldValue.delete),
+                    "latestUnitPriceMinor" to (summary.latestUnitPriceMinor ?: FieldValue.delete),
+                    "lastPurchasedAt" to (summary.lastPurchasedAtEpochMillis?.let(::epochMillisToTimestamp) ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                )
+                if (syncLinkedBatches) {
+                    val remaining = existingBatchesByIng[ingId].orEmpty().filterNot { it.id in removedBatchIds }
+                    val nextBatches = remaining + addedBatchesByIng[ingId].orEmpty()
+                    updateData["cachedTotalQty"] = computeTotalBaseQty(nextBatches)
+                    updateData["nearestExpiry"] = computeNearestExpiry(nextBatches)?.toString() ?: FieldValue.delete
+                    val wasInOldPurchase = oldPurchase.lineItems.any { it.ingredientId == ingId }
+                    if (meta.trackingMode == TrackingMode.LEVEL && ingId in newIngIdSet && !wasInOldPurchase) {
+                        updateData["stapleLevel"] = StapleLevel.FULL.name
+                    }
+                    val lastPurchasedAt = summary.lastPurchasedAtEpochMillis
+                    val isLatestPurchase = lastPurchasedAt == null ||
+                        input.purchasedAtEpochMillis >= lastPurchasedAt
+                    if (isLatestPurchase) {
+                        lastPackByIng[ingId]?.let { (pQty, pUnit) ->
+                            updateData["usualPackQty"] = pQty
+                            updateData["usualPackUnit"] = pUnit.name
+                        }
+                    }
+                }
+                ops.add(BatchOp.UpdateDoc(ingredientsRef(householdId).document(ingId.value), updateData))
+            }
+
+            if (ops.size > PurchaseValidation.MAX_ATOMIC_BATCH_OPS) {
+                throw PurchaseValidationException(
+                    AppError.Validation(
+                        "This edit makes too many stock updates at once. Uncheck 'Replace linked fridge stock batches' or disable separate batches and try again.",
+                        field = "lineItems",
+                    ),
+                )
+            }
+            commitOpsAtomic(ops)
+
+            Purchase(
+                id = purchaseId,
+                storeId = cleanStoreId,
+                storeName = cleanStoreName,
+                purchasedAtEpochMillis = input.purchasedAtEpochMillis,
+                totalMinor = totalPurchaseMinor,
+                currencyCode = currencyCode,
+                lineItems = modelLines,
+                receiptPhotoIds = input.receiptPhotoIds,
+                linkedTxId = oldPurchase.linkedTxId,
+                createdBy = oldPurchase.createdBy ?: UserId(uid),
+            )
+        }
+    }
+
+    private fun appendSoftDeleteBatchesOps(
+        householdId: HouseholdId,
+        uid: String,
+        batches: List<StockBatch>,
+        note: String,
+        ops: MutableList<BatchOp>,
+    ) {
+        for (batch in batches) {
+            ops.add(
+                BatchOp.UpdateDoc(
+                    batchesRef(householdId).document(batch.id.value),
+                    mapOf<String, Any?>(
+                        "remainingQty" to 0.0,
+                        "deletedAt" to FieldValue.serverTimestamp,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                ),
+            )
+            val remBase = UnitConverter.toBase(Quantity(batch.remainingQty, batch.unit))
+            if (remBase <= 1e-9) continue
+            ops.add(
+                BatchOp.SetDoc(
+                    eventsRef(householdId).document,
+                    mapOf<String, Any>(
+                        "ingredientId" to batch.ingredientId.value,
+                        "batchId" to batch.id.value,
+                        "type" to StockEventType.ADJUST.name,
+                        "deltaQty" to -remBase,
+                        "unit" to batch.unit.baseUnit.name,
+                        "unitCostMinor" to batch.unitCostMinor.coerceAtLeast(0L),
+                        "note" to note,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp,
+                    ),
+                ),
+            )
+        }
+    }
+
+    private fun appendLineBatchAndBuyOps(
+        householdId: HouseholdId,
+        purchaseId: PurchaseId,
+        uid: String,
+        cleanStoreName: String,
+        line: LogPurchaseLineInput,
+        zone: StorageZone,
+        meta: IngredientMeta,
+        totalQty: Double,
+        totalBaseQty: Double,
+        unitPriceMinor: Long,
+        ops: MutableList<BatchOp>,
+    ): List<StockBatch> {
+        val batchCount = if (line.splitBatches && line.packCount > 1) line.packCount else 1
+        val perBatchQty = if (batchCount == 1) totalQty else line.packQty
+        val created = mutableListOf<StockBatch>()
+        repeat(batchCount) {
+            val bRef = batchesRef(householdId).document
+            val bId = BatchId(bRef.id)
+            val batchData = mutableMapOf<String, Any>(
+                "ingredientId" to line.ingredientId.value,
+                "zone" to zone.name,
+                "remainingQty" to perBatchQty,
+                "initialQty" to perBatchQty,
+                "unit" to line.unit.name,
+                "unitCostMinor" to unitPriceMinor,
+                "purchaseId" to purchaseId.value,
+                "createdAt" to FieldValue.serverTimestamp,
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            line.expiryDate?.let { batchData["expiryDate"] = it.toString() }
+            line.barcodePhotoId?.let { batchData["barcodePhotoId"] = it.value }
+            line.expiryPhotoId?.let { batchData["expiryPhotoId"] = it.value }
+            ops.add(BatchOp.SetDoc(bRef, batchData))
+            created.add(
+                StockBatch(
+                    id = bId,
+                    ingredientId = line.ingredientId,
+                    zone = zone,
+                    remainingQty = perBatchQty,
+                    unit = line.unit,
+                    expiryDate = line.expiryDate,
+                    unitCostMinor = unitPriceMinor,
+                    barcodePhotoId = line.barcodePhotoId,
+                    expiryPhotoId = line.expiryPhotoId,
+                    purchaseId = purchaseId,
+                ),
+            )
+        }
+        val eventData = mutableMapOf<String, Any>(
+            "ingredientId" to line.ingredientId.value,
+            "type" to StockEventType.BUY.name,
+            "deltaQty" to totalBaseQty,
+            "unit" to meta.baseUnit.name,
+            "unitCostMinor" to unitPriceMinor,
+            "createdBy" to uid,
+            "createdAt" to FieldValue.serverTimestamp,
+        )
+        created.firstOrNull()?.let { eventData["batchId"] = it.id.value }
+        if (cleanStoreName.isNotEmpty()) {
+            eventData["note"] = "Bought at ${cleanStoreName.take(280)}"
+        }
+        ops.add(BatchOp.SetDoc(eventsRef(householdId).document, eventData))
+        return created
+    }
+
+    private fun collectObsoletePhotoDeletes(
+        oldPurchase: Purchase,
+        input: LogPurchaseInput,
+        syncLinkedBatches: Boolean,
+        activeLinkedBatches: List<StockBatch>,
+        existingBatchesByIng: Map<IngredientId, List<StockBatch>>,
+        removedBatchIds: Set<BatchId>,
+    ): Set<PhotoId> {
+        val retainedPhotoIds = buildSet {
+            addAll(input.receiptPhotoIds)
+            input.lineItems.forEach { line ->
+                line.barcodePhotoId?.let(::add)
+                line.expiryPhotoId?.let(::add)
+            }
+        }
+        val candidates = mutableSetOf<PhotoId>()
+        oldPurchase.receiptPhotoIds.filterNot { it in retainedPhotoIds }.forEach { candidates.add(it) }
+        if (syncLinkedBatches) {
+            val remainingOtherBatches = existingBatchesByIng.values.flatten()
+                .filterNot { it.id in removedBatchIds }
+            val stillReferenced = buildSet {
+                remainingOtherBatches.forEach { b ->
+                    b.barcodePhotoId?.let(::add)
+                    b.expiryPhotoId?.let(::add)
+                }
+            }
+            activeLinkedBatches.forEach { b ->
+                listOfNotNull(b.barcodePhotoId, b.expiryPhotoId)
+                    .filterNot { it in retainedPhotoIds || it in stillReferenced }
+                    .forEach { candidates.add(it) }
+            }
+        }
+        return candidates
     }
 
     override suspend fun deletePurchase(
@@ -681,6 +1105,9 @@ class FirestorePurchaseRepository(
             packQty = packQty?.takeIf { it.isFinite() && it > 0.0 },
             expiryDate = parsedExpiry,
             zone = parsedZone,
+            splitBatches = splitBatches,
+            barcodePhotoId = barcodePhotoId?.takeIf { it.isNotBlank() }?.let(::PhotoId),
+            expiryPhotoId = expiryPhotoId?.takeIf { it.isNotBlank() }?.let(::PhotoId),
         )
     }
 

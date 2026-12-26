@@ -107,6 +107,9 @@ data class PurchaseLineItem(
     val packQty: Double? = null,
     val expiryDate: LocalDate? = null,
     val zone: StorageZone? = null,
+    val splitBatches: Boolean = false,
+    val barcodePhotoId: PhotoId? = null,
+    val expiryPhotoId: PhotoId? = null,
 )
 
 @Serializable

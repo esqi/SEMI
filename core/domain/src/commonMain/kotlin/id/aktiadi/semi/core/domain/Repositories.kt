@@ -237,6 +237,12 @@ interface PurchaseRepository {
     fun observePurchase(householdId: HouseholdId, purchaseId: PurchaseId): Flow<Purchase?>
     fun observePriceHistory(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<PriceHistoryEntry>>
     suspend fun logPurchase(householdId: HouseholdId, input: LogPurchaseInput): AppResult<Purchase>
+    suspend fun updatePurchase(
+        householdId: HouseholdId,
+        purchaseId: PurchaseId,
+        input: LogPurchaseInput,
+        syncLinkedBatches: Boolean = true,
+    ): AppResult<Purchase>
     suspend fun deletePurchase(
         householdId: HouseholdId,
         purchaseId: PurchaseId,
@@ -255,6 +261,13 @@ object NoOpPurchaseRepository : PurchaseRepository {
         ingredientId: IngredientId,
     ): Flow<List<PriceHistoryEntry>> = flowOf(emptyList())
     override suspend fun logPurchase(householdId: HouseholdId, input: LogPurchaseInput): AppResult<Purchase> =
+        AppResult.Failure(AppError.Unknown("PurchaseRepository not configured"))
+    override suspend fun updatePurchase(
+        householdId: HouseholdId,
+        purchaseId: PurchaseId,
+        input: LogPurchaseInput,
+        syncLinkedBatches: Boolean,
+    ): AppResult<Purchase> =
         AppResult.Failure(AppError.Unknown("PurchaseRepository not configured"))
     override suspend fun deletePurchase(
         householdId: HouseholdId,

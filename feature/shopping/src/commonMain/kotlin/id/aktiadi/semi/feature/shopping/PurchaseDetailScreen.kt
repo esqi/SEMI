@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -228,6 +229,7 @@ fun PurchaseDetailScreen(
     purchaseId: PurchaseId,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onEdit: (PurchaseId) -> Unit = {},
     viewModel: PurchaseDetailViewModel = koinViewModel(),
     photoStorage: PhotoStorage = koinInject(),
 ) {
@@ -262,6 +264,15 @@ fun PurchaseDetailScreen(
                 },
                 actions = {
                     if (state.canEdit && state.purchase != null) {
+                        IconButton(
+                            onClick = { onEdit(purchaseId) },
+                            enabled = !state.isBusy,
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit purchase",
+                            )
+                        }
                         IconButton(
                             onClick = { showDeleteDialog = true },
                             enabled = !state.isBusy,
