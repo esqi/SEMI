@@ -29,8 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.BiometricAuthResult
+import id.aktiadi.semi.core.ui.platform.PlatformBackHandler
+import id.aktiadi.semi.core.ui.platform.lockDialogProperties
 import id.aktiadi.semi.core.ui.platform.rememberBiometricAuthenticator
 
 @Composable
@@ -38,7 +41,10 @@ fun AppLockOverlay(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Obtain authenticator before entering Dialog so Android LocalContext stays bound to FragmentActivity.
     val authenticator = rememberBiometricAuthenticator()
+    // Defense-in-depth on the Activity back dispatcher (Dialog intercepts Back inside its own window).
+    PlatformBackHandler(enabled = true) {}
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var autoPrompted by remember { mutableStateOf(false) }
 
@@ -63,56 +69,61 @@ fun AppLockOverlay(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+    Dialog(
+        onDismissRequest = {},
+        properties = lockDialogProperties(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
         ) {
-            Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = "Locked",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(56.dp),
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = "SEMI is locked",
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Use Face ID, fingerprint, or your device PIN to access your kitchen.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            errorMessage?.let { msg ->
-                Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "Locked",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(56.dp),
+                )
+                Spacer(Modifier.height(20.dp))
                 Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    text = "SEMI is locked",
+                    style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center,
                 )
-            }
-            Spacer(Modifier.height(28.dp))
-            Button(
-                onClick = ::triggerUnlock,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Unlock with Biometrics / PIN")
-            }
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onSignOut) {
-                Text("Sign Out")
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Use Face ID, fingerprint, or your device PIN to access your kitchen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                errorMessage?.let { msg ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Spacer(Modifier.height(28.dp))
+                Button(
+                    onClick = ::triggerUnlock,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Unlock with Biometrics / PIN")
+                }
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onSignOut) {
+                    Text("Sign Out")
+                }
             }
         }
     }

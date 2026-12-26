@@ -22,10 +22,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -146,69 +153,99 @@ fun SemiApp() {
                     AuthScreen()
                 }
                 is AuthState.Authenticated -> {
-                    if (appLockState.isLocked) {
-                        // Render lock screen instead of the home shell so predictive Back and taps cannot reach hidden routes.
-                        AppLockOverlay(
-                            onSignOut = {
-                                scope.launch {
-                                    // Unconditional reset acts as an anti-lockout escape hatch even if signOut() fails offline.
-                                    authRepository.signOut()
-                                    DeepLinkHandler.consume()
-                                    AppLockController.resetOnSignOut()
-                                    sessionManager.clearSession()
-                                }
-                            },
-                        )
-                    } else {
-                        val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
-                        val householdsState by androidx.compose.runtime.remember(current.userId) {
-                            householdRepository.observeHouseholds(current.userId)
-                                .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
-                                .catch { e ->
-                                    if (e is CancellationException) throw e
-                                    emit(emptyList())
-                                }
-                        }.collectAsStateWithLifecycle(initialValue = null)
-
-                        val households = householdsState
-                        val knownHouseholdIds = androidx.compose.runtime.remember(current.userId) {
-                            mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
+                    val focusManager = LocalFocusManager.current
+                    val keyboardController = LocalSoftwareKeyboardController.current
+                    var hasUnlockedOnce by remember(current.userId) { mutableStateOf(!appLockState.isLocked) }
+                    LaunchedEffect(appLockState.isLocked, current.userId) {
+                        if (appLockState.isLocked) {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        } else if (!hasUnlockedOnce) {
+                            hasUnlockedOnce = true
                         }
-                        LaunchedEffect(households, activeHouseholdId) {
-                            if (households != null && households.isNotEmpty()) {
-                                val currentIds = households.map { it.id }.toSet()
-                                val activeRemoved = activeHouseholdId != null &&
-                                    activeHouseholdId !in currentIds &&
-                                    activeHouseholdId in knownHouseholdIds
-                                knownHouseholdIds.addAll(currentIds)
-                                if (activeHouseholdId == null || activeRemoved) {
-                                    sessionManager.setActiveHousehold(households.first().id)
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (hasUnlockedOnce) {
+                            // Keep navigation and in-progress ViewModel drafts mounted across relocks.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(
+                                        if (appLockState.isLocked) {
+                                            Modifier
+                                                .clearAndSetSemantics {}
+                                                .focusProperties { canFocus = false }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            ) {
+                                val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
+                                val householdsState by remember(current.userId) {
+                                    householdRepository.observeHouseholds(current.userId)
+                                        .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
+                                        .catch { e ->
+                                            if (e is CancellationException) throw e
+                                            emit(emptyList())
+                                        }
+                                }.collectAsStateWithLifecycle(initialValue = null)
+
+                                val households = householdsState
+                                val knownHouseholdIds = remember(current.userId) {
+                                    mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
+                                }
+                                LaunchedEffect(households, activeHouseholdId) {
+                                    if (households != null && households.isNotEmpty()) {
+                                        val currentIds = households.map { it.id }.toSet()
+                                        val activeRemoved = activeHouseholdId != null &&
+                                            activeHouseholdId !in currentIds &&
+                                            activeHouseholdId in knownHouseholdIds
+                                        knownHouseholdIds.addAll(currentIds)
+                                        if (activeHouseholdId == null || activeRemoved) {
+                                            sessionManager.setActiveHousehold(households.first().id)
+                                        }
+                                    }
+                                }
+
+                                when {
+                                    households == null -> {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator()
+                                        }
+                                    }
+                                    households.isEmpty() -> {
+                                        LaunchedEffect(Unit) { analyticsTracker.logScreenView("onboarding") }
+                                        OnboardingScreen()
+                                    }
+                                    else -> {
+                                        CoachMarkHost(
+                                            onStepDismissed = { id ->
+                                                analyticsTracker.logEvent("ftue_step_seen", mapOf("step" to id.key))
+                                            },
+                                            onTourSkipped = {
+                                                analyticsTracker.logEvent("ftue_tour_skipped")
+                                            },
+                                        ) {
+                                            AuthenticatedHomeShell(analyticsTracker)
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        when {
-                            households == null -> {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
-                            }
-                            households.isEmpty() -> {
-                                LaunchedEffect(Unit) { analyticsTracker.logScreenView("onboarding") }
-                                OnboardingScreen()
-                            }
-                            else -> {
-                                CoachMarkHost(
-                                    onStepDismissed = { id ->
-                                        analyticsTracker.logEvent("ftue_step_seen", mapOf("step" to id.key))
-                                    },
-                                    onTourSkipped = {
-                                        analyticsTracker.logEvent("ftue_tour_skipped")
-                                    },
-                                ) {
-                                    AuthenticatedHomeShell(analyticsTracker)
-                                }
-                            }
+                        if (appLockState.isLocked) {
+                            // Full-screen non-dismissable Dialog sits above sheets/dialogs and blocks Back and taps.
+                            AppLockOverlay(
+                                onSignOut = {
+                                    scope.launch {
+                                        // Unconditional reset acts as an anti-lockout escape hatch even if signOut() fails offline.
+                                        authRepository.signOut()
+                                        DeepLinkHandler.consume()
+                                        sessionManager.clearSession()
+                                        AppLockController.resetOnSignOut()
+                                    }
+                                },
+                            )
                         }
                     }
                 }
