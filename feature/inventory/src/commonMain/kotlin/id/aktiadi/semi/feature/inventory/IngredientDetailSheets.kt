@@ -104,6 +104,7 @@ import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
 import id.aktiadi.semi.core.ui.components.PhotoViewerDialog
+import id.aktiadi.semi.core.ui.components.SemiDatePickerField
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import kotlinx.coroutines.CancellationException
@@ -301,25 +302,23 @@ internal fun BatchEditorSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = qtyText,
-                    onValueChange = { qtyText = it },
-                    label = { Text("Quantity") },
-                    singleLine = true,
-                    enabled = !isBusy,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = expiryText,
-                    onValueChange = { expiryText = it },
-                    label = { Text("Expiry YYYY-MM-DD") },
-                    singleLine = true,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1.3f),
-                )
-            }
+            OutlinedTextField(
+                value = qtyText,
+                onValueChange = { qtyText = it },
+                label = { Text("Quantity") },
+                singleLine = true,
+                enabled = !isBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SemiDatePickerField(
+                value = expiryText,
+                onValueChange = { expiryText = it },
+                label = "Expiry date (optional)",
+                clearable = true,
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 compatibleUnits.forEach { u ->
