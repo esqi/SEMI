@@ -137,6 +137,33 @@ data class DraftReceiptPhoto(
     val bytes: ByteArray,
 )
 
+data class DraftLinePhotos(
+    val barcodeBytes: ByteArray? = null,
+    val expiryBytes: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DraftLinePhotos) return false
+        val sameBarcode = if (barcodeBytes == null || other.barcodeBytes == null) {
+            barcodeBytes == null && other.barcodeBytes == null
+        } else {
+            barcodeBytes.contentEquals(other.barcodeBytes)
+        }
+        val sameExpiry = if (expiryBytes == null || other.expiryBytes == null) {
+            expiryBytes == null && other.expiryBytes == null
+        } else {
+            expiryBytes.contentEquals(other.expiryBytes)
+        }
+        return sameBarcode && sameExpiry
+    }
+
+    override fun hashCode(): Int {
+        var result = barcodeBytes?.contentHashCode() ?: 0
+        result = 31 * result + (expiryBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
 data class LogPurchaseState(
     val activeHouseholdId: HouseholdId? = null,
     val currencyCode: String = CurrencySpec.IDR.code,
@@ -147,6 +174,7 @@ data class LogPurchaseState(
     val customStoreName: String = "",
     val purchaseDateText: String = todayLocalDate().toString(),
     val draftLines: List<LogPurchaseLineInput> = emptyList(),
+    val draftLinePhotos: List<DraftLinePhotos> = emptyList(),
     val draftPhotos: List<DraftReceiptPhoto> = emptyList(),
     val completedShoppingItemIds: List<ShoppingItemId> = emptyList(),
     val isBusy: Boolean = false,
@@ -157,6 +185,9 @@ data class LogPurchaseState(
         get() = draftLines.fold(0L) { acc, item ->
             if (acc > Long.MAX_VALUE - item.totalPriceMinor) Long.MAX_VALUE else acc + item.totalPriceMinor
         }
+
+    fun photosForLine(index: Int): DraftLinePhotos =
+        draftLinePhotos.getOrElse(index) { DraftLinePhotos() }
 }
 
 sealed interface LogPurchaseIntent {
@@ -170,7 +201,17 @@ sealed interface LogPurchaseIntent {
         val baseUnit: UnitType,
         val trackingMode: TrackingMode,
     ) : LogPurchaseIntent
-    data class AddLineItem(val line: LogPurchaseLineInput) : LogPurchaseIntent
+    data class AddLineItem(
+        val line: LogPurchaseLineInput,
+        val barcodePhotoBytes: ByteArray? = null,
+        val expiryPhotoBytes: ByteArray? = null,
+    ) : LogPurchaseIntent
+    data class UpdateLineItem(
+        val index: Int,
+        val line: LogPurchaseLineInput,
+        val barcodePhotoBytes: ByteArray? = null,
+        val expiryPhotoBytes: ByteArray? = null,
+    ) : LogPurchaseIntent
     data class RemoveLineItem(val index: Int) : LogPurchaseIntent
     data class AddReceiptPhoto(val bytes: ByteArray) : LogPurchaseIntent
     data class RemoveReceiptPhoto(val localId: Int) : LogPurchaseIntent
@@ -279,6 +320,7 @@ class LogPurchaseViewModel(
                         selectedStore = syncedStore,
                         customStoreName = if (householdSwitched) "" else state.customStoreName,
                         draftLines = if (householdSwitched) emptyList() else state.draftLines,
+                        draftLinePhotos = if (householdSwitched) emptyList() else state.draftLinePhotos,
                         draftPhotos = if (householdSwitched) emptyList() else state.draftPhotos,
                         completedShoppingItemIds = if (householdSwitched) emptyList() else state.completedShoppingItemIds,
                         infoMessage = if (householdSwitched) null else state.infoMessage,
@@ -311,10 +353,39 @@ class LogPurchaseViewModel(
         is LogPurchaseIntent.PurchaseDateChanged -> state.copy(purchaseDateText = intent.value, errorMessage = null)
         is LogPurchaseIntent.AddLineItem -> state.copy(
             draftLines = state.draftLines + intent.line,
+            draftLinePhotos = state.draftLinePhotos + DraftLinePhotos(
+                barcodeBytes = intent.barcodePhotoBytes,
+                expiryBytes = intent.expiryPhotoBytes,
+            ),
             errorMessage = null,
         )
+        is LogPurchaseIntent.UpdateLineItem -> {
+            if (intent.index !in state.draftLines.indices) {
+                state
+            } else {
+                val updatedLines = state.draftLines.toMutableList().apply {
+                    this[intent.index] = intent.line
+                }
+                val updatedPhotos = List(state.draftLines.size) { i ->
+                    if (i == intent.index) {
+                        DraftLinePhotos(
+                            barcodeBytes = intent.barcodePhotoBytes,
+                            expiryBytes = intent.expiryPhotoBytes,
+                        )
+                    } else {
+                        state.photosForLine(i)
+                    }
+                }
+                state.copy(
+                    draftLines = updatedLines,
+                    draftLinePhotos = updatedPhotos,
+                    errorMessage = null,
+                )
+            }
+        }
         is LogPurchaseIntent.RemoveLineItem -> state.copy(
             draftLines = state.draftLines.filterIndexed { i, _ -> i != intent.index },
+            draftLinePhotos = state.draftLinePhotos.filterIndexed { i, _ -> i != intent.index },
         )
         is LogPurchaseIntent.AddReceiptPhoto -> {
             if (state.draftPhotos.size >= PurchaseValidation.MAX_RECEIPT_PHOTOS) {
@@ -428,6 +499,7 @@ class LogPurchaseViewModel(
             updateState { s ->
                 s.copy(
                     draftLines = if (s.draftLines.isEmpty()) lines else s.draftLines,
+                    draftLinePhotos = if (s.draftLines.isEmpty()) List(lines.size) { DraftLinePhotos() } else s.draftLinePhotos,
                     completedShoppingItemIds = checked.map { it.id },
                     selectedStore = s.selectedStore ?: sharedStore,
                     customStoreName = s.customStoreName.ifBlank { sharedStore?.name.orEmpty() },
@@ -578,6 +650,7 @@ class LogPurchaseViewModel(
             val uploadedPhotoIds = mutableListOf<PhotoId>()
             var committed = false
             try {
+                val receiptPhotoIds = mutableListOf<PhotoId>()
                 for (photo in current.draftPhotos) {
                     when (
                         val up = photoStorage.savePhoto(
@@ -588,7 +661,10 @@ class LogPurchaseViewModel(
                             bytes = photo.bytes,
                         )
                     ) {
-                        is AppResult.Success -> uploadedPhotoIds.add(up.data)
+                        is AppResult.Success -> {
+                            uploadedPhotoIds.add(up.data)
+                            receiptPhotoIds.add(up.data)
+                        }
                         is AppResult.Failure -> {
                             errorReporter.reportIfUnexpected(up.error, "log_purchase_upload_receipt")
                             updateState { it.copy(isBusy = false, errorMessage = up.error.message) }
@@ -597,13 +673,74 @@ class LogPurchaseViewModel(
                     }
                 }
 
+                val enrichedLines = mutableListOf<LogPurchaseLineInput>()
+                for ((index, line) in current.draftLines.withIndex()) {
+                    val linePhotos = current.photosForLine(index)
+                    val lineOwnerKey = "$uploadOwnerKey-line-$index"
+                    var barcodePhotoId = line.barcodePhotoId
+                    var expiryPhotoId = line.expiryPhotoId
+
+                    val barcodeBytes = linePhotos.barcodeBytes
+                    if (barcodeBytes != null) {
+                        when (
+                            val up = photoStorage.savePhoto(
+                                householdId = hid,
+                                ownerType = PhotoOwnerType.BATCH_BARCODE,
+                                ownerEntityId = lineOwnerKey,
+                                mimeType = "image/jpeg",
+                                bytes = barcodeBytes,
+                            )
+                        ) {
+                            is AppResult.Success -> {
+                                uploadedPhotoIds.add(up.data)
+                                barcodePhotoId = up.data
+                            }
+                            is AppResult.Failure -> {
+                                errorReporter.reportIfUnexpected(up.error, "log_purchase_upload_barcode")
+                                updateState { it.copy(isBusy = false, errorMessage = up.error.message) }
+                                return@launch
+                            }
+                        }
+                    }
+
+                    val expiryBytes = linePhotos.expiryBytes
+                    if (expiryBytes != null) {
+                        when (
+                            val up = photoStorage.savePhoto(
+                                householdId = hid,
+                                ownerType = PhotoOwnerType.BATCH_EXPIRY,
+                                ownerEntityId = lineOwnerKey,
+                                mimeType = "image/jpeg",
+                                bytes = expiryBytes,
+                            )
+                        ) {
+                            is AppResult.Success -> {
+                                uploadedPhotoIds.add(up.data)
+                                expiryPhotoId = up.data
+                            }
+                            is AppResult.Failure -> {
+                                errorReporter.reportIfUnexpected(up.error, "log_purchase_upload_expiry")
+                                updateState { it.copy(isBusy = false, errorMessage = up.error.message) }
+                                return@launch
+                            }
+                        }
+                    }
+
+                    enrichedLines.add(
+                        line.copy(
+                            barcodePhotoId = barcodePhotoId,
+                            expiryPhotoId = expiryPhotoId,
+                        ),
+                    )
+                }
+
                 val input = LogPurchaseInput(
                     storeId = current.selectedStore?.id,
                     storeName = storeName,
                     purchasedAtEpochMillis = purchasedAtMillis,
                     currencyCode = current.currencyCode,
-                    lineItems = current.draftLines,
-                    receiptPhotoIds = uploadedPhotoIds,
+                    lineItems = enrichedLines,
+                    receiptPhotoIds = receiptPhotoIds,
                 )
                 when (val res = purchaseRepository.logPurchase(hid, input)) {
                     is AppResult.Success -> {
@@ -628,7 +765,7 @@ class LogPurchaseViewModel(
                             "purchase_logged",
                             mapOf(
                                 "item_count" to current.draftLines.size.toString(),
-                                "receipt_count" to uploadedPhotoIds.size.toString(),
+                                "receipt_count" to receiptPhotoIds.size.toString(),
                                 "has_store" to (storeName.isNotEmpty()).toString(),
                             ),
                         )
@@ -636,6 +773,7 @@ class LogPurchaseViewModel(
                             it.copy(
                                 isBusy = false,
                                 draftLines = emptyList(),
+                                draftLinePhotos = emptyList(),
                                 draftPhotos = emptyList(),
                                 completedShoppingItemIds = emptyList(),
                                 infoMessage = null,

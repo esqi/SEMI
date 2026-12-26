@@ -284,6 +284,8 @@ class FirestorePurchaseRepository(
                         "updatedAt" to FieldValue.serverTimestamp,
                     )
                     line.expiryDate?.let { batchData["expiryDate"] = it.toString() }
+                    line.barcodePhotoId?.let { batchData["barcodePhotoId"] = it.value }
+                    line.expiryPhotoId?.let { batchData["expiryPhotoId"] = it.value }
                     ops.add(BatchOp.SetDoc(bRef, batchData))
                     addedBatchesByIng.getOrPut(line.ingredientId) { mutableListOf() }.add(
                         StockBatch(
@@ -294,6 +296,8 @@ class FirestorePurchaseRepository(
                             unit = line.unit,
                             expiryDate = line.expiryDate,
                             unitCostMinor = unitPriceMinor,
+                            barcodePhotoId = line.barcodePhotoId,
+                            expiryPhotoId = line.expiryPhotoId,
                             purchaseId = purchaseId,
                         ),
                     )
@@ -454,10 +458,8 @@ class FirestorePurchaseRepository(
                 ),
             )
 
-            // Delete receipt photoBlobs atomically
-            for (photoId in purchase.receiptPhotoIds) {
-                ops.add(BatchOp.DeleteDoc(photoBlobsRef(householdId).document(photoId.value)))
-            }
+            val photoIdsToDelete = mutableSetOf<PhotoId>()
+            photoIdsToDelete.addAll(purchase.receiptPhotoIds)
 
             // Delete linked priceHistory docs
             for (doc in linkedPriceDocs) {
@@ -496,9 +498,14 @@ class FirestorePurchaseRepository(
                             ),
                         )
                     }
-                    batch.barcodePhotoId?.let { ops.add(BatchOp.DeleteDoc(photoBlobsRef(householdId).document(it.value))) }
-                    batch.expiryPhotoId?.let { ops.add(BatchOp.DeleteDoc(photoBlobsRef(householdId).document(it.value))) }
+                    batch.barcodePhotoId?.let { photoIdsToDelete.add(it) }
+                    batch.expiryPhotoId?.let { photoIdsToDelete.add(it) }
                 }
+            }
+
+            // Delete receipt and linked batch photoBlobs atomically (deduplicated for split batches)
+            for (photoId in photoIdsToDelete) {
+                ops.add(BatchOp.DeleteDoc(photoBlobsRef(householdId).document(photoId.value)))
             }
 
             // Recompute price summary (and stock totals if batches were removed) on each affected ingredient

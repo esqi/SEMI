@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -91,6 +92,7 @@ import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
+import id.aktiadi.semi.core.model.PriceExpressionEvaluator
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.QuantityFormatter
@@ -107,6 +109,7 @@ import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
 import id.aktiadi.semi.core.ui.components.SemiDatePickerField
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
@@ -141,12 +144,18 @@ internal fun AddPurchaseItemSheet(
     errorMessage: String?,
     onClearError: () -> Unit,
     onCreateIngredient: (String, StorageZone, UnitType, TrackingMode) -> Unit,
-    onAddLine: (LogPurchaseLineInput) -> Unit,
+    onSaveLine: (LogPurchaseLineInput, ByteArray?, ByteArray?) -> Unit,
     onDismiss: () -> Unit,
+    editingLine: LogPurchaseLineInput? = null,
+    initialBarcodeBytes: ByteArray? = null,
+    initialExpiryBytes: ByteArray? = null,
 ) {
+    val isEditing = editingLine != null
     val spec = CurrencySpec.fromCode(currencyCode)
     var search by rememberSaveable { mutableStateOf("") }
-    var selectedIngredientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedIngredientId by rememberSaveable(editingLine) {
+        mutableStateOf(editingLine?.ingredientId?.value)
+    }
     var showInlineCreate by rememberSaveable { mutableStateOf(false) }
 
     var newIngName by rememberSaveable { mutableStateOf("") }
@@ -154,29 +163,63 @@ internal fun AddPurchaseItemSheet(
     var newIngUnitName by rememberSaveable { mutableStateOf(UnitType.GRAM.name) }
     var newIngModeName by rememberSaveable { mutableStateOf(TrackingMode.EXACT.name) }
 
-    var priceText by rememberSaveable { mutableStateOf("") }
-    var packQtyText by rememberSaveable { mutableStateOf("") }
-    var unitName by rememberSaveable { mutableStateOf(UnitType.GRAM.name) }
-    var packCountText by rememberSaveable { mutableStateOf("1") }
-    var splitBatches by rememberSaveable { mutableStateOf(false) }
-    var expiryText by rememberSaveable { mutableStateOf("") }
-    var zoneName by rememberSaveable { mutableStateOf(StorageZone.FRIDGE.name) }
+    var priceText by rememberSaveable(editingLine) {
+        mutableStateOf(editingLine?.let { spec.formatMinorForInput(it.totalPriceMinor) }.orEmpty())
+    }
+    var packQtyText by rememberSaveable(editingLine) {
+        mutableStateOf(editingLine?.let { QuantityFormatter.formatCompactNumber(it.packQty) }.orEmpty())
+    }
+    var unitName by rememberSaveable(editingLine) {
+        mutableStateOf((editingLine?.unit ?: UnitType.GRAM).name)
+    }
+    var packCountText by rememberSaveable(editingLine) {
+        mutableStateOf((editingLine?.packCount ?: 1).toString())
+    }
+    var splitBatches by rememberSaveable(editingLine) {
+        mutableStateOf(editingLine?.splitBatches ?: false)
+    }
+    var expiryText by rememberSaveable(editingLine) {
+        mutableStateOf(editingLine?.expiryDate?.toString().orEmpty())
+    }
+    var zoneName by rememberSaveable(editingLine) {
+        mutableStateOf((editingLine?.zone ?: StorageZone.FRIDGE).name)
+    }
+    // Keep photo bytes in remember (not rememberSaveable) to avoid Android Bundle size limits.
+    var barcodeBytes by remember(editingLine) { mutableStateOf(initialBarcodeBytes) }
+    var expiryPhotoBytes by remember(editingLine) { mutableStateOf(initialExpiryBytes) }
+    var activePhotoTarget by remember { mutableStateOf<String?>(null) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val photoLauncher = rememberPhotoPickerLauncher(
+        onPhotoSelected = { bytes ->
+            when (activePhotoTarget) {
+                "barcode" -> barcodeBytes = bytes
+                "expiry" -> expiryPhotoBytes = bytes
+            }
+            activePhotoTarget = null
+        },
+        onError = { msg ->
+            localError = msg
+            activePhotoTarget = null
+        },
+    )
 
     val selectedIngredient = ingredients.firstOrNull { it.id.value == selectedIngredientId }
 
     LaunchedEffect(selectedCreatedId, ingredients) {
         if (selectedCreatedId != null && ingredients.any { it.id.value == selectedCreatedId }) {
-            val ing = ingredients.first { it.id.value == selectedCreatedId }
-            selectedIngredientId = ing.id.value
+            val created = ingredients.first { it.id.value == selectedCreatedId }
+            selectedIngredientId = created.id.value
             showInlineCreate = false
-            zoneName = ing.defaultZone.name
-            unitName = (ing.usualPackUnit ?: ing.baseUnit).name
-            packQtyText = ing.usualPackQty?.let { QuantityFormatter.formatCompactNumber(it) } ?: ""
+            zoneName = created.defaultZone.name
+            unitName = (created.usualPackUnit ?: created.baseUnit).name
+            packQtyText = created.usualPackQty?.let { QuantityFormatter.formatCompactNumber(it) } ?: ""
             priceText = ""
             packCountText = "1"
             splitBatches = false
             expiryText = ""
+            barcodeBytes = null
+            expiryPhotoBytes = null
             localError = null
             onClearError()
             onConsumeCreatedId()
@@ -188,12 +231,23 @@ internal fun AddPurchaseItemSheet(
         UnitType.entries.filter { it.family == base.family }
     }
 
-    val previewText = remember(priceText, packQtyText, packCountText, unitName, selectedIngredient) {
-        val priceMinor = try { spec.parseMajorToMinor(priceText) } catch (_: Exception) { null }
+    val priceEvalResult = remember(priceText, spec) {
+        try {
+            PriceExpressionEvaluator.evaluateToMinor(priceText, spec) to null
+        } catch (e: IllegalArgumentException) {
+            null to (e.message ?: "Invalid price calculation.")
+        }
+    }
+    val evaluatedPriceMinor = priceEvalResult.first
+    val priceEvalError = priceEvalResult.second
+    val hasMathOperator = remember(priceText) { PriceExpressionEvaluator.hasOperator(priceText) }
+
+    val previewText = remember(evaluatedPriceMinor, packQtyText, packCountText, unitName, selectedIngredient) {
+        val priceMinor = evaluatedPriceMinor
         val packQty = packQtyText.replace(',', '.').toDoubleOrNull()
         val packCount = packCountText.toIntOrNull() ?: 1
         val unit = UnitType.entries.firstOrNull { it.name == unitName }
-        if (priceMinor != null && packQty != null && packQty > 0.0 && packCount in 1..20 && unit != null) {
+        if (priceMinor != null && packQty != null && packQty > 0.0 && packCount in 1..PurchaseValidation.MAX_PACK_COUNT && unit != null) {
             val totalBase = UnitConverter.toBase(Quantity(packQty * packCount, unit))
             val unitPrice = UnitPriceCalculator.computeUnitPriceMinor(priceMinor, totalBase, unit.family)
             "${Money(unitPrice, currencyCode).format()} / ${unit.pricingReferenceUnit.label}"
@@ -210,7 +264,14 @@ internal fun AddPurchaseItemSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(if (showInlineCreate) "New Ingredient" else "Add Purchase Item", style = MaterialTheme.typography.titleLarge)
+            Text(
+                when {
+                    showInlineCreate -> "New Ingredient"
+                    isEditing -> "Edit Purchase Item"
+                    else -> "Add Purchase Item"
+                },
+                style = MaterialTheme.typography.titleLarge,
+            )
 
             (localError ?: errorMessage)?.let { ErrorBanner(it) }
 
@@ -291,6 +352,8 @@ internal fun AddPurchaseItemSheet(
                                 packCountText = "1"
                                 splitBatches = false
                                 expiryText = ""
+                                barcodeBytes = null
+                                expiryPhotoBytes = null
                                 localError = null
                                 onClearError()
                             }
@@ -325,10 +388,36 @@ internal fun AddPurchaseItemSheet(
                     value = priceText,
                     onValueChange = { priceText = it },
                     label = { Text("Total price paid (${spec.symbol})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = hasMathOperator && priceEvalError != null,
+                    supportingText = {
+                        val eval = evaluatedPriceMinor
+                        val helper = when {
+                            hasMathOperator && priceEvalError != null -> priceEvalError
+                            hasMathOperator && eval != null -> "= ${Money(eval, currencyCode).format()}"
+                            else -> "Supports math (e.g. 398*2-100)"
+                        }
+                        Text(helper)
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                     singleLine = true,
+                    enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(-10, -20, -30, -50, 8, 10).forEach { pct ->
+                        val chipLabel = if (pct > 0) "+$pct%" else "$pct%"
+                        AssistChip(
+                            onClick = {
+                                val current = evaluatedPriceMinor ?: return@AssistChip
+                                val adjusted = PriceExpressionEvaluator.applyPercentAdjustment(current, pct)
+                                priceText = spec.formatMinorForInput(adjusted)
+                                localError = null
+                            },
+                            enabled = !isBusy && evaluatedPriceMinor != null && evaluatedPriceMinor > 0L,
+                            label = { Text(chipLabel) },
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = packQtyText,
@@ -378,6 +467,44 @@ internal fun AddPurchaseItemSheet(
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                PhotoAttachmentRow(
+                    label = "Barcode photo (optional)",
+                    hasPhoto = barcodeBytes != null,
+                    isBusy = isBusy,
+                    canEdit = true,
+                    onTakePhoto = {
+                        activePhotoTarget = "barcode"
+                        photoLauncher.launchCamera()
+                    },
+                    onPickGallery = {
+                        activePhotoTarget = "barcode"
+                        photoLauncher.launchGallery()
+                    },
+                    onRemovePhoto = if (barcodeBytes != null) {
+                        { barcodeBytes = null }
+                    } else {
+                        null
+                    },
+                )
+                PhotoAttachmentRow(
+                    label = "Expiry photo (optional)",
+                    hasPhoto = expiryPhotoBytes != null,
+                    isBusy = isBusy,
+                    canEdit = true,
+                    onTakePhoto = {
+                        activePhotoTarget = "expiry"
+                        photoLauncher.launchCamera()
+                    },
+                    onPickGallery = {
+                        activePhotoTarget = "expiry"
+                        photoLauncher.launchGallery()
+                    },
+                    onRemovePhoto = if (expiryPhotoBytes != null) {
+                        { expiryPhotoBytes = null }
+                    } else {
+                        null
+                    },
+                )
                 Text("Storage zone", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StorageZone.entries.forEach { z ->
@@ -390,9 +517,10 @@ internal fun AddPurchaseItemSheet(
                 }
                 Button(
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !isBusy,
                     onClick = {
                         val priceMinor = try {
-                            spec.parseMajorToMinor(priceText)
+                            PriceExpressionEvaluator.evaluateToMinor(priceText, spec)
                         } catch (e: IllegalArgumentException) {
                             localError = e.message
                             return@Button
@@ -419,7 +547,7 @@ internal fun AddPurchaseItemSheet(
                         }
                         val unit = UnitType.entries.firstOrNull { it.name == unitName } ?: selectedIngredient.baseUnit
                         val zone = StorageZone.entries.firstOrNull { it.name == zoneName } ?: selectedIngredient.defaultZone
-                        onAddLine(
+                        onSaveLine(
                             LogPurchaseLineInput(
                                 ingredientId = selectedIngredient.id,
                                 ingredientName = selectedIngredient.name,
@@ -430,11 +558,15 @@ internal fun AddPurchaseItemSheet(
                                 splitBatches = splitBatches && count > 1,
                                 expiryDate = expiry,
                                 zone = zone,
+                                barcodePhotoId = editingLine?.barcodePhotoId,
+                                expiryPhotoId = editingLine?.expiryPhotoId,
                             ),
+                            barcodeBytes,
+                            expiryPhotoBytes,
                         )
                     },
                 ) {
-                    Text("Add to Trip")
+                    Text(if (isEditing) "Save Changes" else "Add to Trip")
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))

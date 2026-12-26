@@ -421,12 +421,16 @@ class FirestoreInventoryRepository(
                     "updatedAt" to FieldValue.serverTimestamp,
                 ),
             )
-            // Delete replaced or removed photo blobs atomically in the same WriteBatch.
-            oldBatch.barcodePhotoId?.takeIf { it != input.barcodePhotoId }?.let { staleId ->
-                wb.delete(photoBlobsRef(householdId).document(staleId.value))
+            // Delete replaced or removed photo blobs atomically only if no sibling batch still references them.
+            val stalePhotoIds = buildSet {
+                oldBatch.barcodePhotoId?.takeIf { it != input.barcodePhotoId }?.let(::add)
+                oldBatch.expiryPhotoId?.takeIf { it != input.expiryPhotoId }?.let(::add)
             }
-            oldBatch.expiryPhotoId?.takeIf { it != input.expiryPhotoId }?.let { staleId ->
-                wb.delete(photoBlobsRef(householdId).document(staleId.value))
+            for (staleId in stalePhotoIds) {
+                val stillReferenced = nextBatches.any { it.barcodePhotoId == staleId || it.expiryPhotoId == staleId }
+                if (!stillReferenced) {
+                    wb.delete(photoBlobsRef(householdId).document(staleId.value))
+                }
             }
             wb.commit()
         }
@@ -752,8 +756,13 @@ class FirestoreInventoryRepository(
                     "updatedAt" to FieldValue.serverTimestamp,
                 ),
             )
-            target.barcodePhotoId?.let { wb.delete(photoBlobsRef(householdId).document(it.value)) }
-            target.expiryPhotoId?.let { wb.delete(photoBlobsRef(householdId).document(it.value)) }
+            val targetPhotoIds = setOfNotNull(target.barcodePhotoId, target.expiryPhotoId)
+            for (photoId in targetPhotoIds) {
+                val stillReferenced = remainingBatches.any { it.barcodePhotoId == photoId || it.expiryPhotoId == photoId }
+                if (!stillReferenced) {
+                    wb.delete(photoBlobsRef(householdId).document(photoId.value))
+                }
+            }
             wb.commit()
         }
     }
