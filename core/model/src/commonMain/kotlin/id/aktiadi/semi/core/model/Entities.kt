@@ -47,6 +47,7 @@ data class Ingredient(
     val defaultZone: StorageZone,
     val trackingMode: TrackingMode,
     val baseUnit: UnitType,
+    val category: IngredientCategory = IngredientCategory.OTHER,
     val cachedTotalQty: Double = 0.0,
     val stapleLevel: StapleLevel? = null,
     val lowStockThreshold: Double? = null,

@@ -83,6 +83,7 @@ import id.aktiadi.semi.core.model.ExpiryState
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
@@ -128,6 +129,7 @@ data class FridgeState(
     val ingredients: List<Ingredient> = emptyList(),
     val searchQuery: String = "",
     val selectedZone: StorageZone? = null,
+    val selectedCategory: IngredientCategory? = null,
     val statusFilter: FridgeStatusFilter? = null,
     val canEdit: Boolean = false,
     val isBusy: Boolean = false,
@@ -140,6 +142,7 @@ data class FridgeState(
             return ingredients
                 .asSequence()
                 .filter { ing -> selectedZone == null || ing.defaultZone == selectedZone }
+                .filter { ing -> selectedCategory == null || ing.category == selectedCategory }
                 .filter { ing -> query.isEmpty() || ing.name.lowercase().contains(query) }
                 .filter { ing ->
                     when (statusFilter) {
@@ -172,6 +175,7 @@ data class FridgeState(
 sealed interface FridgeIntent {
     data class SearchChanged(val query: String) : FridgeIntent
     data class SelectZone(val zone: StorageZone?) : FridgeIntent
+    data class SelectCategory(val category: IngredientCategory?) : FridgeIntent
     data class ToggleStatusFilter(val filter: FridgeStatusFilter) : FridgeIntent
     data class QuickAdjust(val ingredient: Ingredient, val isIncrease: Boolean) : FridgeIntent
     data class SetStapleLevel(val ingredient: Ingredient, val level: StapleLevel) : FridgeIntent
@@ -196,6 +200,7 @@ sealed interface FridgeIntent {
         val fatText: String = "",
         val proteinText: String = "",
         val carbsText: String = "",
+        val category: IngredientCategory = IngredientCategory.OTHER,
     ) : FridgeIntent
     data object ClearError : FridgeIntent
 }
@@ -260,6 +265,7 @@ class FridgeViewModel(
     override fun reduce(state: FridgeState, intent: FridgeIntent): FridgeState = when (intent) {
         is FridgeIntent.SearchChanged -> state.copy(searchQuery = intent.query)
         is FridgeIntent.SelectZone -> state.copy(selectedZone = intent.zone)
+        is FridgeIntent.SelectCategory -> state.copy(selectedCategory = intent.category)
         is FridgeIntent.ToggleStatusFilter -> state.copy(
             statusFilter = if (state.statusFilter == intent.filter) null else intent.filter,
         )
@@ -463,6 +469,7 @@ class FridgeViewModel(
                         )
                     },
                     nutritionPer100Unit = nutrition,
+                    category = intent.category,
                 )
 
                 when (val res = inventoryRepository.createIngredient(hid, input)) {
@@ -473,6 +480,7 @@ class FridgeViewModel(
                             mapOf(
                                 "mode" to intent.trackingMode.name,
                                 "zone" to intent.defaultZone.name,
+                                "category" to intent.category.name,
                                 "has_initial_batch" to (initialBatchSpec != null),
                                 "has_photos" to uploadedPhotoIds.isNotEmpty(),
                             ),

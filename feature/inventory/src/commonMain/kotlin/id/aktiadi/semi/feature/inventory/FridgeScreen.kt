@@ -83,6 +83,7 @@ import id.aktiadi.semi.core.model.ExpiryState
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
@@ -94,6 +95,7 @@ import id.aktiadi.semi.core.model.StockEventType
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.displayLabel
 import id.aktiadi.semi.core.model.isLowOrOut
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.CoachMarkEffect
@@ -211,6 +213,36 @@ fun FridgeScreen(
                 }
             }
 
+            val presentCategories = remember(state.ingredients, state.selectedCategory) {
+                val present = state.ingredients.map { it.category }.toSet()
+                IngredientCategory.entries.filter { it in present || it == state.selectedCategory }
+            }
+            if (presentCategories.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = state.selectedCategory == null,
+                        onClick = { viewModel.onIntent(FridgeIntent.SelectCategory(null)) },
+                        label = { Text("All Types") },
+                    )
+                    presentCategories.forEach { cat ->
+                        FilterChip(
+                            selected = state.selectedCategory == cat,
+                            onClick = {
+                                viewModel.onIntent(
+                                    FridgeIntent.SelectCategory(if (state.selectedCategory == cat) null else cat),
+                                )
+                            },
+                            label = { Text(cat.displayLabel) },
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -237,7 +269,10 @@ fun FridgeScreen(
             val items = state.visibleIngredients
             CoachMarkEffect(id = CoachMarkId.FRIDGE_QUICK_ADJUST, condition = items.isNotEmpty() && state.canEdit)
             if (items.isEmpty()) {
-                val hasFilters = state.searchQuery.isNotBlank() || state.selectedZone != null || state.statusFilter != null
+                val hasFilters = state.searchQuery.isNotBlank() ||
+                    state.selectedZone != null ||
+                    state.selectedCategory != null ||
+                    state.statusFilter != null
                 EmptyStateView(
                     title = if (hasFilters) "No matching ingredients" else "No ingredients yet",
                     subtitle = if (hasFilters) {
@@ -327,8 +362,13 @@ private fun IngredientCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(ingredient.name, style = MaterialTheme.typography.titleMedium)
+                    val subtitleText = if (ingredient.category != IngredientCategory.OTHER) {
+                        "${ingredient.defaultZone.displayLabel()} • ${ingredient.category.displayLabel}"
+                    } else {
+                        ingredient.defaultZone.displayLabel()
+                    }
                     Text(
-                        text = ingredient.defaultZone.displayLabel(),
+                        text = subtitleText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

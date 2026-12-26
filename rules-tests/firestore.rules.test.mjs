@@ -325,3 +325,78 @@ test("users/{uid} and householdRefs allow owner delete and deny cross-user delet
   await assertSucceeds(deleteDoc(doc(aliceDb, "users/alice/householdRefs/hA")));
   await assertSucceeds(deleteDoc(doc(aliceDb, "users/alice")));
 });
+
+test("ingredients allow optional valid category, null, or omission, and reject invalid category values", async () => {
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+
+  // Create with valid enum categories
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/spinach"), {
+      name: "Spinach",
+      category: "VEGETABLES",
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/yogurt"), {
+      name: "Yogurt",
+      category: "DAIRY_EGGS",
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/mystery"), {
+      name: "Mystery Item",
+      category: "OTHER",
+    }),
+  );
+
+  // Create with omitted category or explicit null (legacy compatibility)
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/salt"), {
+      name: "Salt",
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/pepper"), {
+      name: "Pepper",
+      category: null,
+    }),
+  );
+
+  // Update legacy ingredient (seeded without category) with valid category & back to null
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      category: "DAIRY_EGGS",
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      category: null,
+    }),
+  );
+
+  // Deny create with invalid category string or wrong type
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad1"), {
+      name: "Bad String",
+      category: "UNKNOWN_CAT",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad2"), {
+      name: "Bad Type",
+      category: 123,
+    }),
+  );
+
+  // Deny update with invalid category string or wrong type
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/spinach"), {
+      category: "UNKNOWN_CAT",
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/spinach"), {
+      category: 123,
+    }),
+  );
+});

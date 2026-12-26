@@ -87,6 +87,7 @@ import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -108,9 +109,12 @@ import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.ErrorBanner
+import id.aktiadi.semi.core.ui.components.IngredientFormFields
+import id.aktiadi.semi.core.ui.components.IngredientFormValues
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
 import id.aktiadi.semi.core.ui.components.SemiDatePickerField
+import id.aktiadi.semi.core.ui.components.SuggestedExpiryChip
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import kotlinx.coroutines.CancellationException
@@ -143,25 +147,29 @@ internal fun AddPurchaseItemSheet(
     isBusy: Boolean,
     errorMessage: String?,
     onClearError: () -> Unit,
-    onCreateIngredient: (String, StorageZone, UnitType, TrackingMode) -> Unit,
+    onCreateIngredient: (LogPurchaseIntent.CreateIngredientInline) -> Unit,
     onSaveLine: (LogPurchaseLineInput, ByteArray?, ByteArray?) -> Unit,
     onDismiss: () -> Unit,
+    purchaseDateText: String = "",
     editingLine: LogPurchaseLineInput? = null,
     initialBarcodeBytes: ByteArray? = null,
     initialExpiryBytes: ByteArray? = null,
 ) {
     val isEditing = editingLine != null
     val spec = CurrencySpec.fromCode(currencyCode)
+    val purchaseBaseDate = remember(purchaseDateText) {
+        try {
+            LocalDate.parse(purchaseDateText.trim())
+        } catch (_: Exception) {
+            todayLocalDate()
+        }
+    }
     var search by rememberSaveable { mutableStateOf("") }
     var selectedIngredientId by rememberSaveable(editingLine) {
         mutableStateOf(editingLine?.ingredientId?.value)
     }
     var showInlineCreate by rememberSaveable { mutableStateOf(false) }
-
-    var newIngName by rememberSaveable { mutableStateOf("") }
-    var newIngZoneName by rememberSaveable { mutableStateOf(StorageZone.FRIDGE.name) }
-    var newIngUnitName by rememberSaveable { mutableStateOf(UnitType.GRAM.name) }
-    var newIngModeName by rememberSaveable { mutableStateOf(TrackingMode.EXACT.name) }
+    var newIngForm by remember { mutableStateOf(IngredientFormValues()) }
 
     var priceText by rememberSaveable(editingLine) {
         mutableStateOf(editingLine?.let { spec.formatMinorForInput(it.totalPriceMinor) }.orEmpty())
@@ -295,55 +303,42 @@ internal fun AddPurchaseItemSheet(
             (localError ?: errorMessage)?.let { ErrorBanner(it) }
 
             if (showInlineCreate) {
-                OutlinedTextField(
-                    value = newIngName,
-                    onValueChange = { newIngName = it },
-                    label = { Text("Ingredient name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                IngredientFormFields(
+                    values = newIngForm,
+                    onValuesChange = { newIngForm = it },
+                    enabled = !isBusy,
+                    moreDetailsInitiallyExpanded = false,
                 )
-                Text("Default zone", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StorageZone.entries.forEach { z ->
-                        FilterChip(
-                            selected = newIngZoneName == z.name,
-                            onClick = { newIngZoneName = z.name },
-                            label = { Text(z.name.lowercase().replaceFirstChar { it.uppercase() }) },
-                        )
-                    }
-                }
-                Text("Base unit", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(UnitType.GRAM, UnitType.MILLILITER, UnitType.PIECE).forEach { u ->
-                        FilterChip(
-                            selected = newIngUnitName == u.name,
-                            onClick = { newIngUnitName = u.name },
-                            label = { Text(u.label) },
-                        )
-                    }
-                }
-                Text("Tracking mode", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = newIngModeName == TrackingMode.EXACT.name,
-                        onClick = { newIngModeName = TrackingMode.EXACT.name },
-                        label = { Text("Exact Qty") },
-                    )
-                    FilterChip(
-                        selected = newIngModeName == TrackingMode.LEVEL.name,
-                        onClick = { newIngModeName = TrackingMode.LEVEL.name },
-                        label = { Text("Staple Level") },
-                    )
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { showInlineCreate = false }) { Text("Back") }
+                    TextButton(
+                        onClick = {
+                            localError = null
+                            onClearError()
+                            showInlineCreate = false
+                        },
+                        enabled = !isBusy,
+                    ) { Text("Back") }
                     Button(
                         enabled = !isBusy,
                         onClick = {
-                            val zone = StorageZone.entries.firstOrNull { it.name == newIngZoneName } ?: StorageZone.FRIDGE
-                            val unit = UnitType.entries.firstOrNull { it.name == newIngUnitName } ?: UnitType.GRAM
-                            val mode = TrackingMode.entries.firstOrNull { it.name == newIngModeName } ?: TrackingMode.EXACT
-                            onCreateIngredient(newIngName, zone, unit, mode)
+                            onCreateIngredient(
+                                LogPurchaseIntent.CreateIngredientInline(
+                                    name = newIngForm.name,
+                                    defaultZone = newIngForm.defaultZone,
+                                    baseUnit = newIngForm.baseUnit,
+                                    trackingMode = newIngForm.trackingMode,
+                                    category = newIngForm.category,
+                                    lowStockThresholdText = newIngForm.lowStockThresholdText,
+                                    usualPackQtyText = newIngForm.usualPackQtyText,
+                                    usualPackUnit = newIngForm.usualPackUnit,
+                                    kcalText = newIngForm.kcalText,
+                                    sugarText = newIngForm.sugarText,
+                                    sodiumText = newIngForm.sodiumText,
+                                    fatText = newIngForm.fatText,
+                                    proteinText = newIngForm.proteinText,
+                                    carbsText = newIngForm.carbsText,
+                                ),
+                            )
                         },
                     ) { Text("Create & Select") }
                 }
@@ -388,7 +383,7 @@ internal fun AddPurchaseItemSheet(
                 }
                 TextButton(
                     onClick = {
-                        newIngName = search.trim()
+                        newIngForm = IngredientFormValues().withName(search.trim())
                         showInlineCreate = true
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -487,6 +482,14 @@ internal fun AddPurchaseItemSheet(
                     clearable = true,
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                SuggestedExpiryChip(
+                    baseDate = purchaseBaseDate,
+                    category = selectedIngredient?.category ?: IngredientCategory.OTHER,
+                    zone = StorageZone.entries.firstOrNull { it.name == zoneName } ?: activeDefaultZone,
+                    currentExpiryText = expiryText,
+                    enabled = !isBusy,
+                    onApply = { expiryText = it },
                 )
                 val hasBarcodePhoto = barcodeBytes != null || keepBarcodePhotoId != null
                 PhotoAttachmentRow(
