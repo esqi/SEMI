@@ -35,6 +35,8 @@
 	<string>SEMI uses the camera to capture receipt, barcode, and expiry-label photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>SEMI accesses your photo library to attach receipt, barcode, and expiry-label photos.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>SEMI uses Face ID to unlock the app and confirm sensitive account actions.</string>
 	<key>FIREBASE_ANALYTICS_COLLECTION_ENABLED</key>
 	<false/>
 	<key>FirebaseCrashlyticsCollectionEnabled</key>

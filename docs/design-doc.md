@@ -89,7 +89,7 @@ flowchart TD
 
 ### 2.5 KMP App Architecture & Project Configuration
 - **Package / Bundle ID:** `id.aktiadi.semi` (base Kotlin package, Android `applicationId`, iOS `bundleId`).
-- **Platform Targets:** Android `compileSdk 37.2` / `minSdk 26` / `targetSdk 35`; iOS `15.0+` (`iosArm64`, `iosSimulatorArm64`) via SPM `firebase-ios-sdk` + `iosApp` Xcode project (`ENABLE_USER_SCRIPT_SANDBOXING = NO`) consuming the shared `ComposeApp` static framework.
+- **Platform Targets:** Android `compileSdk 37.2` / `minSdk 26` / `targetSdk 37`; iOS `15.0+` (`iosArm64`, `iosSimulatorArm64`) via SPM `firebase-ios-sdk` + `iosApp` Xcode project (`ENABLE_USER_SCRIPT_SANDBOXING = NO`) consuming the shared `ComposeApp` static framework.
 - **Gradle Configuration:** 10-module Phase 1 graph (`:androidApp`, `:composeApp`, `:core:model`, `:core:domain`, `:core:data-firebase`, `:core:ui`, `:feature:household`, `:feature:inventory`, `:feature:recipes`, `:feature:shopping`) + `build-logic/` convention plugins (`semi.kmp.library`, `semi.kmp.compose`, `semi.kmp.feature`) managed via `gradle/libs.versions.toml` (`Gradle 9.9.4`, `AGP 9.5.3`, `Kotlin 2.5.0`, `Compose 1.13.0`, `GitLive 3.0.0`, `Koin 4.2.2`; `:feature:finance` reserved for Phase 4).
 - **Strict MVI Contract (`:core:ui`):** Every feature screen implements `MviViewModel<State, Intent, Effect>` exposing `StateFlow<UiState>`, sealed `UiIntent`, pure `Reducer`, and a `Channel<UiEffect>` for one-shot navigation/snackbars, collected via `collectAsStateWithLifecycle()`.
 - **Typed Domain Results (`:core:domain`):** Repositories and use cases return `AppResult<out T>` (`Success` / `Failure(AppError)`) with exhaustive sealed `AppError` (`Validation`, `PermissionDenied`, `OfflineRequired`, `NotFound`, `Unknown`). `runFirebaseCall` explicitly rethrows `CancellationException`.
@@ -373,7 +373,7 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Invites & Sole-`OWNER` Exit:** Shareable **deep link** (`https://semi.aktiadi.id/join/{code}` + `https://aktiadi.id/semi/join/{code}` + `semi://join/{code}`) alongside a 6-character 7-day code; sole `OWNER` must transfer ownership before leaving or delete the Household.
 
 **Resolved in Draft v0.4 (KMP Architecture `/grill-me`):**
-- **Project Config:** `id.aktiadi.semi`, Android `minSdk 26` / `targetSdk 35`, iOS `15.0+` via SPM `firebase-ios-sdk` + `iosApp` Xcode project, 9-module Gradle graph (`gradle/libs.versions.toml`) with `:core:ui`.
+- **Project Config:** `id.aktiadi.semi`, Android `minSdk 26` / `targetSdk 37`, iOS `15.0+` via SPM `firebase-ios-sdk` + `iosApp` Xcode project, 9-module Gradle graph (`gradle/libs.versions.toml`) with `:core:ui`.
 - **App Architecture:** Strict MVI (`MviViewModel`, `StateFlow`, sealed `UiIntent`, pure `Reducer`, `Channel<UiEffect>`), JetBrains Compose Navigation (`@Serializable` routes), Koin DI, typed `AppResult<T>`/`AppError`, thin `expect/actual` native photo/deep-link bridges in `:core:ui`, Hybrid `SessionManager` (`flatMapLatest` on `activeHouseholdId`), and `WriteBatch` + `FieldValue.increment` for offline kitchen mutations (online-required for invite redemption & ownership transfer).
 - **Tooling:** `kotlin.test` + `kotlinx-coroutines-test` unit tests (`:core:model`, `:core:domain`), Auth + Firestore Emulators in `firebase.json`, and GitHub Actions CI.
 

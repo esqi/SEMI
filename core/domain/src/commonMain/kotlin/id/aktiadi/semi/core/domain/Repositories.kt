@@ -35,12 +35,37 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.datetime.LocalDate
 
+enum class AuthProviderKind {
+    EMAIL_PASSWORD,
+    GOOGLE,
+    OTHER,
+}
+
+sealed interface ReauthCredential {
+    data class EmailPassword(val password: String) : ReauthCredential
+    data class GoogleIdToken(val idToken: String, val rawNonce: String? = null) : ReauthCredential
+    data object None : ReauthCredential
+}
+
+data class AccountDeletionPlan(
+    val soloOwnedHouseholds: List<Household>,
+    val nonSoleOwnerHouseholds: List<Household>,
+    val blockingSharedOwnedHouseholds: List<Household>,
+) {
+    val canProceed: Boolean get() = blockingSharedOwnedHouseholds.isEmpty()
+}
+
 interface AuthRepository {
     val currentUserId: Flow<UserId?>
     suspend fun currentUserProfile(): AppResult<UserProfile?>
+    fun currentAuthProvider(): AuthProviderKind = AuthProviderKind.OTHER
     suspend fun signInWithEmail(email: String, password: String): AppResult<UserId>
     suspend fun signUpWithEmail(email: String, password: String, displayName: String): AppResult<UserId>
     suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): AppResult<UserId>
+    suspend fun reauthenticate(credential: ReauthCredential): AppResult<Unit> =
+        AppResult.Failure(AppError.Unknown("Re-authentication is not supported."))
+    suspend fun deleteUserDataAndAuthAccount(): AppResult<Unit> =
+        AppResult.Failure(AppError.Unknown("Account deletion is not supported."))
     suspend fun signOut(): AppResult<Unit>
 }
 
@@ -68,6 +93,8 @@ interface HouseholdRepository {
     suspend fun leaveHousehold(householdId: HouseholdId): AppResult<Unit>
     suspend fun transferOwnership(householdId: HouseholdId, newOwnerId: UserId): AppResult<Unit>
     suspend fun deleteHousehold(householdId: HouseholdId): AppResult<Unit>
+    suspend fun inspectAccountDeletionPlan(): AppResult<AccountDeletionPlan> =
+        AppResult.Success(AccountDeletionPlan(emptyList(), emptyList(), emptyList()))
 }
 
 data class BatchInput(

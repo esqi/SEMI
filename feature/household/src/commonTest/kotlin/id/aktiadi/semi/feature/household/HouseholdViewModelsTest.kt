@@ -1,9 +1,12 @@
 package id.aktiadi.semi.feature.household
 
+import id.aktiadi.semi.core.domain.AccountDeletionPlan
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.AuthProviderKind
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.DeleteAccountUseCase
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
@@ -13,6 +16,7 @@ import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.ReauthCredential
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
@@ -56,10 +60,15 @@ class HouseholdViewModelsTest {
         var lastSignInEmail: String? = null
         var lastGoogleToken: String? = null
         var shouldFail = false
+        var authProvider: AuthProviderKind = AuthProviderKind.EMAIL_PASSWORD
+        var reauthResult: AppResult<Unit> = AppResult.Success(Unit)
+        var lastReauthCredential: ReauthCredential? = null
+        var deletedAccount: Boolean = false
         private val uidFlow = MutableStateFlow<UserId?>(null)
 
         override val currentUserId: Flow<UserId?> = uidFlow
         override suspend fun currentUserProfile(): AppResult<UserProfile?> = AppResult.Success(null)
+        override fun currentAuthProvider(): AuthProviderKind = authProvider
         override suspend fun signInWithEmail(email: String, password: String): AppResult<UserId> {
             lastSignInEmail = email
             if (shouldFail) return AppResult.Failure(AppError.PermissionDenied("Invalid credentials"))
@@ -70,6 +79,15 @@ class HouseholdViewModelsTest {
         override suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): AppResult<UserId> {
             lastGoogleToken = idToken
             return AppResult.Success(UserId("u-google")).also { uidFlow.value = UserId("u-google") }
+        }
+        override suspend fun reauthenticate(credential: ReauthCredential): AppResult<Unit> {
+            lastReauthCredential = credential
+            return reauthResult
+        }
+        override suspend fun deleteUserDataAndAuthAccount(): AppResult<Unit> {
+            deletedAccount = true
+            uidFlow.value = null
+            return AppResult.Success(Unit)
         }
         override suspend fun signOut(): AppResult<Unit> = AppResult.Success(Unit).also { uidFlow.value = null }
     }
@@ -85,6 +103,10 @@ class HouseholdViewModelsTest {
         var lastRemovedMemberId: UserId? = null
         var lastTransferredOwnerId: UserId? = null
         var leftHouseholdId: HouseholdId? = null
+        var deletionPlan: AccountDeletionPlan = AccountDeletionPlan(emptyList(), emptyList(), emptyList())
+
+        override suspend fun inspectAccountDeletionPlan(): AppResult<AccountDeletionPlan> =
+            AppResult.Success(deletionPlan)
 
         override fun observeHouseholds(userId: UserId): Flow<List<Household>> = householdsFlow
         override fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>> = membersFlow
@@ -223,7 +245,7 @@ class HouseholdViewModelsTest {
         val households = FakeHouseholdRepo()
         val session = InMemorySessionManager(initialUserId = UserId("u1"))
         val analytics = FakeAnalyticsTracker()
-        val vm = OnboardingViewModel(auth, households, session, analytics)
+        val vm = OnboardingViewModel(auth, households, session, DeleteAccountUseCase(auth, households), analytics)
 
         vm.onIntent(OnboardingIntent.HomeNameChanged("Our Kitchen"))
         vm.onIntent(OnboardingIntent.CurrencyChanged("USD"))
@@ -266,7 +288,7 @@ class HouseholdViewModelsTest {
         )
 
         val analytics = FakeAnalyticsTracker()
-        val vm = ManageHomeViewModel(auth, households, session, analytics)
+        val vm = ManageHomeViewModel(auth, households, session, DeleteAccountUseCase(auth, households), analytics)
         advanceUntilIdle()
         assertTrue(vm.state.value.isSoleOwner)
 
@@ -292,7 +314,7 @@ class HouseholdViewModelsTest {
             HouseholdMember(UserId("u2"), "Partner", MemberRole.MEMBER),
         )
 
-        val vm = ManageHomeViewModel(auth, households, session)
+        val vm = ManageHomeViewModel(auth, households, session, DeleteAccountUseCase(auth, households))
         advanceUntilIdle()
         assertEquals(0, households.observeInvitesCallCount)
         assertEquals(MemberRole.MEMBER, vm.state.value.currentRole)
@@ -350,7 +372,7 @@ class HouseholdViewModelsTest {
         assertTrue(analytics.events.any { it.first == "household_joined" && it.second["source"] == "home" })
 
         session.setActiveHousehold(HouseholdId("h1"))
-        val manageVm = ManageHomeViewModel(auth, households, session, analytics, errors)
+        val manageVm = ManageHomeViewModel(auth, households, session, DeleteAccountUseCase(auth, households), analytics, errors)
         advanceUntilIdle()
         manageVm.onIntent(ManageHomeIntent.DeleteHome)
         advanceUntilIdle()
@@ -437,6 +459,7 @@ class HouseholdViewModelsTest {
                     single<AuthRepository> { FakeAuthRepo() }
                     single<HouseholdRepository> { FakeHouseholdRepo() }
                     single<SessionManager> { InMemorySessionManager(UserId("u1"), HouseholdId("h1")) }
+                    factory { DeleteAccountUseCase(get(), get()) }
                     single<InventoryRepository> { NoOpInventoryRepository }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<PreparedMealRepository> { NoOpPreparedMealRepository }
@@ -511,7 +534,7 @@ class HouseholdViewModelsTest {
             HouseholdMember(UserId("u2"), "Partner", MemberRole.MEMBER),
         )
 
-        val manageVm = ManageHomeViewModel(auth, households, session, analytics, errors)
+        val manageVm = ManageHomeViewModel(auth, households, session, DeleteAccountUseCase(auth, households), analytics, errors)
         advanceUntilIdle()
 
         // Invalid settings: blank name, bad cycle day
@@ -564,5 +587,45 @@ class HouseholdViewModelsTest {
         assertNotNull(homeVm.state.value.errorMessage)
         homeVm.onIntent(HomeIntent.Refresh)
         assertEquals("Kitchen", homeVm.state.value.householdName)
+    }
+
+    @Test
+    fun manageHomeAndOnboardingHandleDeleteAccountFlows() = runTest(testDispatcher) {
+        val auth = FakeAuthRepo()
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        val analytics = FakeAnalyticsTracker()
+        val sharedHome = Household(HouseholdId("h-shared"), "Family Home", "JPY", memberIds = listOf("u1", "u2"))
+
+        // Blocked shared sole-owner home prevents deletion
+        households.deletionPlan = AccountDeletionPlan(
+            soloOwnedHouseholds = emptyList(),
+            nonSoleOwnerHouseholds = emptyList(),
+            blockingSharedOwnedHouseholds = listOf(sharedHome),
+        )
+        val manageVm = ManageHomeViewModel(auth, households, session, DeleteAccountUseCase(auth, households), analytics)
+        manageVm.onIntent(ManageHomeIntent.RequestDeleteAccount)
+        advanceUntilIdle()
+        assertEquals(false, manageVm.state.value.deleteAccount.plan?.canProceed)
+        manageVm.onIntent(ManageHomeIntent.DismissDeleteAccount)
+        assertEquals(false, manageVm.state.value.deleteAccount.isVisible)
+
+        // Onboarding 0-home Email/Password user: blank password rejected, valid password deletes account
+        households.deletionPlan = AccountDeletionPlan(emptyList(), emptyList(), emptyList())
+        val onboardingVm = OnboardingViewModel(auth, households, session, DeleteAccountUseCase(auth, households), analytics)
+        onboardingVm.onIntent(OnboardingIntent.RequestDeleteAccount)
+        advanceUntilIdle()
+        assertEquals(true, onboardingVm.state.value.deleteAccount.plan?.canProceed)
+        onboardingVm.onIntent(OnboardingIntent.ConfirmDeleteAccount)
+        advanceUntilIdle()
+        assertNotNull(onboardingVm.state.value.deleteAccount.errorMessage)
+        assertEquals(false, auth.deletedAccount)
+
+        onboardingVm.onIntent(OnboardingIntent.DeleteAccountPasswordChanged("secret123"))
+        onboardingVm.onIntent(OnboardingIntent.ConfirmDeleteAccount)
+        advanceUntilIdle()
+        assertTrue(auth.deletedAccount)
+        assertEquals(null, session.activeHouseholdId.value)
+        assertTrue(analytics.events.any { it.first == "account_deleted" && it.second["source"] == "onboarding" })
     }
 }

@@ -291,4 +291,5 @@ val domainModule = module {
     factory { ComputePriceSummaryUseCase() }
     factory { ComputeRecipeNutritionUseCase() }
     factory { ShoppingListPlannerUseCase() }
+    factory { DeleteAccountUseCase(get(), get()) }
 }

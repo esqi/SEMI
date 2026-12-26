@@ -73,6 +73,7 @@ dependencies {
     implementation(projects.composeApp)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.biometric)
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)
 }

@@ -28,10 +28,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,16 +45,22 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.AuthProviderKind
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.DeleteAccountUseCase
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.ReauthCredential
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
@@ -64,7 +72,11 @@ import id.aktiadi.semi.core.model.InviteCodeGenerator
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.UserId
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.AppLockController
+import id.aktiadi.semi.core.ui.platform.BiometricAuthResult
+import id.aktiadi.semi.core.ui.platform.BiometricAvailability
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.platform.rememberBiometricAuthenticator
 import id.aktiadi.semi.core.ui.platform.rememberShareTextAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -94,6 +106,7 @@ data class ManageHomeState(
     val message: String? = null,
     val errorMessage: String? = null,
     val settingsLoadedForId: HouseholdId? = null,
+    val deleteAccount: DeleteAccountDialogState = DeleteAccountDialogState(),
 ) {
     val currentRole: MemberRole?
         get() = members.firstOrNull { it.userId == currentUserId }?.role
@@ -119,6 +132,13 @@ sealed interface ManageHomeIntent {
     data object LeaveHome : ManageHomeIntent
     data object DeleteHome : ManageHomeIntent
     data object SignOut : ManageHomeIntent
+    data object RequestDeleteAccount : ManageHomeIntent
+    data object DismissDeleteAccount : ManageHomeIntent
+    data class DeleteAccountPasswordChanged(val value: String) : ManageHomeIntent
+    data class DeleteAccountError(val message: String) : ManageHomeIntent
+    data object ConfirmDeleteAccount : ManageHomeIntent
+    data class ConfirmDeleteAccountWithGoogle(val result: AppResult<String>) : ManageHomeIntent
+    data class BiometricLockToggled(val enabled: Boolean) : ManageHomeIntent
 }
 
 sealed interface ManageHomeEffect {
@@ -130,6 +150,7 @@ class ManageHomeViewModel(
     private val authRepository: AuthRepository,
     private val householdRepository: HouseholdRepository,
     private val sessionManager: SessionManager,
+    private val deleteAccountUseCase: DeleteAccountUseCase,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : MviViewModel<ManageHomeState, ManageHomeIntent, ManageHomeEffect>(ManageHomeState()) {
@@ -234,6 +255,13 @@ class ManageHomeViewModel(
             errorMessage = null,
         )
         is ManageHomeIntent.InviteRoleChanged -> state.copy(inviteRole = intent.role, message = null, errorMessage = null)
+        ManageHomeIntent.DismissDeleteAccount -> state.copy(deleteAccount = DeleteAccountDialogState())
+        is ManageHomeIntent.DeleteAccountPasswordChanged -> state.copy(
+            deleteAccount = state.deleteAccount.copy(passwordInput = intent.value, errorMessage = null),
+        )
+        is ManageHomeIntent.DeleteAccountError -> state.copy(
+            deleteAccount = state.deleteAccount.copy(errorMessage = intent.message),
+        )
         else -> state
     }
 
@@ -247,6 +275,13 @@ class ManageHomeViewModel(
             ManageHomeIntent.LeaveHome -> leaveHome()
             ManageHomeIntent.DeleteHome -> deleteHome()
             ManageHomeIntent.SignOut -> signOut()
+            ManageHomeIntent.RequestDeleteAccount -> requestDeleteAccount()
+            ManageHomeIntent.ConfirmDeleteAccount -> confirmDeleteAccount()
+            is ManageHomeIntent.ConfirmDeleteAccountWithGoogle -> confirmDeleteAccountWithGoogle(intent.result)
+            is ManageHomeIntent.BiometricLockToggled -> analyticsTracker.logEvent(
+                "biometric_lock_toggled",
+                mapOf("enabled" to intent.enabled),
+            )
             else -> Unit
         }
     }
@@ -420,6 +455,7 @@ class ManageHomeViewModel(
             when (val res = authRepository.signOut()) {
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
+                    AppLockController.resetOnSignOut()
                     sessionManager.clearSession()
                     analyticsTracker.logEvent("auth_sign_out", mapOf("source" to "manage_home"))
                     updateState { it.copy(isBusy = false) }
@@ -427,6 +463,92 @@ class ManageHomeViewModel(
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "manage_sign_out")
                     updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun requestDeleteAccount() {
+        if (state.value.isBusy) return
+        val provider = deleteAccountUseCase.currentAuthProvider()
+        updateState {
+            it.copy(
+                deleteAccount = DeleteAccountDialogState(
+                    isVisible = true,
+                    isInspecting = true,
+                    provider = provider,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            when (val res = deleteAccountUseCase.inspect()) {
+                is AppResult.Success -> updateState {
+                    it.copy(
+                        deleteAccount = it.deleteAccount.copy(
+                            isInspecting = false,
+                            plan = res.data,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_inspect_delete_account")
+                    updateState {
+                        it.copy(
+                            deleteAccount = it.deleteAccount.copy(
+                                isInspecting = false,
+                                errorMessage = res.error.message,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteAccount() {
+        val dialog = state.value.deleteAccount
+        if (dialog.isDeleting) return
+        val credential = when (dialog.provider) {
+            AuthProviderKind.EMAIL_PASSWORD -> ReauthCredential.EmailPassword(dialog.passwordInput)
+            AuthProviderKind.GOOGLE, AuthProviderKind.OTHER -> ReauthCredential.None
+        }
+        executeAccountDeletion(credential)
+    }
+
+    private fun confirmDeleteAccountWithGoogle(result: AppResult<String>) {
+        when (result) {
+            is AppResult.Success -> executeAccountDeletion(ReauthCredential.GoogleIdToken(result.data))
+            is AppResult.Failure -> updateState {
+                it.copy(deleteAccount = it.deleteAccount.copy(errorMessage = result.error.message))
+            }
+        }
+    }
+
+    private fun executeAccountDeletion(credential: ReauthCredential) {
+        if (state.value.deleteAccount.isDeleting) return
+        updateState {
+            it.copy(deleteAccount = it.deleteAccount.copy(isDeleting = true, errorMessage = null))
+        }
+        viewModelScope.launch {
+            when (val res = deleteAccountUseCase.execute(credential)) {
+                is AppResult.Success -> {
+                    DeepLinkHandler.consume()
+                    AppLockController.resetOnSignOut()
+                    sessionManager.clearSession()
+                    analyticsTracker.logEvent("account_deleted", mapOf("source" to "manage_home"))
+                    updateState { it.copy(deleteAccount = DeleteAccountDialogState()) }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "manage_delete_account")
+                    updateState {
+                        it.copy(
+                            deleteAccount = it.deleteAccount.copy(
+                                isDeleting = false,
+                                errorMessage = res.error.message,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -444,9 +566,26 @@ fun ManageHomeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val shareText = rememberShareTextAction()
     val clipboard = LocalClipboardManager.current
+    val biometricAuthenticator = rememberBiometricAuthenticator()
+    val appLockState by AppLockController.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currencySpec = CurrencySpec.fromCode(state.currencyCode)
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var transferTarget by remember { mutableStateOf<HouseholdMember?>(null) }
+    var biometricStatusMessage by remember { mutableStateOf<String?>(null) }
+    var biometricAvailability by remember(biometricAuthenticator) {
+        mutableStateOf(biometricAuthenticator.availability())
+    }
+
+    DisposableEffect(lifecycleOwner, biometricAuthenticator) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                biometricAvailability = biometricAuthenticator.availability()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
@@ -655,6 +794,47 @@ fun ManageHomeScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Account", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Biometric App Lock", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = when (biometricAvailability) {
+                                    BiometricAvailability.AVAILABLE -> "Lock on launch and after 60s in background"
+                                    BiometricAvailability.NOT_ENROLLED -> "Set up Face ID, fingerprint, or device PIN in system settings"
+                                    BiometricAvailability.UNAVAILABLE -> "Biometric or device PIN lock is unavailable on this device"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = appLockState.isEnabled,
+                            enabled = !state.isBusy && biometricAvailability == BiometricAvailability.AVAILABLE,
+                            onCheckedChange = { targetEnabled ->
+                                biometricStatusMessage = null
+                                biometricAuthenticator.authenticate(
+                                    title = if (targetEnabled) "Enable App Lock" else "Disable App Lock",
+                                    subtitle = "Confirm with biometrics or device PIN",
+                                ) { result ->
+                                    when (result) {
+                                        BiometricAuthResult.Success -> {
+                                            AppLockController.setEnabled(targetEnabled)
+                                            viewModel.onIntent(ManageHomeIntent.BiometricLockToggled(targetEnabled))
+                                        }
+                                        BiometricAuthResult.Cancelled -> Unit
+                                        is BiometricAuthResult.Error -> biometricStatusMessage = result.message
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    biometricStatusMessage?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     OutlinedButton(
                         onClick = { viewModel.onIntent(ManageHomeIntent.SignOut) },
                         enabled = !state.isBusy,
@@ -691,6 +871,13 @@ fun ManageHomeScreen(
                             Text("Delete Home")
                         }
                     }
+                    OutlinedButton(
+                        onClick = { viewModel.onIntent(ManageHomeIntent.RequestDeleteAccount) },
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Delete Account", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
@@ -704,7 +891,20 @@ fun ManageHomeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
-                    viewModel.onIntent(ManageHomeIntent.DeleteHome)
+                    if (appLockState.isEnabled) {
+                        biometricAuthenticator.authenticate(
+                            title = "Confirm Home Deletion",
+                            subtitle = "Verify with biometrics or device PIN to delete this home",
+                        ) { result ->
+                            when (result) {
+                                BiometricAuthResult.Success -> viewModel.onIntent(ManageHomeIntent.DeleteHome)
+                                BiometricAuthResult.Cancelled -> Unit
+                                is BiometricAuthResult.Error -> biometricStatusMessage = result.message
+                            }
+                        }
+                    } else {
+                        viewModel.onIntent(ManageHomeIntent.DeleteHome)
+                    }
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
@@ -712,6 +912,15 @@ fun ManageHomeScreen(
             },
         )
     }
+
+    DeleteAccountDialog(
+        state = state.deleteAccount,
+        onDismiss = { viewModel.onIntent(ManageHomeIntent.DismissDeleteAccount) },
+        onPasswordChanged = { viewModel.onIntent(ManageHomeIntent.DeleteAccountPasswordChanged(it)) },
+        onConfirmDelete = { viewModel.onIntent(ManageHomeIntent.ConfirmDeleteAccount) },
+        onGoogleReauthResult = { viewModel.onIntent(ManageHomeIntent.ConfirmDeleteAccountWithGoogle(it)) },
+        onLocalError = { viewModel.onIntent(ManageHomeIntent.DeleteAccountError(it)) },
+    )
 
     transferTarget?.takeIf { t -> state.isOwner && state.members.any { it.userId == t.userId } }?.let { target ->
         AlertDialog(

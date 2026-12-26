@@ -47,6 +47,7 @@ actual fun rememberGoogleSignInLauncher(
                     AppResult.Failure(AppError.Unknown("Google Sign-In requires an active Activity.")),
                 )
             } else {
+                AppLockController.beginExternalFlow("google_sign_in")
                 scope.launch {
                     val credentialManager = CredentialManager.create(activity)
                     val option = GetSignInWithGoogleOption.Builder(serverClientId).build()
@@ -108,6 +109,8 @@ actual fun rememberGoogleSignInLauncher(
                         currentOnResult(
                             AppResult.Failure(AppError.Unknown(e.message ?: "Google Sign-In failed.", e)),
                         )
+                    } finally {
+                        AppLockController.endExternalFlow("google_sign_in")
                     }
                 }
             }

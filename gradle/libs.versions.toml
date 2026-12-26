@@ -3,7 +3,7 @@ agp = "9.5.3"
 android-compileSdk = "37"
 android-compileSdkMinor = "2"
 android-minSdk = "26"
-android-targetSdk = "35"
+android-targetSdk = "37"
 
 kotlin = "2.5.0"
 composeMultiplatform = "1.13.0"
@@ -16,6 +16,7 @@ androidx-coreKtx = "1.20.0"
 androidx-lifecycle = "2.11.0"
 androidx-navigation = "2.10.0"
 androidx-credentials = "1.5.0"
+androidx-biometric = "1.4.0"
 googleid = "1.2.1"
 
 kotlinx-coroutines = "1.11.0"
@@ -59,6 +60,7 @@ androidx-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycl
 androidx-navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "androidx-navigation" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidx-credentials" }
 androidx-credentials-play-services-auth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "androidx-credentials" }
+androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 
 # Koin DI

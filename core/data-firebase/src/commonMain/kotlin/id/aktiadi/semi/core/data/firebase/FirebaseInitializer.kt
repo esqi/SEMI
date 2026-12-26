@@ -72,6 +72,9 @@ internal fun Throwable.toAppError(): AppError {
         msg.contains("ERROR_TOO_MANY_REQUESTS", ignoreCase = true) ||
             msg.contains("TOO_MANY_ATTEMPTS", ignoreCase = true) ->
             AppError.PermissionDenied("Too many attempts. Please wait a moment and try again.")
+        msg.contains("ERROR_REQUIRES_RECENT_LOGIN", ignoreCase = true) ||
+            msg.contains("REQUIRES_RECENT_LOGIN", ignoreCase = true) ->
+            AppError.PermissionDenied("For your security, please sign out and sign back in before deleting your account.")
         msg.contains("ALREADY_EXISTS", ignoreCase = true) ->
             AppError.Validation(msg)
         msg.contains("PERMISSION_DENIED", ignoreCase = true) -> AppError.PermissionDenied(msg)

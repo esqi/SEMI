@@ -14,7 +14,7 @@ This document captures the verified toolchain, platform gotchas, Firebase Spark 
 | Tool | Requirement / Verified Version | Notes |
 | :--- | :--- | :--- |
 | **JDK** | OpenJDK **25** LTS (ARM64 on Apple Silicon) | Avoid legacy x86 JDKs on Apple Silicon Macs. Ensure `JAVA_HOME` points to JDK 25 (e.g., `/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home`). |
-| **Android SDK** | `compileSdk 37.2`, `minSdk 26`, `targetSdk 35` | Compose Multiplatform `1.13.0` requires `compileSdk >= 37.1`; SEMI pins `37.2` in `gradle/libs.versions.toml`. |
+| **Android SDK** | `compileSdk 37.2`, `minSdk 26`, `targetSdk 37` | Compose Multiplatform `1.13.0` requires `compileSdk >= 37.1`; SEMI pins `compileSdk 37.2` and `targetSdk 37` (Android 17) in `gradle/libs.versions.toml`. |
 | **Gradle Wrapper** | **9.9.4** | Always invoke `./gradlew`. |
 | **Firebase CLI** | `npx -y firebase-tools@latest` | Prefer `npx` over a global install to avoid stale versions. Use `--non-interactive` in scripts/CI. |
 | **Xcode (iOS)** | **Xcode 15+** (full app) | Full iOS app signing/running requires Xcode.app. Kotlin/Native compilation (`:composeApp:compileKotlinIosSimulatorArm64`) works with Apple Command Line Tools alone. |
@@ -37,7 +37,7 @@ Managed centrally in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)
 | **Koin BOM** | `4.2.2` |
 | **JetBrains Navigation Compose** | `2.10.0` |
 | **JetBrains Lifecycle** | `2.11.0` |
-| **AndroidX Core KTX / Activity Compose** | `1.20.0` / `1.13.1` |
+| **AndroidX Core KTX / Activity Compose / Biometric** | `1.20.0` / `1.13.1` / `1.4.0` |
 | **kotlinx-coroutines** | `1.11.0` |
 | **kotlinx-serialization-json** | `1.13.0` |
 | **kotlinx-datetime** | `0.9.1` |
