@@ -36,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -107,6 +108,7 @@ import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.CoachMarkEffect
+import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.components.SemiDatePickerField
@@ -140,10 +142,12 @@ fun LogPurchaseScreen(
     onBack: () -> Unit,
     onSaved: (PurchaseId) -> Unit,
     fromShoppingTrip: Boolean = false,
+    editPurchaseId: PurchaseId? = null,
     modifier: Modifier = Modifier,
     viewModel: LogPurchaseViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isEditMode = editPurchaseId != null || state.editingPurchaseId != null
     var showStoreSheet by rememberSaveable { mutableStateOf(false) }
     var showNewStoreDialog by rememberSaveable { mutableStateOf(false) }
     var showAddItemSheet by rememberSaveable { mutableStateOf(false) }
@@ -157,8 +161,11 @@ fun LogPurchaseScreen(
         editingLineIndex = null
     }
 
-    LaunchedEffect(fromShoppingTrip, state.activeHouseholdId) {
-        if (fromShoppingTrip && state.activeHouseholdId != null) {
+    LaunchedEffect(editPurchaseId, fromShoppingTrip, state.activeHouseholdId) {
+        if (state.activeHouseholdId == null) return@LaunchedEffect
+        if (editPurchaseId != null) {
+            viewModel.onIntent(LogPurchaseIntent.LoadForEdit(editPurchaseId))
+        } else if (fromShoppingTrip) {
             viewModel.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
         }
     }
@@ -197,7 +204,7 @@ fun LogPurchaseScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("Log Purchase") },
+                title = { Text(if (isEditMode) "Edit Purchase" else "Log Purchase") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -223,7 +230,7 @@ fun LogPurchaseScreen(
                 }
                 Button(
                     onClick = { viewModel.onIntent(LogPurchaseIntent.SavePurchase) },
-                    enabled = state.canEdit && !state.isBusy && state.draftLines.isNotEmpty(),
+                    enabled = state.canEdit && !state.isBusy && !state.isLoadingPurchase && !state.editLoadFailed && state.draftLines.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (state.isBusy) {
@@ -233,12 +240,34 @@ fun LogPurchaseScreen(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
-                        Text("Save Purchase")
+                        Text(if (isEditMode) "Save Changes" else "Save Purchase")
                     }
                 }
             }
         },
     ) { innerPadding ->
+        if (state.isLoadingPurchase) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+            return@Scaffold
+        }
+        if (state.editLoadFailed) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+            ) {
+                EmptyStateView(
+                    title = "Purchase not found",
+                    subtitle = "This purchase may have been deleted or could not be loaded.",
+                    actionLabel = "Go Back",
+                    onAction = onBack,
+                )
+            }
+            return@Scaffold
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -272,7 +301,45 @@ fun LogPurchaseScreen(
                 }
                 state.errorMessage?.let { ErrorBanner(it) }
                 if (!state.canEdit) {
-                    ErrorBanner("View-only members cannot log purchases.")
+                    ErrorBanner(if (isEditMode) "View-only members cannot edit purchases." else "View-only members cannot log purchases.")
+                }
+            }
+
+            if (isEditMode) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = state.canEdit && !state.isBusy) {
+                                    viewModel.onIntent(LogPurchaseIntent.SetSyncLinkedBatches(!state.syncLinkedBatches))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = state.syncLinkedBatches,
+                                onCheckedChange = {
+                                    viewModel.onIntent(LogPurchaseIntent.SetSyncLinkedBatches(it))
+                                },
+                                enabled = state.canEdit && !state.isBusy,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Replace linked fridge stock batches",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    "Off by default to keep current stock, consumed quantities, and batch photos intact. Turn on only to replace all linked batches.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -404,8 +471,8 @@ fun LogPurchaseScreen(
                                         append(qtyText)
                                         line.expiryDate?.let { append(" • Exp $it") }
                                         line.zone?.let { append(" • ${it.name.lowercase().replaceFirstChar { c -> c.uppercase() }}") }
-                                        if (linePhotos.barcodeBytes != null) append(" • Barcode photo")
-                                        if (linePhotos.expiryBytes != null) append(" • Expiry photo")
+                                        if (linePhotos.barcodeBytes != null || line.barcodePhotoId != null) append(" • Barcode photo")
+                                        if (linePhotos.expiryBytes != null || line.expiryPhotoId != null) append(" • Expiry photo")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -472,11 +539,11 @@ fun LogPurchaseScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "Receipt Photos (${state.draftPhotos.size}/${PurchaseValidation.MAX_RECEIPT_PHOTOS})",
+                                "Receipt Photos (${state.totalReceiptPhotoCount}/${PurchaseValidation.MAX_RECEIPT_PHOTOS})",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
-                        if (state.canEdit && state.draftPhotos.size < PurchaseValidation.MAX_RECEIPT_PHOTOS) {
+                        if (state.canEdit && state.totalReceiptPhotoCount < PurchaseValidation.MAX_RECEIPT_PHOTOS) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { receiptPicker.launchCamera() },
@@ -488,13 +555,27 @@ fun LogPurchaseScreen(
                                 ) { Text("Gallery") }
                             }
                         }
-                        if (state.draftPhotos.isNotEmpty()) {
+                        if (state.existingReceiptPhotoIds.isNotEmpty() || state.draftPhotos.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                itemsIndexed(state.draftPhotos, key = { _, p -> p.localId }) { idx, photo ->
+                                itemsIndexed(state.existingReceiptPhotoIds, key = { _, p -> "existing-${p.value}" }) { idx, photoId ->
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = {
+                                            if (state.canEdit && !state.isBusy) {
+                                                viewModel.onIntent(LogPurchaseIntent.RemoveExistingReceiptPhoto(photoId))
+                                            }
+                                        },
+                                        label = { Text("Saved Receipt ${idx + 1}") },
+                                        trailingIcon = {
+                                            Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                        },
+                                    )
+                                }
+                                itemsIndexed(state.draftPhotos, key = { _, p -> "new-${p.localId}" }) { idx, photo ->
                                     FilterChip(
                                         selected = true,
                                         onClick = { viewModel.onIntent(LogPurchaseIntent.RemoveReceiptPhoto(photo.localId)) },
-                                        label = { Text("Receipt ${idx + 1} (${photo.bytes.size / 1024} KB)") },
+                                        label = { Text("New Receipt ${idx + 1} (${photo.bytes.size / 1024} KB)") },
                                         trailingIcon = {
                                             Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                                         },

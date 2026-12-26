@@ -30,6 +30,7 @@ import id.aktiadi.semi.core.model.PriceHistoryEntry
 import id.aktiadi.semi.core.model.PriceMode
 import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.PurchaseLineItem
 import id.aktiadi.semi.core.model.ShoppingItemId
 import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.ShoppingListItem
@@ -120,8 +121,10 @@ class ShoppingAndPurchaseViewModelsTest {
         val storesFlow = MutableStateFlow<List<Store>>(emptyList())
         val purchasesFlow = MutableStateFlow<List<Purchase>>(emptyList())
         var lastLogged: LogPurchaseInput? = null
+        var lastUpdated: Triple<PurchaseId, LogPurchaseInput, Boolean>? = null
         var lastDeleted: Pair<PurchaseId, Boolean>? = null
         var failLog: AppError? = null
+        var failUpdate: AppError? = null
 
         override fun observeStores(householdId: HouseholdId): Flow<List<Store>> = storesFlow
         override suspend fun createStore(householdId: HouseholdId, input: CreateStoreInput): AppResult<Store> {
@@ -139,6 +142,26 @@ class ShoppingAndPurchaseViewModelsTest {
             lastLogged = input
             val p = Purchase(
                 id = PurchaseId("p-1"),
+                storeId = input.storeId,
+                storeName = input.storeName,
+                purchasedAtEpochMillis = input.purchasedAtEpochMillis,
+                totalMinor = input.lineItems.sumOf { it.totalPriceMinor },
+                currencyCode = input.currencyCode,
+                receiptPhotoIds = input.receiptPhotoIds,
+            )
+            purchasesFlow.value = listOf(p)
+            return AppResult.Success(p)
+        }
+        override suspend fun updatePurchase(
+            householdId: HouseholdId,
+            purchaseId: PurchaseId,
+            input: LogPurchaseInput,
+            syncLinkedBatches: Boolean,
+        ): AppResult<Purchase> {
+            failUpdate?.let { return AppResult.Failure(it) }
+            lastUpdated = Triple(purchaseId, input, syncLinkedBatches)
+            val p = Purchase(
+                id = purchaseId,
                 storeId = input.storeId,
                 storeName = input.storeName,
                 purchasedAtEpochMillis = input.purchasedAtEpochMillis,
@@ -444,6 +467,195 @@ class ShoppingAndPurchaseViewModelsTest {
 
         assertEquals(PurchaseId("p1") to false, purchases.lastDeleted)
         assertTrue(analytics.events.any { it.first == "purchase_deleted" && it.second["removed_batches"] == "false" })
+    }
+
+    @Test
+    fun logPurchaseLoadForEditPopulatesAndUpdatesPreservingExistingPhotos() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo()
+        val store = Store(StoreId("s1"), "Aeon")
+        purchases.storesFlow.value = listOf(store)
+        val existingLine = PurchaseLineItem(
+            ingredientId = IngredientId("i1"),
+            totalPriceMinor = 420L,
+            quantity = 2.0,
+            unit = UnitType.LITER,
+            packCount = 2,
+            unitCostMinor = 210L,
+            ingredientName = "Milk",
+            packQty = 1.0,
+            expiryDate = LocalDate(2027, 1, 5),
+            zone = StorageZone.FRIDGE,
+            splitBatches = true,
+            barcodePhotoId = PhotoId("saved-bc"),
+            expiryPhotoId = PhotoId("saved-exp"),
+        )
+        val existingPurchase = Purchase(
+            id = PurchaseId("p-edit"),
+            storeId = store.id,
+            storeName = "Aeon",
+            purchasedAtEpochMillis = 1_798_200_000_000L, // 2026-12-25
+            totalMinor = 420L,
+            currencyCode = "USD",
+            lineItems = listOf(existingLine),
+            receiptPhotoIds = listOf(PhotoId("saved-r1")),
+        )
+        purchases.purchasesFlow.value = listOf(existingPurchase)
+        val photos = FakePhotoStorage()
+        val analytics = FakeAnalytics()
+
+        val vm = LogPurchaseViewModel(session, FakeHouseholdRepo(), FakeInventoryRepo(), purchases, photos, analytics) { today }
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadForEdit(PurchaseId("p-edit")))
+        advanceUntilIdle()
+
+        val loaded = vm.state.value
+        assertEquals(PurchaseId("p-edit"), loaded.editingPurchaseId)
+        assertEquals("USD", loaded.currencyCode)
+        assertEquals(store, loaded.selectedStore)
+        assertEquals("Aeon", loaded.customStoreName)
+        assertEquals(listOf(PhotoId("saved-r1")), loaded.existingReceiptPhotoIds)
+        assertEquals(true, loaded.draftLines.single().splitBatches)
+        assertEquals(PhotoId("saved-bc"), loaded.draftLines.single().barcodePhotoId)
+        assertEquals(PhotoId("saved-exp"), loaded.draftLines.single().expiryPhotoId)
+
+        // Defaults safely to syncLinkedBatches = false on edit
+        assertEquals(false, loaded.syncLinkedBatches)
+
+        // Update price, add one new receipt photo, replace barcode photo, keep expiry photo
+        vm.onIntent(
+            LogPurchaseIntent.UpdateLineItem(
+                index = 0,
+                line = loaded.draftLines.single().copy(totalPriceMinor = 380L, barcodePhotoId = null),
+                barcodePhotoBytes = byteArrayOf(7, 8, 9),
+            ),
+        )
+        vm.onIntent(LogPurchaseIntent.SetSyncLinkedBatches(true))
+        vm.onIntent(LogPurchaseIntent.AddReceiptPhoto(byteArrayOf(1, 2, 3)))
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        val (updatedId, updatedInput, syncFlag) = assertNotNull(purchases.lastUpdated)
+        assertEquals(PurchaseId("p-edit"), updatedId)
+        assertEquals(true, syncFlag)
+        assertEquals("USD", updatedInput.currencyCode)
+        assertEquals(380L, updatedInput.lineItems.single().totalPriceMinor)
+        assertEquals(PhotoId("photo-2"), updatedInput.lineItems.single().barcodePhotoId)
+        assertEquals(PhotoId("saved-exp"), updatedInput.lineItems.single().expiryPhotoId)
+        assertEquals(listOf(PhotoId("saved-r1"), PhotoId("photo-1")), updatedInput.receiptPhotoIds)
+        assertEquals(listOf(PhotoOwnerType.PURCHASE_RECEIPT, PhotoOwnerType.BATCH_BARCODE), photos.savedOwners)
+        assertTrue(analytics.events.any { it.first == "purchase_updated" && it.second["sync_batches"] == "true" })
+        assertTrue(analytics.events.none { (_, p) -> p.values.any { it.toString().contains("Aeon") || it.toString().contains("Milk") } })
+    }
+
+    @Test
+    fun logPurchaseEditEnforcesReceiptCapAndRollsBackOnlyNewPhotosOnFailure() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo().apply { failUpdate = AppError.OfflineRequired("Offline") }
+        purchases.purchasesFlow.value = listOf(
+            Purchase(
+                id = PurchaseId("p-cap"),
+                storeName = "Market",
+                purchasedAtEpochMillis = 1_798_200_000_000L,
+                totalMinor = 500L,
+                currencyCode = "JPY",
+                lineItems = listOf(
+                    PurchaseLineItem(
+                        ingredientId = IngredientId("i1"),
+                        totalPriceMinor = 500L,
+                        quantity = 1.0,
+                        unit = UnitType.PIECE,
+                        unitCostMinor = 500L,
+                        ingredientName = "Apple",
+                        barcodePhotoId = PhotoId("saved-bc"),
+                    ),
+                ),
+                receiptPhotoIds = listOf(
+                    PhotoId("r1"),
+                    PhotoId("r2"),
+                    PhotoId("r3"),
+                    PhotoId("r4"),
+                    PhotoId("r5"),
+                ),
+            ),
+        )
+        val photos = FakePhotoStorage()
+        val vm = LogPurchaseViewModel(session, FakeHouseholdRepo(), FakeInventoryRepo(), purchases, photos) { today }
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadForEdit(PurchaseId("p-cap")))
+        advanceUntilIdle()
+
+        // Already at 5 saved receipt photos -> adding another must fail
+        vm.onIntent(LogPurchaseIntent.AddReceiptPhoto(byteArrayOf(9)))
+        assertNotNull(vm.state.value.errorMessage)
+        assertEquals(0, vm.state.value.draftPhotos.size)
+
+        // Remove 1 saved receipt photo, add 1 new receipt photo, uncheck syncLinkedBatches
+        vm.onIntent(LogPurchaseIntent.RemoveExistingReceiptPhoto(PhotoId("r5")))
+        vm.onIntent(LogPurchaseIntent.AddReceiptPhoto(byteArrayOf(9)))
+        vm.onIntent(LogPurchaseIntent.SetSyncLinkedBatches(false))
+        assertEquals(4, vm.state.value.existingReceiptPhotoIds.size)
+        assertEquals(1, vm.state.value.draftPhotos.size)
+        assertEquals(false, vm.state.value.syncLinkedBatches)
+
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        // Only newly uploaded photo-1 is rolled back; pre-existing photos are untouched
+        assertEquals(listOf(PhotoId("photo-1")), photos.deletedIds)
+        assertNotNull(vm.state.value.errorMessage)
+    }
+
+    @Test
+    fun logPurchaseLoadForEditSetsErrorWhenPurchaseMissing() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val vm = LogPurchaseViewModel(session, FakeHouseholdRepo(), FakeInventoryRepo(), FakePurchaseRepo(), FakePhotoStorage()) { today }
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadForEdit(PurchaseId("missing")))
+        advanceUntilIdle()
+
+        assertEquals(false, vm.state.value.isLoadingPurchase)
+        assertEquals(null, vm.state.value.editingPurchaseId)
+        assertEquals(true, vm.state.value.editLoadFailed)
+        assertEquals("Purchase not found.", vm.state.value.errorMessage)
+    }
+
+    @Test
+    fun logPurchaseEditStateResetsOnHouseholdSwitch() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo().apply {
+            homes.value = listOf(
+                Household(HouseholdId("h1"), "Kitchen", "JPY", memberIds = listOf("u1")),
+                Household(HouseholdId("h2"), "Cabin", "USD", memberIds = listOf("u1")),
+            )
+        }
+        val purchases = FakePurchaseRepo().apply {
+            purchasesFlow.value = listOf(
+                Purchase(
+                    id = PurchaseId("p-h1"),
+                    storeName = "Aeon",
+                    purchasedAtEpochMillis = 1_798_200_000_000L,
+                    totalMinor = 500L,
+                    currencyCode = "JPY",
+                    receiptPhotoIds = listOf(PhotoId("r1")),
+                ),
+            )
+        }
+        val vm = LogPurchaseViewModel(session, households, FakeInventoryRepo(), purchases, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadForEdit(PurchaseId("p-h1")))
+        advanceUntilIdle()
+        assertEquals(PurchaseId("p-h1"), vm.state.value.editingPurchaseId)
+        assertEquals(listOf(PhotoId("r1")), vm.state.value.existingReceiptPhotoIds)
+
+        vm.onIntent(LogPurchaseIntent.SetSyncLinkedBatches(true))
+        session.setActiveHousehold(HouseholdId("h2"))
+        advanceUntilIdle()
+
+        assertEquals(null, vm.state.value.editingPurchaseId)
+        assertEquals("USD", vm.state.value.currencyCode)
+        assertTrue(vm.state.value.existingReceiptPhotoIds.isEmpty())
+        assertEquals(false, vm.state.value.syncLinkedBatches)
     }
 
     @Test

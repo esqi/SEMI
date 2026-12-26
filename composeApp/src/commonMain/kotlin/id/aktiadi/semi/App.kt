@@ -394,12 +394,18 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
             }
             composable<LogPurchaseRoute> { entry ->
                 val route = entry.toRoute<LogPurchaseRoute>()
+                val editId = route.editPurchaseId?.let(::PurchaseId)
                 LogPurchaseScreen(
                     fromShoppingTrip = route.fromShoppingTrip,
+                    editPurchaseId = editId,
                     onBack = { navController.popBackStack<LogPurchaseRoute>(inclusive = true) },
                     onSaved = { id ->
-                        navController.navigate(PurchaseDetailRoute(id.value)) {
-                            popUpTo<LogPurchaseRoute> { inclusive = true }
+                        if (editId != null) {
+                            navController.popBackStack<LogPurchaseRoute>(inclusive = true)
+                        } else {
+                            navController.navigate(PurchaseDetailRoute(id.value)) {
+                                popUpTo<LogPurchaseRoute> { inclusive = true }
+                            }
                         }
                     },
                 )
@@ -409,6 +415,7 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
                 PurchaseDetailScreen(
                     purchaseId = PurchaseId(route.purchaseId),
                     onBack = { navController.popBackStack<PurchaseDetailRoute>(inclusive = true) },
+                    onEdit = { id -> navController.navigate(LogPurchaseRoute(editPurchaseId = id.value)) },
                 )
             }
         }
