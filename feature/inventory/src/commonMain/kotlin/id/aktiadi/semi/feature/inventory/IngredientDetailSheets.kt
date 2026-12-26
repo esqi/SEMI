@@ -81,6 +81,7 @@ import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -101,10 +102,13 @@ import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
+import id.aktiadi.semi.core.ui.components.IngredientCategoryPicker
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.OptionalNutritionFields
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
 import id.aktiadi.semi.core.ui.components.PhotoViewerDialog
 import id.aktiadi.semi.core.ui.components.SemiDatePickerField
+import id.aktiadi.semi.core.ui.components.SuggestedExpiryChip
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import kotlinx.coroutines.CancellationException
@@ -135,6 +139,8 @@ internal fun EditIngredientDialog(
     onSave: (IngredientDetailIntent.UpdateIngredient) -> Unit,
 ) {
     var name by remember { mutableStateOf(ingredient.name) }
+    var categoryName by rememberSaveable(ingredient.id.value) { mutableStateOf(ingredient.category.name) }
+    val category = IngredientCategory.entries.firstOrNull { it.name == categoryName } ?: IngredientCategory.OTHER
     var zone by remember { mutableStateOf(ingredient.defaultZone) }
     var lowStockText by remember { mutableStateOf(ingredient.lowStockThreshold?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
     var packQtyText by remember { mutableStateOf(ingredient.usualPackQty?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
@@ -166,6 +172,11 @@ internal fun EditIngredientDialog(
                     singleLine = true,
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                IngredientCategoryPicker(
+                    selected = category,
+                    onSelect = { categoryName = it.name },
+                    enabled = !isBusy,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StorageZone.entries.forEach { z ->
@@ -236,6 +247,7 @@ internal fun EditIngredientDialog(
                             fatText = fatText,
                             proteinText = proteinText,
                             carbsText = carbsText,
+                            category = category,
                         ),
                     )
                 },
@@ -253,6 +265,7 @@ internal fun EditIngredientDialog(
 internal fun BatchEditorSheet(
     baseUnit: UnitType,
     defaultZone: StorageZone,
+    category: IngredientCategory,
     currencyCode: String,
     editing: StockBatch?,
     isBusy: Boolean,
@@ -318,6 +331,14 @@ internal fun BatchEditorSheet(
                 clearable = true,
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            SuggestedExpiryChip(
+                baseDate = todayLocalDate(),
+                category = category,
+                zone = zone,
+                currentExpiryText = expiryText,
+                enabled = !isBusy,
+                onApply = { expiryText = it },
             )
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

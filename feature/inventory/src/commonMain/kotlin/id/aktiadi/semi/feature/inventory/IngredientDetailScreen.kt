@@ -96,6 +96,7 @@ import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.displayLabel
 import id.aktiadi.semi.core.model.formatEpochMillisDate
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
@@ -251,7 +252,10 @@ fun IngredientDetailScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Default zone: ${ingredient.defaultZone.displayLabel()}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Default zone: ${ingredient.defaultZone.displayLabel()} • Category: ${ingredient.category.displayLabel}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                         if (ingredient.trackingMode == TrackingMode.EXACT) {
                             Text(
                                 text = "Total: ${QuantityFormatter.formatPretty(ingredient.cachedTotalQty, ingredient.baseUnit)}",
@@ -440,6 +444,7 @@ fun IngredientDetailScreen(
         BatchEditorSheet(
             baseUnit = ingredient.baseUnit,
             defaultZone = ingredient.defaultZone,
+            category = ingredient.category,
             currencyCode = state.currencyCode,
             editing = editingBatch,
             isBusy = state.isBusy,

@@ -127,6 +127,7 @@ class InventoryViewModelsTest {
                 stapleLevel = input.stapleLevel,
                 lowStockThreshold = input.lowStockThreshold,
                 nearestExpiry = input.initialBatch?.expiryDate,
+                category = input.category,
             )
             ingredientsFlow.value = ingredientsFlow.value + ing
             return AppResult.Success(ing)
@@ -607,5 +608,68 @@ class InventoryViewModelsTest {
         )
         advanceUntilIdle()
         assertEquals("Offline", vm.state.value.errorMessage)
+    }
+
+    @Test
+    fun fridgeFiltersByCategoryAndPersistsCategoryOnCreateAndUpdate() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo()
+        val inventory = FakeInventoryRepo()
+        val analytics = FakeAnalytics()
+        val vm = FridgeViewModel(session, households, inventory, FakePhotoStorage(), analytics) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "Salmon",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.GRAM,
+                hasInitialBatch = false,
+                initialQtyText = "",
+                initialUnit = UnitType.GRAM,
+                initialExpiryText = "",
+                category = id.aktiadi.semi.core.model.IngredientCategory.SEAFOOD,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(id.aktiadi.semi.core.model.IngredientCategory.SEAFOOD, inventory.lastCreated?.category)
+        assertTrue(analytics.events.any { it.first == "ingredient_created" && it.second["category"] == "SEAFOOD" })
+
+        val carrot = Ingredient(
+            id = IngredientId("carrot"),
+            name = "Carrot",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.GRAM,
+            category = id.aktiadi.semi.core.model.IngredientCategory.VEGETABLES,
+        )
+        inventory.ingredientsFlow.value = inventory.ingredientsFlow.value + carrot
+        advanceUntilIdle()
+
+        vm.onIntent(FridgeIntent.SelectCategory(id.aktiadi.semi.core.model.IngredientCategory.VEGETABLES))
+        assertEquals(listOf("Carrot"), vm.state.value.visibleIngredients.map { it.name })
+        vm.onIntent(FridgeIntent.SelectCategory(null))
+        assertEquals(2, vm.state.value.visibleIngredients.size)
+
+        val detailVm = IngredientDetailViewModel(session, households, inventory, FakePhotoStorage(), analytics) { today }
+        detailVm.onIntent(IngredientDetailIntent.Load(carrot.id))
+        advanceUntilIdle()
+        detailVm.onIntent(
+            IngredientDetailIntent.UpdateIngredient(
+                name = "Baby Carrot",
+                defaultZone = StorageZone.FRIDGE,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.GRAM,
+                category = id.aktiadi.semi.core.model.IngredientCategory.FRUITS,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(id.aktiadi.semi.core.model.IngredientCategory.FRUITS, inventory.lastUpdatedIngredient?.category)
     }
 }

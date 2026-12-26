@@ -95,6 +95,7 @@ import id.aktiadi.semi.core.model.ShoppingPriority
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
+import id.aktiadi.semi.core.model.displayLabel
 import id.aktiadi.semi.core.model.formatEpochMillisDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
@@ -139,7 +140,7 @@ data class ShoppingState(
         get() = resolvedItems.groupBy { entry ->
             when (config.groupBy) {
                 ShoppingGroupBy.STORE -> entry.resolvedStoreName?.takeIf { it.isNotBlank() } ?: "Any Store"
-                ShoppingGroupBy.CATEGORY -> entry.item.category?.takeIf { it.isNotBlank() } ?: "Other"
+                ShoppingGroupBy.CATEGORY -> entry.resolvedCategory
             }
         }
 }
@@ -474,7 +475,7 @@ class ShoppingViewModel(
                 suggestedStoreName = ingredient.bestKnownStoreId?.let { storeById[it]?.name },
                 priority = priority,
                 checked = existing?.checked ?: false,
-                category = ingredient.defaultZone.name.lowercase().replaceFirstChar(Char::uppercase),
+                category = ingredient.category.displayLabel,
             )
         } else {
             ShoppingListItem(

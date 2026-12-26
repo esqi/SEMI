@@ -181,14 +181,21 @@ class ShoppingAndPurchaseViewModelsTest {
 
     private class FakeInventoryRepo : InventoryRepository by NoOpInventoryRepository {
         val ingredientsFlow = MutableStateFlow<List<Ingredient>>(emptyList())
+        var lastCreated: CreateIngredientInput? = null
         override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
         override suspend fun createIngredient(householdId: HouseholdId, input: CreateIngredientInput): AppResult<Ingredient> {
+            lastCreated = input
             val ing = Ingredient(
                 id = IngredientId("ing-new"),
                 name = input.name,
                 defaultZone = input.defaultZone,
                 trackingMode = input.trackingMode,
                 baseUnit = input.baseUnit,
+                category = input.category,
+                lowStockThreshold = input.lowStockThreshold,
+                usualPackQty = input.usualPackQty,
+                usualPackUnit = input.usualPackUnit,
+                nutritionPer100Unit = input.nutritionPer100Unit,
             )
             ingredientsFlow.value = ingredientsFlow.value + ing
             return AppResult.Success(ing)
@@ -939,7 +946,7 @@ class ShoppingAndPurchaseViewModelsTest {
 
         vm.onIntent(ShoppingIntent.SetGroupBy(id.aktiadi.semi.core.model.ShoppingGroupBy.CATEGORY))
         advanceUntilIdle()
-        assertTrue(vm.state.value.groupedItems.containsKey("Fridge"))
+        assertTrue(vm.state.value.groupedItems.containsKey("Other"))
 
         // Clear budget cap and reject negative cap
         vm.onIntent(ShoppingIntent.UpdateBudgetCap("-100"))
@@ -986,6 +993,55 @@ class ShoppingAndPurchaseViewModelsTest {
         assertEquals("Camera failed", lpVm.state.value.errorMessage)
         lpVm.onIntent(LogPurchaseIntent.ClearError)
         assertEquals(null, lpVm.state.value.errorMessage)
+    }
+
+    @Test
+    fun logPurchaseCreateIngredientInlineValidatesAndForwardsUnifiedFields() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val analytics = FakeAnalytics()
+        val vm = LogPurchaseViewModel(session, FakeHouseholdRepo(), inventory, FakePurchaseRepo(), FakePhotoStorage(), analytics) { today }
+        advanceUntilIdle()
+
+        // Invalid low-stock threshold rejected
+        vm.onIntent(
+            LogPurchaseIntent.CreateIngredientInline(
+                name = "Yogurt",
+                defaultZone = StorageZone.FRIDGE,
+                baseUnit = UnitType.GRAM,
+                trackingMode = TrackingMode.EXACT,
+                category = id.aktiadi.semi.core.model.IngredientCategory.DAIRY_EGGS,
+                lowStockThresholdText = "-5",
+            ),
+        )
+        assertNotNull(vm.state.value.errorMessage)
+        assertEquals(null, inventory.lastCreated)
+
+        // Valid unified fields forwarded cleanly
+        vm.onIntent(
+            LogPurchaseIntent.CreateIngredientInline(
+                name = "Greek Yogurt",
+                defaultZone = StorageZone.FRIDGE,
+                baseUnit = UnitType.GRAM,
+                trackingMode = TrackingMode.EXACT,
+                category = id.aktiadi.semi.core.model.IngredientCategory.DAIRY_EGGS,
+                lowStockThresholdText = "200",
+                usualPackQtyText = "500",
+                usualPackUnit = UnitType.GRAM,
+                kcalText = "97",
+                proteinText = "9",
+            ),
+        )
+        advanceUntilIdle()
+
+        val created = assertNotNull(inventory.lastCreated)
+        assertEquals(id.aktiadi.semi.core.model.IngredientCategory.DAIRY_EGGS, created.category)
+        assertEquals(200.0, created.lowStockThreshold)
+        assertEquals(500.0, created.usualPackQty)
+        assertEquals(UnitType.GRAM, created.usualPackUnit)
+        assertEquals(97.0, created.nutritionPer100Unit?.kcal)
+        assertEquals(9.0, created.nutritionPer100Unit?.proteinGrams)
+        assertTrue(analytics.events.any { it.first == "ingredient_created" && it.second["category"] == "DAIRY_EGGS" })
     }
 
     @Test

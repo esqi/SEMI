@@ -81,6 +81,7 @@ import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -157,6 +158,7 @@ sealed interface IngredientDetailIntent {
         val fatText: String = "",
         val proteinText: String = "",
         val carbsText: String = "",
+        val category: IngredientCategory = IngredientCategory.OTHER,
     ) : IngredientDetailIntent
     data class SetStapleLevel(val level: StapleLevel) : IngredientDetailIntent
     data object DeleteIngredient : IngredientDetailIntent
@@ -380,7 +382,15 @@ class IngredientDetailViewModel(
                 val res = inventoryRepository.updateIngredient(
                     hid,
                     ing.id,
-                    UpdateIngredientInput(intent.name, intent.defaultZone, threshold, packQty, packUnit, nutrition),
+                    UpdateIngredientInput(
+                        name = intent.name,
+                        defaultZone = intent.defaultZone,
+                        lowStockThreshold = threshold,
+                        usualPackQty = packQty,
+                        usualPackUnit = packUnit,
+                        nutritionPer100Unit = nutrition,
+                        category = intent.category,
+                    ),
                 )
             ) {
                 is AppResult.Success -> {

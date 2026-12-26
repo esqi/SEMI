@@ -706,9 +706,10 @@ fun LogPurchaseScreen(
             isBusy = state.isBusy,
             errorMessage = state.errorMessage,
             onClearError = { viewModel.onIntent(LogPurchaseIntent.ClearError) },
-            onCreateIngredient = { name, zone, unit, mode ->
-                viewModel.onIntent(LogPurchaseIntent.CreateIngredientInline(name, zone, unit, mode))
+            onCreateIngredient = { intent ->
+                viewModel.onIntent(intent)
             },
+            purchaseDateText = state.purchaseDateText,
             editingLine = editingLine,
             initialBarcodeBytes = editingPhotos?.barcodeBytes,
             initialExpiryBytes = editingPhotos?.expiryBytes,

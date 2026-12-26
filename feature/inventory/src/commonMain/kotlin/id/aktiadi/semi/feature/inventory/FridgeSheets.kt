@@ -99,8 +99,11 @@ import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
+import id.aktiadi.semi.core.ui.components.IngredientFormFields
+import id.aktiadi.semi.core.ui.components.IngredientFormValues
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
 import id.aktiadi.semi.core.ui.components.SemiDatePickerField
+import id.aktiadi.semi.core.ui.components.SuggestedExpiryChip
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
@@ -127,32 +130,19 @@ internal fun AddIngredientSheet(
     onDismiss: () -> Unit,
     onSubmit: (FridgeIntent.CreateIngredient) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var zone by remember { mutableStateOf(StorageZone.FRIDGE) }
-    var mode by remember { mutableStateOf(TrackingMode.EXACT) }
-    var baseUnit by remember { mutableStateOf(UnitType.GRAM) }
+    var form by remember { mutableStateOf(IngredientFormValues()) }
     var stapleLevel by remember { mutableStateOf(StapleLevel.FULL) }
-    var lowStockText by remember { mutableStateOf("") }
-    var packQtyText by remember { mutableStateOf("") }
-    var packUnit by remember { mutableStateOf(UnitType.GRAM) }
     var addInitialBatch by remember { mutableStateOf(true) }
     var initialQtyText by remember { mutableStateOf("") }
     var initialUnit by remember { mutableStateOf(UnitType.GRAM) }
     var initialExpiryText by remember { mutableStateOf("") }
     var barcodeBytes by remember { mutableStateOf<ByteArray?>(null) }
     var expiryBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var kcalText by rememberSaveable { mutableStateOf("") }
-    var sugarText by rememberSaveable { mutableStateOf("") }
-    var sodiumText by rememberSaveable { mutableStateOf("") }
-    var fatText by rememberSaveable { mutableStateOf("") }
-    var proteinText by rememberSaveable { mutableStateOf("") }
-    var carbsText by rememberSaveable { mutableStateOf("") }
-    var showNutrition by rememberSaveable { mutableStateOf(false) }
     var localPhotoError by remember { mutableStateOf<String?>(null) }
     var activePhotoTarget by rememberSaveable { mutableStateOf("barcode") }
 
-    val compatibleUnits = remember(baseUnit) {
-        UnitType.entries.filter { it.family == baseUnit.family }
+    val compatibleUnits = remember(form.baseUnit) {
+        UnitType.entries.filter { it.family == form.baseUnit.family }
     }
 
     val photoLauncher = rememberPhotoPickerLauncher(
@@ -174,91 +164,20 @@ internal fun AddIngredientSheet(
         ) {
             Text("Add Ingredient", style = MaterialTheme.typography.titleLarge)
 
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Ingredient name (e.g. Milk, Salt)") },
-                singleLine = true,
+            IngredientFormFields(
+                values = form,
+                onValuesChange = { next ->
+                    if (next.baseUnit != form.baseUnit) {
+                        initialUnit = next.baseUnit
+                    }
+                    form = next
+                },
                 enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth(),
+                moreDetailsInitiallyExpanded = false,
+                onBaseUnitSelected = { initialUnit = it },
             )
 
-            Text("Default storage zone", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StorageZone.entries.forEach { z ->
-                    FilterChip(
-                        selected = zone == z,
-                        onClick = { zone = z },
-                        label = { Text(z.displayLabel()) },
-                        enabled = !isBusy,
-                    )
-                }
-            }
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                TrackingMode.entries.forEachIndexed { idx, m ->
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(idx, TrackingMode.entries.size),
-                        selected = mode == m,
-                        enabled = !isBusy,
-                        onClick = { mode = m },
-                    ) {
-                        Text(if (m == TrackingMode.EXACT) "Exact (Qty)" else "Level (Staple)")
-                    }
-                }
-            }
-
-            if (mode == TrackingMode.EXACT) {
-                Text("Base unit", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(UnitType.GRAM, UnitType.MILLILITER, UnitType.PIECE).forEach { u ->
-                        FilterChip(
-                            selected = baseUnit == u,
-                            onClick = {
-                                baseUnit = u
-                                packUnit = u
-                                initialUnit = u
-                            },
-                            label = { Text(u.label) },
-                            enabled = !isBusy,
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = lowStockText,
-                        onValueChange = { lowStockText = it },
-                        label = { Text("Low alert (${baseUnit.label}, opt.)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = packQtyText,
-                        onValueChange = { packQtyText = it },
-                        label = { Text("Usual pack (opt.)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                if (packQtyText.isNotBlank()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        compatibleUnits.forEach { u ->
-                            FilterChip(
-                                selected = packUnit == u,
-                                onClick = { packUnit = u },
-                                label = { Text(u.label) },
-                                enabled = !isBusy,
-                            )
-                        }
-                    }
-                }
-
+            if (form.trackingMode == TrackingMode.EXACT) {
                 HorizontalDivider()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -291,6 +210,14 @@ internal fun AddIngredientSheet(
                         clearable = true,
                         enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    SuggestedExpiryChip(
+                        baseDate = todayLocalDate(),
+                        category = form.category,
+                        zone = form.defaultZone,
+                        currentExpiryText = initialExpiryText,
+                        enabled = !isBusy,
+                        onApply = { initialExpiryText = it },
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         compatibleUnits.forEach { u ->
@@ -349,49 +276,31 @@ internal fun AddIngredientSheet(
 
             (localPhotoError ?: errorMessage)?.let { ErrorBanner(it) }
 
-            OptionalNutritionFields(
-                baseUnit = baseUnit,
-                expanded = showNutrition,
-                onToggleExpanded = { showNutrition = !showNutrition },
-                kcalText = kcalText,
-                onKcalChange = { kcalText = it },
-                sugarText = sugarText,
-                onSugarChange = { sugarText = it },
-                sodiumText = sodiumText,
-                onSodiumChange = { sodiumText = it },
-                fatText = fatText,
-                onFatChange = { fatText = it },
-                proteinText = proteinText,
-                onProteinChange = { proteinText = it },
-                carbsText = carbsText,
-                onCarbsChange = { carbsText = it },
-                enabled = !isBusy,
-            )
-
             Button(
                 onClick = {
                     onSubmit(
                         FridgeIntent.CreateIngredient(
-                            name = name,
-                            defaultZone = zone,
-                            trackingMode = mode,
-                            baseUnit = baseUnit,
+                            name = form.name,
+                            defaultZone = form.defaultZone,
+                            trackingMode = form.trackingMode,
+                            baseUnit = form.baseUnit,
                             stapleLevel = stapleLevel,
-                            lowStockThresholdText = lowStockText,
-                            usualPackQtyText = packQtyText,
-                            usualPackUnit = packUnit,
+                            lowStockThresholdText = form.lowStockThresholdText,
+                            usualPackQtyText = form.usualPackQtyText,
+                            usualPackUnit = form.usualPackUnit,
                             hasInitialBatch = addInitialBatch,
                             initialQtyText = initialQtyText,
                             initialUnit = initialUnit,
                             initialExpiryText = initialExpiryText,
                             barcodePhotoBytes = barcodeBytes,
                             expiryPhotoBytes = expiryBytes,
-                            kcalText = kcalText,
-                            sugarText = sugarText,
-                            sodiumText = sodiumText,
-                            fatText = fatText,
-                            proteinText = proteinText,
-                            carbsText = carbsText,
+                            kcalText = form.kcalText,
+                            sugarText = form.sugarText,
+                            sodiumText = form.sodiumText,
+                            fatText = form.fatText,
+                            proteinText = form.proteinText,
+                            carbsText = form.carbsText,
+                            category = form.category,
                         ),
                     )
                 },
@@ -407,94 +316,3 @@ internal fun AddIngredientSheet(
 
 internal fun StorageZone.displayLabel(): String =
     name.lowercase().replaceFirstChar(Char::uppercase)
-
-@Composable
-internal fun OptionalNutritionFields(
-    baseUnit: UnitType,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-    kcalText: String,
-    onKcalChange: (String) -> Unit,
-    sugarText: String,
-    onSugarChange: (String) -> Unit,
-    sodiumText: String,
-    onSodiumChange: (String) -> Unit,
-    fatText: String,
-    onFatChange: (String) -> Unit,
-    proteinText: String,
-    onProteinChange: (String) -> Unit,
-    carbsText: String,
-    onCarbsChange: (String) -> Unit,
-    enabled: Boolean,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = onToggleExpanded, enabled = enabled) {
-            Text(
-                if (expanded) "Hide nutrition per 100 ${baseUnit.label}"
-                else "+ Nutrition per 100 ${baseUnit.label} (optional)",
-            )
-        }
-        if (expanded) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = kcalText,
-                    onValueChange = onKcalChange,
-                    label = { Text("kcal") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = sugarText,
-                    onValueChange = onSugarChange,
-                    label = { Text("Sugar (g)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = sodiumText,
-                    onValueChange = onSodiumChange,
-                    label = { Text("Sodium (mg)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = fatText,
-                    onValueChange = onFatChange,
-                    label = { Text("Fat (g)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = proteinText,
-                    onValueChange = onProteinChange,
-                    label = { Text("Protein (g)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = carbsText,
-                    onValueChange = onCarbsChange,
-                    label = { Text("Carbs (g)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}

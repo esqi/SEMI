@@ -47,3 +47,19 @@ enum class PreparedMealStatus { AVAILABLE, EATEN, DISCARDED }
 
 @Serializable
 enum class PhotoOwnerType { PURCHASE_RECEIPT, BATCH_BARCODE, BATCH_EXPIRY }
+
+@Serializable
+enum class IngredientCategory {
+    VEGETABLES,
+    FRUITS,
+    MEAT_POULTRY,
+    SEAFOOD,
+    DAIRY_EGGS,
+    TOFU_SOY_PLANT,
+    GRAINS_NOODLES,
+    SEASONING_SAUCE,
+    BEVERAGES,
+    FROZEN_READY,
+    SNACKS_BAKERY,
+    OTHER,
+}

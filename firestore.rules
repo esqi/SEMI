@@ -92,6 +92,7 @@ rules_version = '2';
 //
 // Subcollection: households/{householdId}/ingredients/{ingredientId}
 //   - name: string (required, 1..120)
+//   - category: string (optional, 'VEGETABLES' | 'FRUITS' | 'MEAT_POULTRY' | 'SEAFOOD' | 'DAIRY_EGGS' | 'TOFU_SOY_PLANT' | 'GRAINS_NOODLES' | 'SEASONING_SAUCE' | 'BEVERAGES' | 'FROZEN_READY' | 'SNACKS_BAKERY' | 'OTHER')
 //   - trackingMode: string (optional, 'EXACT' | 'LEVEL')
 //   - baseUnit: string (optional, 1..16)
 //   - unitFamily: string (optional, 'MASS' | 'VOLUME' | 'COUNT')
@@ -573,13 +574,18 @@ service cloud.firestore {
     function isValidIngredient(data) {
       return hasRequiredFields(data, ['name'])
         && hasOnlyAllowedFields(data, [
-          'name', 'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
+          'name', 'category', 'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
           'cachedTotalQty', 'stapleLevel', 'lowStockThreshold', 'nearestExpiry',
           'bestKnownStoreId', 'bestKnownUnitPriceMinor', 'latestUnitPriceMinor',
           'lastPurchasedAt', 'usualPackQty', 'usualPackUnit', 'nutritionPer100Unit',
           'needsReconciliation', 'createdAt', 'updatedAt', 'deletedAt'
         ])
         && isValidString(data.name, 1, 120)
+        && (!('category' in data) || data.category == null || data.category in [
+          'VEGETABLES', 'FRUITS', 'MEAT_POULTRY', 'SEAFOOD', 'DAIRY_EGGS',
+          'TOFU_SOY_PLANT', 'GRAINS_NOODLES', 'SEASONING_SAUCE', 'BEVERAGES',
+          'FROZEN_READY', 'SNACKS_BAKERY', 'OTHER'
+        ])
         && (!('trackingMode' in data) || data.trackingMode == null || data.trackingMode in ['EXACT', 'LEVEL'])
         && isOptionalString(data, 'baseUnit', 1, 16)
         && (!('unitFamily' in data) || data.unitFamily == null || data.unitFamily in ['MASS', 'VOLUME', 'COUNT'])

@@ -1,6 +1,7 @@
 package id.aktiadi.semi.core.domain
 
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PackSizeCalculator
 import id.aktiadi.semi.core.model.PriceMode
@@ -16,12 +17,14 @@ import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.displayLabel
 
 data class ResolvedShoppingItem(
     val item: ShoppingListItem,
     val resolvedEstCostMinor: Long?,
     val resolvedStoreId: StoreId?,
     val resolvedStoreName: String?,
+    val resolvedCategory: String = IngredientCategory.OTHER.displayLabel,
 )
 
 data class BasketSummary(
@@ -79,6 +82,9 @@ class ShoppingListPlannerUseCase {
             resolvedEstCostMinor = dynamicCost ?: item.estCostMinor,
             resolvedStoreId = resolvedStoreId,
             resolvedStoreName = resolvedStoreName,
+            resolvedCategory = ing?.category?.displayLabel
+                ?: item.category?.takeIf { it.isNotBlank() }
+                ?: IngredientCategory.OTHER.displayLabel,
         )
     }
 
@@ -218,7 +224,7 @@ class ShoppingListPlannerUseCase {
                     suggestedStoreName = storeName,
                     priority = existing?.priority ?: ShoppingPriority.MUST_HAVE,
                     checked = existing?.checked ?: false,
-                    category = ing.defaultZone.categoryLabel(),
+                    category = ing.category.displayLabel,
                 ),
             )
         }
@@ -287,7 +293,7 @@ class ShoppingListPlannerUseCase {
                 suggestedStoreName = est.suggestedStoreName ?: existing?.suggestedStoreName,
                 priority = existing?.priority ?: ShoppingPriority.MUST_HAVE,
                 checked = existing?.checked ?: false,
-                category = ing?.defaultZone?.categoryLabel() ?: existing?.category ?: "Other",
+                category = ing?.category?.displayLabel ?: existing?.category ?: IngredientCategory.OTHER.displayLabel,
             )
         }
     }
@@ -298,9 +304,6 @@ class ShoppingListPlannerUseCase {
         if (!qty.isFinite() || qty <= 0.0 || !UnitConverter.areCompatible(unit, ing.baseUnit)) return 1.0
         return UnitConverter.toBase(Quantity(qty, unit))
     }
-
-    private fun StorageZone.categoryLabel(): String =
-        name.lowercase().replaceFirstChar(Char::uppercase)
 
     private fun saturatingAdd(a: Long, b: Long): Long =
         if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b

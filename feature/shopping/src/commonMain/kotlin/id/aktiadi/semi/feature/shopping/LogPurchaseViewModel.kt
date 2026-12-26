@@ -86,6 +86,7 @@ import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -212,6 +213,16 @@ sealed interface LogPurchaseIntent {
         val defaultZone: StorageZone,
         val baseUnit: UnitType,
         val trackingMode: TrackingMode,
+        val category: IngredientCategory = IngredientCategory.OTHER,
+        val lowStockThresholdText: String = "",
+        val usualPackQtyText: String = "",
+        val usualPackUnit: UnitType? = null,
+        val kcalText: String = "",
+        val sugarText: String = "",
+        val sodiumText: String = "",
+        val fatText: String = "",
+        val proteinText: String = "",
+        val carbsText: String = "",
     ) : LogPurchaseIntent
     data class AddLineItem(
         val line: LogPurchaseLineInput,
@@ -695,18 +706,71 @@ class LogPurchaseViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
+        val baseUnit = intent.baseUnit.baseUnit
+        val threshold = when (
+            val parsed = InventoryValidation.parseOptionalPositiveDouble(intent.lowStockThresholdText, "lowStockThreshold")
+        ) {
+            is AppResult.Success -> parsed.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = parsed.error.message) }
+                return
+            }
+        }
+        val packQty = when (
+            val parsed = InventoryValidation.parseOptionalPositiveDouble(intent.usualPackQtyText, "usualPack")
+        ) {
+            is AppResult.Success -> parsed.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = parsed.error.message) }
+                return
+            }
+        }
+        val packUnit = if (packQty != null) (intent.usualPackUnit ?: baseUnit) else null
+        InventoryValidation.validateUsualPack(packQty, packUnit, baseUnit)?.let {
+            updateState { s -> s.copy(errorMessage = it.message) }
+            return
+        }
+        val nutrition = when (
+            val parsed = InventoryValidation.parseOptionalNutrition(
+                kcalText = intent.kcalText,
+                sugarText = intent.sugarText,
+                sodiumText = intent.sodiumText,
+                fatText = intent.fatText,
+                proteinText = intent.proteinText,
+                carbsText = intent.carbsText,
+            )
+        ) {
+            is AppResult.Success -> parsed.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = parsed.error.message) }
+                return
+            }
+        }
         updateState { it.copy(isBusy = true, errorMessage = null) }
         viewModelScope.launch {
             val input = CreateIngredientInput(
                 name = intent.name.trim(),
                 defaultZone = intent.defaultZone,
                 trackingMode = intent.trackingMode,
-                baseUnit = intent.baseUnit.baseUnit,
+                baseUnit = baseUnit,
                 stapleLevel = if (intent.trackingMode == TrackingMode.LEVEL) StapleLevel.FULL else null,
+                lowStockThreshold = threshold,
+                usualPackQty = packQty,
+                usualPackUnit = packUnit,
+                nutritionPer100Unit = nutrition,
+                category = intent.category,
             )
             when (val res = inventoryRepository.createIngredient(hid, input)) {
                 is AppResult.Success -> {
-                    analyticsTracker.logEvent("ingredient_created", mapOf("source" to "purchase_logger"))
+                    analyticsTracker.logEvent(
+                        "ingredient_created",
+                        mapOf(
+                            "source" to "purchase_logger",
+                            "category" to intent.category.name,
+                            "mode" to intent.trackingMode.name,
+                            "zone" to intent.defaultZone.name,
+                        ),
+                    )
                     updateState {
                         it.copy(
                             isBusy = false,

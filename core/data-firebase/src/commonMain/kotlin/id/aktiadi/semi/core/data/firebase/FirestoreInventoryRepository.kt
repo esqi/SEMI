@@ -21,6 +21,7 @@ import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PurchaseId
@@ -120,6 +121,7 @@ class FirestoreInventoryRepository(
 
             val ingData = mutableMapOf<String, Any>(
                 "name" to cleanName,
+                "category" to input.category.name,
                 "trackingMode" to input.trackingMode.name,
                 "baseUnit" to baseUnit.name,
                 "unitFamily" to baseUnit.family.name,
@@ -170,6 +172,7 @@ class FirestoreInventoryRepository(
                 defaultZone = input.defaultZone,
                 trackingMode = input.trackingMode,
                 baseUnit = baseUnit,
+                category = input.category,
                 cachedTotalQty = initialBaseQty,
                 stapleLevel = initialStaple,
                 lowStockThreshold = input.lowStockThreshold,
@@ -213,6 +216,7 @@ class FirestoreInventoryRepository(
 
             val updates = mutableMapOf<String, Any?>(
                 "name" to cleanName,
+                "category" to input.category.name,
                 "defaultZone" to input.defaultZone.name,
                 "lowStockThreshold" to (input.lowStockThreshold ?: FieldValue.delete),
                 "usualPackQty" to (input.usualPackQty ?: FieldValue.delete),
@@ -1033,6 +1037,9 @@ class FirestoreInventoryRepository(
         val zone = getOrNull<String>("defaultZone")
             ?.let { raw -> StorageZone.entries.firstOrNull { it.name == raw } }
             ?: StorageZone.FRIDGE
+        val category = getOrNull<String>("category")
+            ?.let { raw -> IngredientCategory.entries.firstOrNull { it.name == raw } }
+            ?: IngredientCategory.OTHER
         val mode = getOrNull<String>("trackingMode")
             ?.let { raw -> TrackingMode.entries.firstOrNull { it.name == raw } }
             ?: TrackingMode.EXACT
@@ -1063,6 +1070,7 @@ class FirestoreInventoryRepository(
             defaultZone = zone,
             trackingMode = mode,
             baseUnit = baseUnit.baseUnit,
+            category = category,
             cachedTotalQty = cachedTotal,
             stapleLevel = stapleLevel,
             lowStockThreshold = lowThreshold,

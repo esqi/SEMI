@@ -6,6 +6,7 @@ import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
 import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
@@ -118,6 +119,7 @@ data class CreateIngredientInput(
     val usualPackUnit: UnitType? = null,
     val initialBatch: BatchInput? = null,
     val nutritionPer100Unit: NutritionMetrics? = null,
+    val category: IngredientCategory = IngredientCategory.OTHER,
 )
 
 data class UpdateIngredientInput(
@@ -127,6 +129,7 @@ data class UpdateIngredientInput(
     val usualPackQty: Double? = null,
     val usualPackUnit: UnitType? = null,
     val nutritionPer100Unit: NutritionMetrics? = null,
+    val category: IngredientCategory = IngredientCategory.OTHER,
 )
 
 data class CookRecipeInput(
