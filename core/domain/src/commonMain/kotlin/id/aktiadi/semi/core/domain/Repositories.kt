@@ -217,6 +217,8 @@ data class LogPurchaseLineInput(
     val splitBatches: Boolean = false,
     val expiryDate: LocalDate? = null,
     val zone: StorageZone? = null,
+    val barcodePhotoId: PhotoId? = null,
+    val expiryPhotoId: PhotoId? = null,
 )
 
 data class LogPurchaseInput(

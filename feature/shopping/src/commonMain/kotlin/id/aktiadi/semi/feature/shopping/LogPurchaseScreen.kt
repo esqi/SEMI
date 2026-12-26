@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -146,9 +147,15 @@ fun LogPurchaseScreen(
     var showStoreSheet by rememberSaveable { mutableStateOf(false) }
     var showNewStoreDialog by rememberSaveable { mutableStateOf(false) }
     var showAddItemSheet by rememberSaveable { mutableStateOf(false) }
+    var editingLineIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var pendingCreatedIngredientId by rememberSaveable { mutableStateOf<String?>(null) }
     var savedPurchaseIdPendingWarning by rememberSaveable { mutableStateOf<String?>(null) }
     var clearWarningText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.activeHouseholdId) {
+        showAddItemSheet = false
+        editingLineIndex = null
+    }
 
     LaunchedEffect(fromShoppingTrip, state.activeHouseholdId) {
         if (fromShoppingTrip && state.activeHouseholdId != null) {
@@ -328,7 +335,10 @@ fun LogPurchaseScreen(
                 ) {
                     Text("Items (${state.draftLines.size})", style = MaterialTheme.typography.titleMedium)
                     OutlinedButton(
-                        onClick = { showAddItemSheet = true },
+                        onClick = {
+                            editingLineIndex = null
+                            showAddItemSheet = true
+                        },
                         enabled = state.canEdit && !state.isBusy,
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -367,8 +377,14 @@ fun LogPurchaseScreen(
                     } else {
                         "${QuantityFormatter.formatCompactNumber(line.packQty)} ${line.unit.label}"
                     }
+                    val linePhotos = state.photosForLine(index)
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = state.canEdit && !state.isBusy) {
+                                editingLineIndex = index
+                                showAddItemSheet = true
+                            },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
@@ -388,6 +404,8 @@ fun LogPurchaseScreen(
                                         append(qtyText)
                                         line.expiryDate?.let { append(" • Exp $it") }
                                         line.zone?.let { append(" • ${it.name.lowercase().replaceFirstChar { c -> c.uppercase() }}") }
+                                        if (linePhotos.barcodeBytes != null) append(" • Barcode photo")
+                                        if (linePhotos.expiryBytes != null) append(" • Expiry photo")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -400,12 +418,31 @@ fun LogPurchaseScreen(
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 MoneyText(Money(line.totalPriceMinor, state.currencyCode))
                                 IconButton(
-                                    onClick = { viewModel.onIntent(LogPurchaseIntent.RemoveLineItem(index)) },
-                                    enabled = !state.isBusy,
+                                    onClick = {
+                                        editingLineIndex = index
+                                        showAddItemSheet = true
+                                    },
+                                    enabled = state.canEdit && !state.isBusy,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Edit,
+                                        contentDescription = "Edit item",
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val currentEditIdx = editingLineIndex
+                                        if (currentEditIdx != null) {
+                                            if (currentEditIdx == index) editingLineIndex = null
+                                            else if (currentEditIdx > index) editingLineIndex = currentEditIdx - 1
+                                        }
+                                        viewModel.onIntent(LogPurchaseIntent.RemoveLineItem(index))
+                                    },
+                                    enabled = state.canEdit && !state.isBusy,
                                 ) {
                                     Icon(
                                         Icons.Filled.Delete,
@@ -577,6 +614,9 @@ fun LogPurchaseScreen(
     }
 
     if (showAddItemSheet) {
+        val safeEditIndex = editingLineIndex?.takeIf { it in state.draftLines.indices }
+        val editingLine = safeEditIndex?.let { state.draftLines[it] }
+        val editingPhotos = safeEditIndex?.let { state.photosForLine(it) }
         AddPurchaseItemSheet(
             currencyCode = state.currencyCode,
             ingredients = state.ingredients,
@@ -588,12 +628,34 @@ fun LogPurchaseScreen(
             onCreateIngredient = { name, zone, unit, mode ->
                 viewModel.onIntent(LogPurchaseIntent.CreateIngredientInline(name, zone, unit, mode))
             },
-            onAddLine = { line ->
-                viewModel.onIntent(LogPurchaseIntent.AddLineItem(line))
+            editingLine = editingLine,
+            initialBarcodeBytes = editingPhotos?.barcodeBytes,
+            initialExpiryBytes = editingPhotos?.expiryBytes,
+            onSaveLine = { line, barcodeBytes, expiryBytes ->
+                if (safeEditIndex != null) {
+                    viewModel.onIntent(
+                        LogPurchaseIntent.UpdateLineItem(
+                            index = safeEditIndex,
+                            line = line,
+                            barcodePhotoBytes = barcodeBytes,
+                            expiryPhotoBytes = expiryBytes,
+                        ),
+                    )
+                } else {
+                    viewModel.onIntent(
+                        LogPurchaseIntent.AddLineItem(
+                            line = line,
+                            barcodePhotoBytes = barcodeBytes,
+                            expiryPhotoBytes = expiryBytes,
+                        ),
+                    )
+                }
+                editingLineIndex = null
                 showAddItemSheet = false
             },
             onDismiss = {
                 viewModel.onIntent(LogPurchaseIntent.ClearError)
+                editingLineIndex = null
                 showAddItemSheet = false
             },
         )

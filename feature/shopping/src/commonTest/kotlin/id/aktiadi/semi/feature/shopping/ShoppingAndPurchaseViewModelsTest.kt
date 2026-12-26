@@ -98,10 +98,16 @@ class ShoppingAndPurchaseViewModelsTest {
 
     private class FakePhotoStorage : PhotoStorage {
         var seq = 0
+        var failOnOwnerType: PhotoOwnerType? = null
+        val savedOwners = mutableListOf<PhotoOwnerType>()
         val deletedIds = mutableListOf<PhotoId>()
         override suspend fun savePhoto(householdId: HouseholdId, ownerType: PhotoOwnerType, ownerEntityId: String, mimeType: String, bytes: ByteArray): AppResult<PhotoId> {
+            if (failOnOwnerType == ownerType) {
+                return AppResult.Failure(AppError.OfflineRequired("Upload failed"))
+            }
             seq++
-            return AppResult.Success(PhotoId("receipt-$seq"))
+            savedOwners.add(ownerType)
+            return AppResult.Success(PhotoId("photo-$seq"))
         }
         override suspend fun getPhoto(householdId: HouseholdId, photoId: PhotoId) = AppResult.Success(byteArrayOf(1, 2, 3))
         override suspend fun deletePhoto(householdId: HouseholdId, photoId: PhotoId): AppResult<Unit> {
@@ -303,8 +309,123 @@ class ShoppingAndPurchaseViewModelsTest {
         vm.onIntent(LogPurchaseIntent.SavePurchase)
         advanceUntilIdle()
 
-        assertEquals(listOf(PhotoId("receipt-1")), photos.deletedIds)
+        assertEquals(listOf(PhotoId("photo-1")), photos.deletedIds)
         assertNotNull(vm.state.value.errorMessage)
+    }
+
+    @Test
+    fun logPurchaseUpdatesDraftLineAndUploadsPerItemPhotos() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo()
+        val photos = FakePhotoStorage()
+        val vm = LogPurchaseViewModel(session, FakeHouseholdRepo(), FakeInventoryRepo(), purchases, photos) { today }
+        advanceUntilIdle()
+
+        val initialLine = LogPurchaseLineInput(IngredientId("i1"), "Milk", 500L, 1.0, UnitType.LITER)
+        vm.onIntent(LogPurchaseIntent.AddLineItem(initialLine))
+        // Out-of-bounds update is a safe no-op
+        vm.onIntent(LogPurchaseIntent.UpdateLineItem(5, initialLine.copy(totalPriceMinor = 999L)))
+        assertEquals(500L, vm.state.value.draftLines.single().totalPriceMinor)
+
+        // Update price and attach barcode + expiry photos
+        val updatedLine = initialLine.copy(totalPriceMinor = 400L)
+        vm.onIntent(
+            LogPurchaseIntent.UpdateLineItem(
+                index = 0,
+                line = updatedLine,
+                barcodePhotoBytes = byteArrayOf(10, 20),
+                expiryPhotoBytes = byteArrayOf(30, 40),
+            ),
+        )
+        assertEquals(400L, vm.state.value.draftLines.single().totalPriceMinor)
+        assertNotNull(vm.state.value.photosForLine(0).barcodeBytes)
+        assertNotNull(vm.state.value.photosForLine(0).expiryBytes)
+
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        val logged = assertNotNull(purchases.lastLogged)
+        assertEquals(400L, logged.lineItems.single().totalPriceMinor)
+        assertEquals(PhotoId("photo-1"), logged.lineItems.single().barcodePhotoId)
+        assertEquals(PhotoId("photo-2"), logged.lineItems.single().expiryPhotoId)
+        assertEquals(listOf(PhotoOwnerType.BATCH_BARCODE, PhotoOwnerType.BATCH_EXPIRY), photos.savedOwners)
+        assertTrue(logged.receiptPhotoIds.isEmpty())
+        assertTrue(vm.state.value.draftLinePhotos.isEmpty())
+    }
+
+    @Test
+    fun logPurchaseRollsBackReceiptAndPerItemPhotosOnFailure() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo().apply { failLog = AppError.OfflineRequired("Offline") }
+        val photos = FakePhotoStorage()
+        val vm = LogPurchaseViewModel(session, FakeHouseholdRepo(), FakeInventoryRepo(), purchases, photos) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(
+            LogPurchaseIntent.AddLineItem(
+                line = LogPurchaseLineInput(IngredientId("i1"), "Yogurt", 300L, 400.0, UnitType.GRAM),
+                barcodePhotoBytes = byteArrayOf(7, 8),
+                expiryPhotoBytes = byteArrayOf(9, 10),
+            ),
+        )
+        vm.onIntent(LogPurchaseIntent.AddReceiptPhoto(byteArrayOf(1, 2)))
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(PhotoId("photo-1"), PhotoId("photo-2"), PhotoId("photo-3")),
+            photos.deletedIds,
+        )
+        assertEquals(
+            listOf(PhotoOwnerType.PURCHASE_RECEIPT, PhotoOwnerType.BATCH_BARCODE, PhotoOwnerType.BATCH_EXPIRY),
+            photos.savedOwners,
+        )
+        assertNotNull(vm.state.value.errorMessage)
+    }
+
+    @Test
+    fun logPurchaseRollsBackWhenExpiryPhotoUploadFailsAndAlignsPhotosOnRemoveAndSwitch() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo().apply {
+            homes.value = listOf(
+                Household(HouseholdId("h1"), "Kitchen", "JPY", memberIds = listOf("u1")),
+                Household(HouseholdId("h2"), "Cabin", "JPY", memberIds = listOf("u1")),
+            )
+        }
+        val photos = FakePhotoStorage().apply { failOnOwnerType = PhotoOwnerType.BATCH_EXPIRY }
+        val vm = LogPurchaseViewModel(session, households, FakeInventoryRepo(), FakePurchaseRepo(), photos) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(
+            LogPurchaseIntent.AddLineItem(
+                line = LogPurchaseLineInput(IngredientId("i1"), "Butter", 350L, 200.0, UnitType.GRAM),
+                barcodePhotoBytes = byteArrayOf(1),
+            ),
+        )
+        vm.onIntent(
+            LogPurchaseIntent.AddLineItem(
+                line = LogPurchaseLineInput(IngredientId("i2"), "Cheese", 450L, 150.0, UnitType.GRAM),
+                barcodePhotoBytes = byteArrayOf(2),
+                expiryPhotoBytes = byteArrayOf(3),
+            ),
+        )
+        // Removing item 0 shifts item 1's photos to index 0
+        vm.onIntent(LogPurchaseIntent.RemoveLineItem(0))
+        assertEquals("Cheese", vm.state.value.draftLines.single().ingredientName)
+        assertTrue(byteArrayOf(2).contentEquals(vm.state.value.photosForLine(0).barcodeBytes))
+        assertTrue(byteArrayOf(3).contentEquals(vm.state.value.photosForLine(0).expiryBytes))
+
+        // Saving fails on expiry upload; already-uploaded barcode photo must roll back
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        assertEquals(listOf(PhotoId("photo-1")), photos.deletedIds)
+        assertNotNull(vm.state.value.errorMessage)
+
+        // Switching household clears draftLines and draftLinePhotos
+        session.setActiveHousehold(HouseholdId("h2"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.draftLines.isEmpty())
+        assertTrue(vm.state.value.draftLinePhotos.isEmpty())
     }
 
     @Test
