@@ -76,6 +76,7 @@ import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.BiometricAuthResult
 import id.aktiadi.semi.core.ui.platform.BiometricAvailability
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.platform.FtueController
 import id.aktiadi.semi.core.ui.platform.rememberBiometricAuthenticator
 import id.aktiadi.semi.core.ui.platform.rememberShareTextAction
 import kotlinx.coroutines.CancellationException
@@ -139,6 +140,7 @@ sealed interface ManageHomeIntent {
     data object ConfirmDeleteAccount : ManageHomeIntent
     data class ConfirmDeleteAccountWithGoogle(val result: AppResult<String>) : ManageHomeIntent
     data class BiometricLockToggled(val enabled: Boolean) : ManageHomeIntent
+    data object ReplayQuickGuide : ManageHomeIntent
 }
 
 sealed interface ManageHomeEffect {
@@ -282,6 +284,11 @@ class ManageHomeViewModel(
                 "biometric_lock_toggled",
                 mapOf("enabled" to intent.enabled),
             )
+            ManageHomeIntent.ReplayQuickGuide -> {
+                FtueController.resetAll()
+                analyticsTracker.logEvent("ftue_replayed")
+                updateState { it.copy(message = "Quick guide & tips reset.", errorMessage = null) }
+            }
             else -> Unit
         }
     }
@@ -834,6 +841,13 @@ fun ManageHomeScreen(
                     }
                     biometricStatusMessage?.let { msg ->
                         Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.onIntent(ManageHomeIntent.ReplayQuickGuide) },
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Replay Quick Guide")
                     }
                     OutlinedButton(
                         onClick = { viewModel.onIntent(ManageHomeIntent.SignOut) },

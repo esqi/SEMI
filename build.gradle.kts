@@ -63,6 +63,14 @@ kover {
                     "id.aktiadi.semi.AppKt\$*",
                     "id.aktiadi.semi.core.ui.components.CommonComponentsKt",
                     "id.aktiadi.semi.core.ui.components.CommonComponentsKt\$*",
+                    "id.aktiadi.semi.core.ui.components.CoachMarkHostKt",
+                    "id.aktiadi.semi.core.ui.components.CoachMarkHostKt\$*",
+                    "id.aktiadi.semi.core.ui.components.AppLockOverlayKt",
+                    "id.aktiadi.semi.core.ui.components.AppLockOverlayKt\$*",
+                    "id.aktiadi.semi.feature.household.FtueChecklistCardKt",
+                    "id.aktiadi.semi.feature.household.FtueChecklistCardKt\$*",
+                    "id.aktiadi.semi.feature.household.DeleteAccountDialogKt",
+                    "id.aktiadi.semi.feature.household.DeleteAccountDialogKt\$*",
                 )
                 // Exclude Firebase SDK wrappers (require live Firebase/emulator), generated resources, and platform UI bridges/theme tokens.
                 packages(

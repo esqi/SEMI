@@ -111,6 +111,7 @@ import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.components.NutritionSummaryCard
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.FtueController
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -391,6 +392,7 @@ class RecipeDetailViewModel(
             )
             when (val res = inventoryRepository.cookRecipe(hid, input)) {
                 is AppResult.Success -> {
+                    FtueController.markMealCooked()
                     analyticsTracker.logEvent(
                         "recipe_cooked",
                         mapOf(
@@ -452,6 +454,7 @@ class RecipeDetailViewModel(
         viewModelScope.launch {
             when (val res = preparedMealRepository.saveLeftover(hid, meal)) {
                 is AppResult.Success -> {
+                    FtueController.markMealCooked()
                     analyticsTracker.logEvent(
                         "leftover_saved",
                         mapOf(

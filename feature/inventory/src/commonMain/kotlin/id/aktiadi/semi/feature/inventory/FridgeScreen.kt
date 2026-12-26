@@ -96,11 +96,14 @@ import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.isLowOrOut
 import id.aktiadi.semi.core.model.todayLocalDate
+import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
+import id.aktiadi.semi.core.ui.components.coachMarkTarget
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.CoachMarkId
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
 import kotlinx.coroutines.CancellationException
@@ -154,12 +157,14 @@ fun FridgeScreen(
                         viewModel.onIntent(FridgeIntent.ClearError)
                         showAddSheet = true
                     },
+                    modifier = Modifier.coachMarkTarget(CoachMarkId.FRIDGE_ADD_ITEM),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Add ingredient")
                 }
             }
         },
     ) { innerPadding ->
+        CoachMarkEffect(id = CoachMarkId.FRIDGE_ADD_ITEM, condition = state.canEdit)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -230,6 +235,7 @@ fun FridgeScreen(
             }
 
             val items = state.visibleIngredients
+            CoachMarkEffect(id = CoachMarkId.FRIDGE_QUICK_ADJUST, condition = items.isNotEmpty() && state.canEdit)
             if (items.isEmpty()) {
                 val hasFilters = state.searchQuery.isNotBlank() || state.selectedZone != null || state.statusFilter != null
                 EmptyStateView(
@@ -239,18 +245,29 @@ fun FridgeScreen(
                     } else {
                         "Tap + to add fridge, freezer, or pantry items with expiry dates and barcode/expiry photos."
                     },
+                    actionLabel = if (!hasFilters && state.canEdit) "Add First Ingredient" else null,
+                    onAction = if (!hasFilters && state.canEdit) {
+                        {
+                            viewModel.onIntent(FridgeIntent.ClearError)
+                            showAddSheet = true
+                        }
+                    } else {
+                        null
+                    },
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(items, key = { it.id.value }) { ingredient ->
+                    items(items.size, key = { idx -> items[idx].id.value }) { idx ->
+                        val ingredient = items[idx]
                         IngredientCard(
                             ingredient = ingredient,
                             today = state.today,
                             canEdit = state.canEdit,
                             isBusy = state.isBusy,
+                            adjustModifier = if (idx == 0) Modifier.coachMarkTarget(CoachMarkId.FRIDGE_QUICK_ADJUST) else Modifier,
                             onClick = { onOpenIngredient(ingredient.id) },
                             onQuickAdjust = { up -> viewModel.onIntent(FridgeIntent.QuickAdjust(ingredient, up)) },
                             onSetLevel = { lvl -> viewModel.onIntent(FridgeIntent.SetStapleLevel(ingredient, lvl)) },
@@ -284,6 +301,7 @@ private fun IngredientCard(
     today: LocalDate,
     canEdit: Boolean,
     isBusy: Boolean,
+    adjustModifier: Modifier = Modifier,
     onClick: () -> Unit,
     onQuickAdjust: (Boolean) -> Unit,
     onSetLevel: (StapleLevel) -> Unit,
@@ -344,7 +362,7 @@ private fun IngredientCard(
 
             if (ingredient.trackingMode == TrackingMode.EXACT && canEdit) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = adjustModifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
                     OutlinedButton(
@@ -361,7 +379,10 @@ private fun IngredientCard(
                     }
                 }
             } else if (ingredient.trackingMode == TrackingMode.LEVEL) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = adjustModifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     StapleLevel.entries.forEach { level ->
                         FilterChip(
                             selected = ingredient.stapleLevel == level,
