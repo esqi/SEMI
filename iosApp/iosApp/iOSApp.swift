@@ -6,7 +6,7 @@ import ComposeApp
 struct iOSApp: App {
     init() {
         FirebaseApp.configure()
-        MainViewControllerKt.initSemiIos()
+        MainViewControllerKt.doInitSemiIos()
     }
 
     var body: some Scene {
