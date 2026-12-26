@@ -41,6 +41,7 @@ build/
 .vscode/
 iosApp/.build/
 iosApp/Pods/
+iosApp/KotlinMultiplatformLinkedPackage/
 *.xcuserdata/
 *.xcworkspace/xcuserdata/
 xcuserdata/

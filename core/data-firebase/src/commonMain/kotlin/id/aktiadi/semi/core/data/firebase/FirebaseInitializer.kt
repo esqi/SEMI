@@ -77,7 +77,9 @@ internal fun Throwable.toAppError(): AppError {
             AppError.PermissionDenied("For your security, please sign out and sign back in before deleting your account.")
         msg.contains("ALREADY_EXISTS", ignoreCase = true) ->
             AppError.Validation(msg)
-        msg.contains("PERMISSION_DENIED", ignoreCase = true) -> AppError.PermissionDenied(msg)
+        msg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+            msg.contains("insufficient permissions", ignoreCase = true) ->
+            AppError.PermissionDenied(msg)
         msg.contains("UNAVAILABLE", ignoreCase = true) ||
             msg.contains("offline", ignoreCase = true) ||
             msg.contains("network", ignoreCase = true) -> AppError.OfflineRequired(msg)
