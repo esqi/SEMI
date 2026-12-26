@@ -110,6 +110,7 @@ import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.components.NutritionSummaryCard
+import id.aktiadi.semi.core.ui.components.SemiDatePickerField
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
 import kotlinx.coroutines.CancellationException
@@ -341,11 +342,11 @@ internal fun SaveLeftoversSheet(
                     )
                 }
             }
-            OutlinedTextField(
+            SemiDatePickerField(
                 value = eatByText,
                 onValueChange = { eatByText = it },
-                label = { Text("Recommended eat-by (YYYY-MM-DD)") },
-                singleLine = true,
+                label = "Recommended eat-by",
+                clearable = false,
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -108,6 +108,7 @@ import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.SemiDatePickerField
 import id.aktiadi.semi.core.ui.components.coachMarkTarget
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.CoachMarkId
@@ -306,11 +307,11 @@ fun LogPurchaseScreen(
                                 Text("Store")
                             }
                         }
-                        OutlinedTextField(
+                        SemiDatePickerField(
                             value = state.purchaseDateText,
                             onValueChange = { viewModel.onIntent(LogPurchaseIntent.PurchaseDateChanged(it)) },
-                            label = { Text("Purchase date (YYYY-MM-DD)") },
-                            singleLine = true,
+                            label = "Purchase date",
+                            clearable = false,
                             enabled = state.canEdit && !state.isBusy,
                             modifier = Modifier.fillMaxWidth(),
                         )

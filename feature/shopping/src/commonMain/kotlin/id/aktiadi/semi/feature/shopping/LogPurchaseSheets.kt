@@ -107,6 +107,7 @@ import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.SemiDatePickerField
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import kotlinx.coroutines.CancellationException
@@ -369,11 +370,12 @@ internal fun AddPurchaseItemSheet(
                 previewText?.let {
                     Text("Unit price: $it", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
-                OutlinedTextField(
+                SemiDatePickerField(
                     value = expiryText,
                     onValueChange = { expiryText = it },
-                    label = { Text("Expiry date (YYYY-MM-DD, optional)") },
-                    singleLine = true,
+                    label = "Expiry date (optional)",
+                    clearable = true,
+                    enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text("Storage zone", style = MaterialTheme.typography.labelLarge)

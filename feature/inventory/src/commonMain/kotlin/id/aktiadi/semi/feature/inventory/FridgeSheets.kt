@@ -100,6 +100,7 @@ import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
+import id.aktiadi.semi.core.ui.components.SemiDatePickerField
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
@@ -274,25 +275,23 @@ internal fun AddIngredientSheet(
                 }
 
                 if (addInitialBatch) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = initialQtyText,
-                            onValueChange = { initialQtyText = it },
-                            label = { Text("Qty") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = initialExpiryText,
-                            onValueChange = { initialExpiryText = it },
-                            label = { Text("Expiry YYYY-MM-DD") },
-                            singleLine = true,
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1.3f),
-                        )
-                    }
+                    OutlinedTextField(
+                        value = initialQtyText,
+                        onValueChange = { initialQtyText = it },
+                        label = { Text("Qty") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SemiDatePickerField(
+                        value = initialExpiryText,
+                        onValueChange = { initialExpiryText = it },
+                        label = "Expiry date (optional)",
+                        clearable = true,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         compatibleUnits.forEach { u ->
                             FilterChip(

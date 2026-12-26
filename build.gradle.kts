@@ -63,6 +63,8 @@ kover {
                     "id.aktiadi.semi.AppKt\$*",
                     "id.aktiadi.semi.core.ui.components.CommonComponentsKt",
                     "id.aktiadi.semi.core.ui.components.CommonComponentsKt\$*",
+                    "id.aktiadi.semi.core.ui.components.DatePickerFieldKt",
+                    "id.aktiadi.semi.core.ui.components.DatePickerFieldKt\$*",
                     "id.aktiadi.semi.core.ui.components.CoachMarkHostKt",
                     "id.aktiadi.semi.core.ui.components.CoachMarkHostKt\$*",
                     "id.aktiadi.semi.core.ui.components.AppLockOverlayKt",

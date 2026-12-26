@@ -1,6 +1,8 @@
 package id.aktiadi.semi.core.model
 
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -12,6 +14,43 @@ fun formatEpochMillisDate(
 ): String =
     Instant.fromEpochMilliseconds(epochMillis)
         .toLocalDateTime(timeZone)
+        .date
+        .toString()
+
+private const val PICKER_MIN_YEAR = 1900
+private const val PICKER_MAX_YEAR = 2100
+
+/**
+ * Converts an ISO-8601 date string (`YYYY-MM-DD`) to UTC midnight epoch millis
+ * for Material 3 `DatePickerState`, falling back to [fallbackDate] if blank, invalid,
+ * or outside the Material 3 default picker range (`1900..2100`).
+ */
+@OptIn(ExperimentalTime::class)
+fun isoDateToUtcPickerMillis(
+    isoDate: String,
+    fallbackDate: LocalDate = todayLocalDate(),
+): Long {
+    val trimmed = isoDate.trim()
+    val date = if (trimmed.isEmpty()) {
+        fallbackDate
+    } else {
+        try {
+            val parsed = LocalDate.parse(trimmed)
+            if (parsed.year in PICKER_MIN_YEAR..PICKER_MAX_YEAR) parsed else fallbackDate
+        } catch (_: IllegalArgumentException) {
+            fallbackDate
+        }
+    }
+    return date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
+}
+
+/**
+ * Converts Material 3 `DatePickerState` UTC midnight epoch millis to an ISO-8601 date string (`YYYY-MM-DD`).
+ */
+@OptIn(ExperimentalTime::class)
+fun utcPickerMillisToIsoDate(epochMillis: Long): String =
+    Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.UTC)
         .date
         .toString()
 
