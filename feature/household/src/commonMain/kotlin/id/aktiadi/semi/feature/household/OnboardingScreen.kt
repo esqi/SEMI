@@ -39,16 +39,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.AuthProviderKind
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.DeleteAccountUseCase
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.ReauthCredential
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -69,6 +73,7 @@ data class OnboardingState(
     val lastPrefilledInviteCode: String? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val deleteAccount: DeleteAccountDialogState = DeleteAccountDialogState(),
 )
 
 sealed interface OnboardingIntent {
@@ -82,6 +87,12 @@ sealed interface OnboardingIntent {
     data object CreateHome : OnboardingIntent
     data object JoinHome : OnboardingIntent
     data object SignOut : OnboardingIntent
+    data object RequestDeleteAccount : OnboardingIntent
+    data object DismissDeleteAccount : OnboardingIntent
+    data class DeleteAccountPasswordChanged(val value: String) : OnboardingIntent
+    data class DeleteAccountError(val message: String) : OnboardingIntent
+    data object ConfirmDeleteAccount : OnboardingIntent
+    data class ConfirmDeleteAccountWithGoogle(val result: AppResult<String>) : OnboardingIntent
 }
 
 sealed interface OnboardingEffect
@@ -90,6 +101,7 @@ class OnboardingViewModel(
     private val authRepository: AuthRepository,
     private val householdRepository: HouseholdRepository,
     private val sessionManager: SessionManager,
+    private val deleteAccountUseCase: DeleteAccountUseCase,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
 ) : MviViewModel<OnboardingState, OnboardingIntent, OnboardingEffect>(OnboardingState()) {
@@ -125,7 +137,20 @@ class OnboardingViewModel(
                 )
             }
         }
-        OnboardingIntent.CreateHome, OnboardingIntent.JoinHome, OnboardingIntent.SignOut -> state
+        OnboardingIntent.DismissDeleteAccount -> state.copy(deleteAccount = DeleteAccountDialogState())
+        is OnboardingIntent.DeleteAccountPasswordChanged -> state.copy(
+            deleteAccount = state.deleteAccount.copy(passwordInput = intent.value, errorMessage = null),
+        )
+        is OnboardingIntent.DeleteAccountError -> state.copy(
+            deleteAccount = state.deleteAccount.copy(errorMessage = intent.message),
+        )
+        OnboardingIntent.CreateHome,
+        OnboardingIntent.JoinHome,
+        OnboardingIntent.SignOut,
+        OnboardingIntent.RequestDeleteAccount,
+        OnboardingIntent.ConfirmDeleteAccount,
+        is OnboardingIntent.ConfirmDeleteAccountWithGoogle,
+        -> state
     }
 
     override fun handleIntent(intent: OnboardingIntent) {
@@ -133,6 +158,9 @@ class OnboardingViewModel(
             OnboardingIntent.CreateHome -> createHome()
             OnboardingIntent.JoinHome -> joinHome()
             OnboardingIntent.SignOut -> signOut()
+            OnboardingIntent.RequestDeleteAccount -> requestDeleteAccount()
+            OnboardingIntent.ConfirmDeleteAccount -> confirmDeleteAccount()
+            is OnboardingIntent.ConfirmDeleteAccountWithGoogle -> confirmDeleteAccountWithGoogle(intent.result)
             else -> Unit
         }
     }
@@ -223,6 +251,7 @@ class OnboardingViewModel(
             when (val res = authRepository.signOut()) {
                 is AppResult.Success -> {
                     DeepLinkHandler.consume()
+                    AppLockController.resetOnSignOut()
                     sessionManager.clearSession()
                     analyticsTracker.logEvent("auth_sign_out", mapOf("source" to "onboarding"))
                     updateState { it.copy(isLoading = false) }
@@ -230,6 +259,92 @@ class OnboardingViewModel(
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "onboarding_sign_out")
                     updateState { it.copy(isLoading = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun requestDeleteAccount() {
+        if (state.value.isLoading) return
+        val provider = deleteAccountUseCase.currentAuthProvider()
+        updateState {
+            it.copy(
+                deleteAccount = DeleteAccountDialogState(
+                    isVisible = true,
+                    isInspecting = true,
+                    provider = provider,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            when (val res = deleteAccountUseCase.inspect()) {
+                is AppResult.Success -> updateState {
+                    it.copy(
+                        deleteAccount = it.deleteAccount.copy(
+                            isInspecting = false,
+                            plan = res.data,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "onboarding_inspect_delete_account")
+                    updateState {
+                        it.copy(
+                            deleteAccount = it.deleteAccount.copy(
+                                isInspecting = false,
+                                errorMessage = res.error.message,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteAccount() {
+        val dialog = state.value.deleteAccount
+        if (dialog.isDeleting) return
+        val credential = when (dialog.provider) {
+            AuthProviderKind.EMAIL_PASSWORD -> ReauthCredential.EmailPassword(dialog.passwordInput)
+            AuthProviderKind.GOOGLE, AuthProviderKind.OTHER -> ReauthCredential.None
+        }
+        executeAccountDeletion(credential)
+    }
+
+    private fun confirmDeleteAccountWithGoogle(result: AppResult<String>) {
+        when (result) {
+            is AppResult.Success -> executeAccountDeletion(ReauthCredential.GoogleIdToken(result.data))
+            is AppResult.Failure -> updateState {
+                it.copy(deleteAccount = it.deleteAccount.copy(errorMessage = result.error.message))
+            }
+        }
+    }
+
+    private fun executeAccountDeletion(credential: ReauthCredential) {
+        if (state.value.deleteAccount.isDeleting) return
+        updateState {
+            it.copy(deleteAccount = it.deleteAccount.copy(isDeleting = true, errorMessage = null))
+        }
+        viewModelScope.launch {
+            when (val res = deleteAccountUseCase.execute(credential)) {
+                is AppResult.Success -> {
+                    DeepLinkHandler.consume()
+                    AppLockController.resetOnSignOut()
+                    sessionManager.clearSession()
+                    analyticsTracker.logEvent("account_deleted", mapOf("source" to "onboarding"))
+                    updateState { it.copy(deleteAccount = DeleteAccountDialogState()) }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "onboarding_delete_account")
+                    updateState {
+                        it.copy(
+                            deleteAccount = it.deleteAccount.copy(
+                                isDeleting = false,
+                                errorMessage = res.error.message,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -391,6 +506,22 @@ fun OnboardingScreen(
                     }
                 }
             }
+
+            TextButton(
+                onClick = { viewModel.onIntent(OnboardingIntent.RequestDeleteAccount) },
+                enabled = !state.isLoading,
+            ) {
+                Text("Delete Account", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
+
+    DeleteAccountDialog(
+        state = state.deleteAccount,
+        onDismiss = { viewModel.onIntent(OnboardingIntent.DismissDeleteAccount) },
+        onPasswordChanged = { viewModel.onIntent(OnboardingIntent.DeleteAccountPasswordChanged(it)) },
+        onConfirmDelete = { viewModel.onIntent(OnboardingIntent.ConfirmDeleteAccount) },
+        onGoogleReauthResult = { viewModel.onIntent(OnboardingIntent.ConfirmDeleteAccountWithGoogle(it)) },
+        onLocalError = { viewModel.onIntent(OnboardingIntent.DeleteAccountError(it)) },
+    )
 }

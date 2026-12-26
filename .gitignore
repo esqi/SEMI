@@ -43,6 +43,7 @@ iosApp/.build/
 iosApp/Pods/
 *.xcuserdata/
 *.xcworkspace/xcuserdata/
+xcuserdata/
 
 # Local secrets & environment
 .env

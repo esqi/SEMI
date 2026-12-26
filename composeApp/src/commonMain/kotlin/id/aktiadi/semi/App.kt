@@ -19,11 +19,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -34,6 +39,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import id.aktiadi.semi.core.data.firebase.firebaseModule
 import id.aktiadi.semi.core.domain.AnalyticsTracker
+import id.aktiadi.semi.core.domain.AuthRepository
 import id.aktiadi.semi.core.domain.AuthState
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.SessionManager
@@ -41,6 +47,8 @@ import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.RecipeId
+import id.aktiadi.semi.core.ui.components.AppLockOverlay
+import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
@@ -72,6 +80,7 @@ import id.aktiadi.semi.feature.shopping.shoppingModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.core.module.Module
 
@@ -105,9 +114,25 @@ fun SemiApp() {
             color = MaterialTheme.colorScheme.background,
         ) {
             val sessionManager: SessionManager = koinInject()
+            val authRepository: AuthRepository = koinInject()
             val householdRepository: HouseholdRepository = koinInject()
             val analyticsTracker: AnalyticsTracker = koinInject()
+            val scope = rememberCoroutineScope()
             val authState by sessionManager.authState.collectAsStateWithLifecycle()
+            val appLockState by AppLockController.state.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> AppLockController.onAppStopped()
+                        Lifecycle.Event.ON_START -> AppLockController.onAppStarted()
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             when (val current = authState) {
                 AuthState.Loading -> {
@@ -120,45 +145,60 @@ fun SemiApp() {
                     AuthScreen()
                 }
                 is AuthState.Authenticated -> {
-                    val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
-                    val householdsState by androidx.compose.runtime.remember(current.userId) {
-                        householdRepository.observeHouseholds(current.userId)
-                            .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
-                            .catch { e ->
-                                if (e is CancellationException) throw e
-                                emit(emptyList())
-                            }
-                    }.collectAsStateWithLifecycle(initialValue = null)
+                    if (appLockState.isLocked) {
+                        // Render lock screen instead of the home shell so predictive Back and taps cannot reach hidden routes.
+                        AppLockOverlay(
+                            onSignOut = {
+                                scope.launch {
+                                    // Unconditional reset acts as an anti-lockout escape hatch even if signOut() fails offline.
+                                    authRepository.signOut()
+                                    DeepLinkHandler.consume()
+                                    AppLockController.resetOnSignOut()
+                                    sessionManager.clearSession()
+                                }
+                            },
+                        )
+                    } else {
+                        val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
+                        val householdsState by androidx.compose.runtime.remember(current.userId) {
+                            householdRepository.observeHouseholds(current.userId)
+                                .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
+                                .catch { e ->
+                                    if (e is CancellationException) throw e
+                                    emit(emptyList())
+                                }
+                        }.collectAsStateWithLifecycle(initialValue = null)
 
-                    val households = householdsState
-                    val knownHouseholdIds = androidx.compose.runtime.remember(current.userId) {
-                        mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
-                    }
-                    LaunchedEffect(households, activeHouseholdId) {
-                        if (households != null && households.isNotEmpty()) {
-                            val currentIds = households.map { it.id }.toSet()
-                            val activeRemoved = activeHouseholdId != null &&
-                                activeHouseholdId !in currentIds &&
-                                activeHouseholdId in knownHouseholdIds
-                            knownHouseholdIds.addAll(currentIds)
-                            if (activeHouseholdId == null || activeRemoved) {
-                                sessionManager.setActiveHousehold(households.first().id)
+                        val households = householdsState
+                        val knownHouseholdIds = androidx.compose.runtime.remember(current.userId) {
+                            mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
+                        }
+                        LaunchedEffect(households, activeHouseholdId) {
+                            if (households != null && households.isNotEmpty()) {
+                                val currentIds = households.map { it.id }.toSet()
+                                val activeRemoved = activeHouseholdId != null &&
+                                    activeHouseholdId !in currentIds &&
+                                    activeHouseholdId in knownHouseholdIds
+                                knownHouseholdIds.addAll(currentIds)
+                                if (activeHouseholdId == null || activeRemoved) {
+                                    sessionManager.setActiveHousehold(households.first().id)
+                                }
                             }
                         }
-                    }
 
-                    when {
-                        households == null -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
+                        when {
+                            households == null -> {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
                             }
-                        }
-                        households.isEmpty() -> {
-                            LaunchedEffect(Unit) { analyticsTracker.logScreenView("onboarding") }
-                            OnboardingScreen()
-                        }
-                        else -> {
-                            AuthenticatedHomeShell(analyticsTracker)
+                            households.isEmpty() -> {
+                                LaunchedEffect(Unit) { analyticsTracker.logScreenView("onboarding") }
+                                OnboardingScreen()
+                            }
+                            else -> {
+                                AuthenticatedHomeShell(analyticsTracker)
+                            }
                         }
                     }
                 }

@@ -39,6 +39,7 @@ actual fun rememberPhotoPickerLauncher(
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
+        AppLockController.endExternalFlow("photo_gallery")
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
@@ -59,6 +60,7 @@ actual fun rememberPhotoPickerLauncher(
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
+        AppLockController.endExternalFlow("photo_camera")
         val path = pendingCameraPath
         pendingCameraPath = null
         if (path == null) return@rememberLauncherForActivityResult
@@ -93,13 +95,20 @@ actual fun rememberPhotoPickerLauncher(
     return remember(context, galleryPicker, cameraLauncher) {
         object : PhotoPickerLauncher {
             override fun launchGallery() {
-                galleryPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                AppLockController.beginExternalFlow("photo_gallery")
+                try {
+                    galleryPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                } catch (e: Exception) {
+                    AppLockController.endExternalFlow("photo_gallery")
+                    latestOnError(e.message ?: "Gallery is unavailable on this device")
+                }
             }
 
             override fun launchCamera() {
                 var tempFile: File? = null
+                var flowStarted = false
                 try {
                     val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
                     tempFile = File.createTempFile("semi_photo_", ".jpg", dir)
@@ -109,8 +118,11 @@ actual fun rememberPhotoPickerLauncher(
                         tempFile,
                     )
                     pendingCameraPath = tempFile.absolutePath
+                    AppLockController.beginExternalFlow("photo_camera")
+                    flowStarted = true
                     cameraLauncher.launch(uri)
                 } catch (e: Exception) {
+                    if (flowStarted) AppLockController.endExternalFlow("photo_camera")
                     pendingCameraPath = null
                     try {
                         tempFile?.delete()

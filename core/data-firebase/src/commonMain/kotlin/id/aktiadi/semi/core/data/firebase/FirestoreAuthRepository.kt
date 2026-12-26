@@ -1,13 +1,16 @@
 package id.aktiadi.semi.core.data.firebase
 
+import dev.gitlive.firebase.auth.EmailAuthProvider
 import dev.gitlive.firebase.auth.FirebaseAuth
 import dev.gitlive.firebase.auth.GoogleAuthProvider
 import dev.gitlive.firebase.firestore.FieldValue
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.AuthProviderKind
 import id.aktiadi.semi.core.domain.AuthRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.ReauthCredential
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.UserId
 import id.aktiadi.semi.core.model.UserProfile
@@ -97,8 +100,82 @@ class FirestoreAuthRepository(
         }
     }
 
+    override fun currentAuthProvider(): AuthProviderKind {
+        val providerIds = auth.currentUser?.providerData.orEmpty().map { it.providerId }
+        return when {
+            "password" in providerIds -> AuthProviderKind.EMAIL_PASSWORD
+            "google.com" in providerIds -> AuthProviderKind.GOOGLE
+            else -> AuthProviderKind.OTHER
+        }
+    }
+
+    override suspend fun reauthenticate(credential: ReauthCredential): AppResult<Unit> {
+        val user = auth.currentUser
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        return when (credential) {
+            is ReauthCredential.EmailPassword -> {
+                val email = user.email?.takeIf { it.isNotBlank() }
+                    ?: return AppResult.Failure(AppError.Validation("No email address is linked to this account."))
+                if (credential.password.isEmpty()) {
+                    return AppResult.Failure(AppError.Validation("Enter your password to continue.", field = "password"))
+                }
+                runFirebaseCall {
+                    val firebaseCred = EmailAuthProvider.credential(email, credential.password)
+                    user.reauthenticate(firebaseCred)
+                }
+            }
+            is ReauthCredential.GoogleIdToken -> {
+                if (credential.idToken.isBlank()) {
+                    return AppResult.Failure(AppError.Validation("Google verification token is missing."))
+                }
+                runFirebaseCall {
+                    val firebaseCred = GoogleAuthProvider.credential(idToken = credential.idToken, accessToken = null)
+                    user.reauthenticate(firebaseCred)
+                }
+            }
+            ReauthCredential.None -> {
+                if (currentAuthProvider() != AuthProviderKind.OTHER) {
+                    AppResult.Failure(
+                        AppError.Validation("Re-verification is required before deleting your account."),
+                    )
+                } else {
+                    AppResult.Success(Unit)
+                }
+            }
+        }
+    }
+
+    override suspend fun deleteUserDataAndAuthAccount(): AppResult<Unit> {
+        val user = auth.currentUser
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        val uid = user.uid
+        return runFirebaseCall {
+            val userDocRef = firestore.collection("users").document(uid)
+            val subcollections = listOf(
+                "householdRefs",
+                "personalTransactions",
+                "personalBudgets",
+                "personalRecurringItems",
+            )
+            for (subcollection in subcollections) {
+                val docs = userDocRef.collection(subcollection).get().documents
+                for (chunk in docs.chunked(DELETE_BATCH_LIMIT)) {
+                    val batch = firestore.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit()
+                }
+            }
+            userDocRef.delete()
+            user.delete()
+        }
+    }
+
     override suspend fun signOut(): AppResult<Unit> = runFirebaseCall {
         auth.signOut()
+    }
+
+    private companion object {
+        const val DELETE_BATCH_LIMIT = 450
     }
 
     private suspend fun bestEffortEnsureUserProfile(

@@ -87,6 +87,7 @@ actual fun rememberPhotoPickerLauncher(
                     override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
                         picker.dismissViewControllerAnimated(true, completion = null)
                         activePickerDelegates.remove(this)
+                        AppLockController.endExternalFlow("photo_gallery")
                         val first = didFinishPicking.firstOrNull() as? PHPickerResult ?: return
                         val provider = first.itemProvider
                         if (!provider.hasItemConformingToTypeIdentifier("public.image")) {
@@ -114,8 +115,13 @@ actual fun rememberPhotoPickerLauncher(
                         }
                     }
                 }
+                if (presenter.presentedViewController != null) {
+                    latestOnError("Another picker is already open.")
+                    return
+                }
                 activePickerDelegates.add(delegate)
                 picker.delegate = delegate
+                AppLockController.beginExternalFlow("photo_gallery")
                 presenter.presentViewController(picker, animated = true, completion = null)
             }
 
@@ -145,6 +151,7 @@ actual fun rememberPhotoPickerLauncher(
                     ) {
                         picker.dismissViewControllerAnimated(true, completion = null)
                         activePickerDelegates.remove(this)
+                        AppLockController.endExternalFlow("photo_camera")
                         val image = didFinishPickingMediaWithInfo[UIImagePickerControllerOriginalImage] as? UIImage
                             ?: return
                         handleUiImage(image)
@@ -153,10 +160,16 @@ actual fun rememberPhotoPickerLauncher(
                     override fun imagePickerControllerDidCancel(picker: UIImagePickerController) {
                         picker.dismissViewControllerAnimated(true, completion = null)
                         activePickerDelegates.remove(this)
+                        AppLockController.endExternalFlow("photo_camera")
                     }
+                }
+                if (presenter.presentedViewController != null) {
+                    latestOnError("Another picker is already open.")
+                    return
                 }
                 activePickerDelegates.add(delegate)
                 picker.delegate = delegate
+                AppLockController.beginExternalFlow("photo_camera")
                 presenter.presentViewController(picker, animated = true, completion = null)
             }
         }

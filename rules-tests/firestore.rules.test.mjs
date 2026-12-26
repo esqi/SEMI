@@ -303,3 +303,25 @@ test("shoppingListConfig and shoppingListItems enforce bounds and 160-char/byte 
     }),
   );
 });
+
+test("users/{uid} and householdRefs allow owner delete and deny cross-user delete", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "users/alice"), { displayName: "Alice", createdAt: nowTs() });
+    await setDoc(doc(db, "users/alice/householdRefs/hA"), {
+      householdId: "hA",
+      name: "Home A",
+      role: "MEMBER",
+      currencyCode: "JPY",
+      joinedAt: nowTs(),
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext("bob").firestore();
+  await assertFails(deleteDoc(doc(bobDb, "users/alice/householdRefs/hA")));
+  await assertFails(deleteDoc(doc(bobDb, "users/alice")));
+
+  const aliceDb = testEnv.authenticatedContext("alice").firestore();
+  await assertSucceeds(deleteDoc(doc(aliceDb, "users/alice/householdRefs/hA")));
+  await assertSucceeds(deleteDoc(doc(aliceDb, "users/alice")));
+});

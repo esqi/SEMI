@@ -5,10 +5,12 @@ import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FieldValue
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
+import id.aktiadi.semi.core.domain.AccountDeletionPlan
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.HouseholdValidation
+import id.aktiadi.semi.core.domain.classifyHouseholdsForAccountDeletion
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
@@ -551,16 +553,57 @@ class FirestoreHouseholdRepository(
                 inviteBatch.commit()
             }
 
+            // Purge deletable household subcollections in <= 450-op batches before removing the parent doc.
+            // Note: on Spark plan (no Cloud Functions), immutable stockEvents cannot be deleted client-side.
+            val deletableSubcollections = listOf(
+                "ingredients",
+                "stockBatches",
+                "stores",
+                "purchases",
+                "photoBlobs",
+                "priceHistory",
+                "recipes",
+                "preparedMeals",
+                "shoppingListConfig",
+                "shoppingListItems",
+                "financeTransactions",
+                "budgets",
+            )
+            for (sub in deletableSubcollections) {
+                val subDocs = householdRef.collection(sub).get().documents
+                for (chunk in subDocs.chunked(450)) {
+                    val subBatch = firestore.batch()
+                    chunk.forEach { subBatch.delete(it.reference) }
+                    subBatch.commit()
+                }
+            }
+
             // Delete all member docs (max 50), household doc, and caller's householdRef atomically
             // so a partial failure never leaves evicted members trapped in memberIds.
-            // Note: on Spark plan (no Cloud Functions), immutable stockEvents/subcollections cannot
-            // be purged server-side after parent deletion.
             val memberDocs = householdRef.collection("members").get().documents
             val finalBatch = firestore.batch()
             memberDocs.forEach { memberDoc -> finalBatch.delete(memberDoc.reference) }
             finalBatch.delete(householdRef)
             finalBatch.delete(refDoc)
             finalBatch.commit()
+        }
+    }
+
+    override suspend fun inspectAccountDeletionPlan(): AppResult<AccountDeletionPlan> {
+        val currentUser = auth.currentUser
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        val uid = UserId(currentUser.uid)
+        return runFirebaseCall {
+            val householdDocs = firestore.collection("households")
+                .where { "memberIds" contains currentUser.uid }
+                .get()
+                .documents
+            val pairs = householdDocs.mapNotNull { doc ->
+                val household = doc.toHouseholdOrNull() ?: return@mapNotNull null
+                val members = doc.reference.collection("members").get().documents.mapNotNull { it.toMemberOrNull() }
+                household to members
+            }
+            classifyHouseholdsForAccountDeletion(uid, pairs)
         }
     }
 

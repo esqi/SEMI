@@ -363,7 +363,16 @@ class HomeViewModel(
 
 val householdModule = module {
     viewModelOf(::AuthViewModel)
-    viewModelOf(::OnboardingViewModel)
+    viewModel {
+        OnboardingViewModel(
+            authRepository = get(),
+            householdRepository = get(),
+            sessionManager = get(),
+            deleteAccountUseCase = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+        )
+    }
     viewModel {
         HomeViewModel(
             sessionManager = get(),
@@ -375,7 +384,16 @@ val householdModule = module {
             preparedMealRepository = get(),
         )
     }
-    viewModelOf(::ManageHomeViewModel)
+    viewModel {
+        ManageHomeViewModel(
+            authRepository = get(),
+            householdRepository = get(),
+            sessionManager = get(),
+            deleteAccountUseCase = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
