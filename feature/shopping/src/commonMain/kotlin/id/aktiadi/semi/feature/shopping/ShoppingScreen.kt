@@ -96,11 +96,14 @@ import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.formatEpochMillisDate
+import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.coachMarkTarget
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.CoachMarkId
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -172,10 +175,13 @@ fun ShoppingScreen(
 
             // Live Basket Meter & Trip Budget Cap card
             item {
+                CoachMarkEffect(id = CoachMarkId.SHOPPING_BUDGET_COMPLETE, condition = state.resolvedItems.isNotEmpty())
                 val basket = state.basketSummary
                 val cap = basket.budgetCapMinor
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .coachMarkTarget(CoachMarkId.SHOPPING_BUDGET_COMPLETE),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
                     Column(
@@ -332,6 +338,21 @@ fun ShoppingScreen(
                     EmptyStateView(
                         title = "Your shopping list is empty",
                         subtitle = "Add missing items from recipes, tap Sync Low Stock, or add items manually.",
+                        actionLabel = if (state.canEdit) "Sync Low Stock" else null,
+                        onAction = if (state.canEdit) {
+                            { viewModel.onIntent(ShoppingIntent.SyncLowStock) }
+                        } else {
+                            null
+                        },
+                        secondaryActionLabel = if (state.canEdit) "Add Item" else null,
+                        onSecondaryAction = if (state.canEdit) {
+                            {
+                                viewModel.onIntent(ShoppingIntent.ClearMessages)
+                                showAddSheet = true
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
             } else {

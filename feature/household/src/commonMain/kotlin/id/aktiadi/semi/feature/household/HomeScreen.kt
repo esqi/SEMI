@@ -60,8 +60,10 @@ import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
 import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.NoOpRecipeRepository
 import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.BudgetCycleCalculator
@@ -78,12 +80,16 @@ import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.formatEpochMillisDate
 import id.aktiadi.semi.core.model.todayLocalDate
+import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.LeftoverMealCard
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.coachMarkTarget
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.CoachMarkId
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.platform.FtueController
 import id.aktiadi.semi.core.ui.theme.SemiThemeTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,11 +117,14 @@ data class HomeState(
     val leftovers: List<PreparedMeal> = emptyList(),
     val recentPurchases: List<Purchase> = emptyList(),
     val canEdit: Boolean = false,
+    val hasStockedKitchen: Boolean = false,
+    val hasSavedRecipe: Boolean = false,
     val errorMessage: String? = null,
     val isBusy: Boolean = false,
     val today: LocalDate = todayLocalDate(),
 ) {
     val leftoverCount: Int get() = leftovers.size
+    val hasMultipleMembers: Boolean get() = (activeHousehold?.memberIds?.size ?: 0) > 1
     val householdName: String get() = activeHousehold?.name ?: "My Home"
     val monthlyBudget: Money?
         get() = activeHousehold?.let { h ->
@@ -148,6 +157,7 @@ class HomeViewModel(
     private val inventoryRepository: InventoryRepository = NoOpInventoryRepository,
     private val purchaseRepository: PurchaseRepository = NoOpPurchaseRepository,
     private val preparedMealRepository: PreparedMealRepository = NoOpPreparedMealRepository,
+    private val recipeRepository: RecipeRepository = NoOpRecipeRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<HomeState, HomeIntent, HomeEffect>(HomeState(today = todayProvider())) {
 
@@ -155,6 +165,8 @@ class HomeViewModel(
         val households: List<Household>,
         val active: Household?,
         val expiringSoonCount: Int,
+        val hasIngredients: Boolean,
+        val hasRecipes: Boolean,
         val purchases: List<Purchase>,
         val leftovers: List<PreparedMeal>,
         val canEdit: Boolean,
@@ -181,7 +193,7 @@ class HomeViewModel(
                 }
                 .flatMapLatest { (uid, households, active) ->
                     if (uid == null || active == null) {
-                        flowOf(HomeSnapshot(households, null, 0, emptyList(), emptyList(), false))
+                        flowOf(HomeSnapshot(households, null, 0, false, false, emptyList(), emptyList(), false))
                     } else {
                         val ingredientsFlow = inventoryRepository.observeIngredients(active.id)
                             .catch { e ->
@@ -190,8 +202,14 @@ class HomeViewModel(
                             }
                             .map { ingredients ->
                                 val today = todayProvider()
-                                ingredients.count { ExpiryEvaluator.isExpiringOrExpired(it.nearestExpiry, today) }
+                                ingredients.isNotEmpty() to ingredients.count { ExpiryEvaluator.isExpiringOrExpired(it.nearestExpiry, today) }
                             }
+                        val recipesFlow = recipeRepository.observeRecipes(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                            .map { it.isNotEmpty() }
                         val purchasesFlow = purchaseRepository.observePurchases(active.id)
                             .catch { e ->
                                 if (e is CancellationException) throw e
@@ -211,8 +229,8 @@ class HomeViewModel(
                                 val role = members.firstOrNull { it.userId == uid }?.role
                                 role == MemberRole.OWNER || role == MemberRole.MEMBER
                             }
-                        combine(ingredientsFlow, purchasesFlow, leftoversFlow, canEditFlow) { expiringCount, purchases, leftovers, canEdit ->
-                            HomeSnapshot(households, active, expiringCount, purchases, leftovers, canEdit)
+                        combine(ingredientsFlow, recipesFlow, purchasesFlow, leftoversFlow, canEditFlow) { (hasIng, expiringCount), hasRecipes, purchases, leftovers, canEdit ->
+                            HomeSnapshot(households, active, expiringCount, hasIng, hasRecipes, purchases, leftovers, canEdit)
                         }
                     }
                 }
@@ -239,6 +257,8 @@ class HomeViewModel(
                             leftovers = snap.leftovers,
                             recentPurchases = snap.purchases.take(5),
                             canEdit = snap.canEdit,
+                            hasStockedKitchen = snap.hasIngredients || snap.purchases.isNotEmpty(),
+                            hasSavedRecipe = snap.hasRecipes,
                             today = today,
                         )
                     }
@@ -382,6 +402,7 @@ val householdModule = module {
             inventoryRepository = get(),
             purchaseRepository = get(),
             preparedMealRepository = get(),
+            recipeRepository = get(),
         )
     }
     viewModel {
@@ -402,10 +423,13 @@ fun HomeScreen(
     onOpenManageHome: () -> Unit = {},
     onLogPurchase: () -> Unit = {},
     onOpenPurchase: (PurchaseId) -> Unit = {},
+    onOpenFridge: () -> Unit = {},
+    onOpenRecipes: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val ftueState by FtueController.state.collectAsStateWithLifecycle()
     val pendingInvite by DeepLinkHandler.pendingInvite.collectAsStateWithLifecycle()
     var showSwitcher by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -460,13 +484,22 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenManageHome) {
+                    IconButton(
+                        onClick = onOpenManageHome,
+                        modifier = Modifier.coachMarkTarget(CoachMarkId.HOME_SWITCHER),
+                    ) {
                         Icon(Icons.Filled.Settings, contentDescription = "Manage Home")
                     }
                 },
             )
         },
     ) { innerPadding ->
+        CoachMarkEffect(id = CoachMarkId.HOME_SWITCHER)
+        val hasCookedOrLeftovers = ftueState.hasCookedMeal || state.leftovers.isNotEmpty()
+        val allChecklistDone = state.hasStockedKitchen &&
+            state.hasSavedRecipe &&
+            hasCookedOrLeftovers &&
+            state.hasMultipleMembers
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -477,6 +510,20 @@ fun HomeScreen(
         ) {
             state.errorMessage?.takeIf { !showCreateDialog && !showJoinDialog && pendingInvite == null && discardMealId == null }?.let { msg ->
                 Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (state.canEdit && !ftueState.checklistDismissed && !allChecklistDone) {
+                FtueChecklistCard(
+                    hasStockedKitchen = state.hasStockedKitchen,
+                    hasSavedRecipe = state.hasSavedRecipe,
+                    hasCookedOrLeftovers = hasCookedOrLeftovers,
+                    hasMultipleMembers = state.hasMultipleMembers,
+                    isCollapsed = ftueState.checklistCollapsed,
+                    onToggleCollapsed = { FtueController.toggleChecklistCollapsed() },
+                    onDismiss = { FtueController.dismissChecklist() },
+                    onOpenFridge = onOpenFridge,
+                    onOpenRecipes = onOpenRecipes,
+                    onOpenManageHome = onOpenManageHome,
+                )
             }
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -570,6 +617,8 @@ fun HomeScreen(
                 EmptyStateView(
                     title = "Welcome to ${state.householdName}",
                     subtitle = "Log a grocery trip or add your first ingredient to unlock leftovers, recipe matches, and budget tracking.",
+                    actionLabel = if (state.canEdit) "Log Grocery Trip" else null,
+                    onAction = if (state.canEdit) onLogPurchase else null,
                 )
             } else {
                 Text("Recent Purchases", style = MaterialTheme.typography.titleMedium)

@@ -48,6 +48,7 @@ import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.ui.components.AppLockOverlay
+import id.aktiadi.semi.core.ui.components.CoachMarkHost
 import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.theme.SemiTheme
@@ -197,7 +198,16 @@ fun SemiApp() {
                                 OnboardingScreen()
                             }
                             else -> {
-                                AuthenticatedHomeShell(analyticsTracker)
+                                CoachMarkHost(
+                                    onStepDismissed = { id ->
+                                        analyticsTracker.logEvent("ftue_step_seen", mapOf("step" to id.key))
+                                    },
+                                    onTourSkipped = {
+                                        analyticsTracker.logEvent("ftue_tour_skipped")
+                                    },
+                                ) {
+                                    AuthenticatedHomeShell(analyticsTracker)
+                                }
                             }
                         }
                     }
@@ -279,6 +289,20 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
                     onOpenManageHome = { navController.navigate(ManageHomeRoute) },
                     onLogPurchase = { navController.navigate(LogPurchaseRoute(fromShoppingTrip = false)) },
                     onOpenPurchase = { id -> navController.navigate(PurchaseDetailRoute(id.value)) },
+                    onOpenFridge = {
+                        navController.navigate(FridgeRoute) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onOpenRecipes = {
+                        navController.navigate(RecipesRoute) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                 )
             }
             composable<ManageHomeRoute> {

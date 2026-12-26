@@ -105,9 +105,12 @@ import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.todayLocalDate
+import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.MoneyText
+import id.aktiadi.semi.core.ui.components.coachMarkTarget
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.CoachMarkId
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -267,8 +270,11 @@ fun LogPurchaseScreen(
 
             // Store & Date card
             item {
+                CoachMarkEffect(id = CoachMarkId.PURCHASE_PACK_PHOTO, condition = state.canEdit)
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .coachMarkTarget(CoachMarkId.PURCHASE_PACK_PHOTO),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
                     Column(

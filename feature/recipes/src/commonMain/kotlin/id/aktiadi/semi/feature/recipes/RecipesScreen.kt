@@ -67,11 +67,14 @@ import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.todayLocalDate
+import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.LeftoverMealCard
+import id.aktiadi.semi.core.ui.components.coachMarkTarget
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
+import id.aktiadi.semi.core.ui.platform.CoachMarkId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.catch
@@ -418,7 +421,11 @@ fun RecipesScreen(
                     )
                 }
                 item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CoachMarkEffect(id = CoachMarkId.RECIPES_MATCHER, condition = state.rankedMatches.isNotEmpty())
+                    FlowRow(
+                        modifier = Modifier.coachMarkTarget(CoachMarkId.RECIPES_MATCHER),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         FilterChip(
                             selected = state.selectedBucket == null,
                             onClick = { viewModel.onIntent(RecipesIntent.SelectBucket(null)) },
@@ -448,6 +455,8 @@ fun RecipesScreen(
                     EmptyStateView(
                         title = "No recipes saved yet",
                         subtitle = "Create recipes to match against your fridge, estimate cost & GGL per serving, and save leftovers for tomorrow.",
+                        actionLabel = if (state.canEdit) "Create First Recipe" else null,
+                        onAction = if (state.canEdit) onCreateRecipe else null,
                     )
                 }
                 visible.isEmpty() -> item {

@@ -14,9 +14,11 @@ import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
 import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.NoOpRecipeRepository
 import id.aktiadi.semi.core.domain.PreparedMealRepository
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.ReauthCredential
+import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
@@ -463,6 +465,7 @@ class HouseholdViewModelsTest {
                     single<InventoryRepository> { NoOpInventoryRepository }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<PreparedMealRepository> { NoOpPreparedMealRepository }
+                    single<RecipeRepository> { NoOpRecipeRepository }
                     single<AnalyticsTracker> { FakeAnalyticsTracker() }
                     single<ErrorReporter> { FakeErrorReporter() }
                 },
@@ -627,5 +630,50 @@ class HouseholdViewModelsTest {
         assertTrue(auth.deletedAccount)
         assertEquals(null, session.activeHouseholdId.value)
         assertTrue(analytics.events.any { it.first == "account_deleted" && it.second["source"] == "onboarding" })
+    }
+
+    @Test
+    fun homeViewModelTracksFtueChecklistCompletionFlags() = runTest(testDispatcher) {
+        val households = FakeHouseholdRepo()
+        val session = InMemorySessionManager(initialUserId = UserId("u1"), initialHouseholdId = HouseholdId("h1"))
+        households.householdsFlow.value = listOf(
+            Household(HouseholdId("h1"), "Kitchen", "JPY", memberIds = listOf("u1", "u2")),
+        )
+        val fakeRecipes = object : RecipeRepository by NoOpRecipeRepository {
+            override fun observeRecipes(householdId: HouseholdId) = MutableStateFlow(
+                listOf(
+                    id.aktiadi.semi.core.model.Recipe(
+                        id = id.aktiadi.semi.core.model.RecipeId("r1"),
+                        title = "Omelette",
+                        servings = 1,
+                    ),
+                ),
+            )
+        }
+        val fakeInventory = object : InventoryRepository by NoOpInventoryRepository {
+            override fun observeIngredients(householdId: HouseholdId) = MutableStateFlow(
+                listOf(
+                    id.aktiadi.semi.core.model.Ingredient(
+                        id = id.aktiadi.semi.core.model.IngredientId("i1"),
+                        name = "Eggs",
+                        baseUnit = id.aktiadi.semi.core.model.UnitType.PIECE,
+                        trackingMode = id.aktiadi.semi.core.model.TrackingMode.EXACT,
+                        defaultZone = id.aktiadi.semi.core.model.StorageZone.FRIDGE,
+                    ),
+                ),
+            )
+        }
+
+        val vm = HomeViewModel(
+            sessionManager = session,
+            householdRepository = households,
+            inventoryRepository = fakeInventory,
+            recipeRepository = fakeRecipes,
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.hasStockedKitchen)
+        assertTrue(vm.state.value.hasSavedRecipe)
+        assertTrue(vm.state.value.hasMultipleMembers)
     }
 }
