@@ -41,3 +41,13 @@
 -keep class id.aktiadi.semi.widget.** { *; }
 -keep class * implements androidx.glance.appwidget.action.ActionCallback { *; }
 -dontwarn androidx.glance.**
+
+# WorkManager / Room (transitively pulled in by Jetpack Glance 1.2.0):
+# room-runtime:2.2.5 and work-runtime:2.7.1 predate R8 full mode and omit
+# explicit <init>() keeps on reflective RoomDatabase_Impl and InputMerger subclasses.
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class * extends androidx.work.InputMerger {
+    <init>();
+}

@@ -702,6 +702,16 @@
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreCanonicalIngredientRepository.kt",
         "firestore.rules"
       ]
+    },
+    {
+      "id": "KB-018",
+      "category": "android",
+      "symptom": "Android Release cold-start crash: StartupException / RuntimeException 'Failed to create an instance of androidx.work.impl.WorkDatabase' inside InitializationProvider.",
+      "rootCause": "androidx.glance:glance-appwidget:1.2.0 transitively pulls in work-runtime:2.7.1 and room-runtime:2.2.5 whose legacy consumer rules omit { <init>(); }, so AGP 9.5.3 R8 full mode strips default constructors on reflective RoomDatabase_Impl and InputMerger subclasses.",
+      "fix": "Add explicit -keep class * extends androidx.room.RoomDatabase { <init>(); } and -keep class * extends androidx.work.InputMerger { <init>(); } rules in androidApp/proguard-rules.pro and verify <init>()V via dexdump.",
+      "files": [
+        "androidApp/proguard-rules.pro"
+      ]
     }
   ]
 }

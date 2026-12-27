@@ -109,3 +109,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** Protects Spark-plan read quotas, prevents concurrent alias loss and timestamp-pinning abuse, avoids polluting global catalogs on failed local writes, avoids iOS Kotlin/Native regex crashes, and prevents unrelated Japanese/non-ASCII ingredients from colliding into a single canonical ID.
 - **Files:** `core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/CanonicalIngredientCatalog.kt`, `core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreCanonicalIngredientRepository.kt`, `firestore.rules`
 - **Check:** `./gradlew -Pkotlin.incremental=false testAndroidHostTest :composeApp:compileKotlinIosSimulatorArm64` and `emulators:exec --only firestore "npm --prefix rules-tests test"`.
+
+## KB-018 — R8 Full Mode Strips `WorkDatabase_Impl` & `InputMerger` Constructors (Glance `1.2.0`)
+- **Rule:** Keep explicit `{ <init>(); }` constructors for `* extends androidx.room.RoomDatabase` and `* extends androidx.work.InputMerger` in `androidApp/proguard-rules.pro`.
+- **Why:** `androidx.glance:glance-appwidget:1.2.0` transitively pulls in `androidx.work:work-runtime:2.7.1` and `androidx.room:room-runtime:2.2.5`, whose consumer ProGuard rules keep the class names *without* `{ <init>(); }`. Under AGP 9.5.3's R8 full mode, their default constructors are stripped, causing a cold-start `StartupException` (`Failed to create an instance of androidx.work.impl.WorkDatabase`) inside `InitializationProvider`.
+- **Files:** `androidApp/proguard-rules.pro`
+- **Check:** `./gradlew :androidApp:assembleRelease` and verify `WorkDatabase_Impl.<init>()V`, `OverwritingInputMerger.<init>()V`, and `ArrayCreatingInputMerger.<init>()V` via `dexdump`.
