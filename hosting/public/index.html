@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>SEMI — Stock, Expenses, Menu &amp; Inventory</title>
+  <style>
+    :root {
+      --bg: #f6faf7;
+      --surface: #ffffff;
+      --surface-alt: #eaf4ee;
+      --text: #142219;
+      --text-muted: #4b6154;
+      --primary: #2e7d52;
+      --primary-hover: #246441;
+      --primary-text: #ffffff;
+      --accent-soft: #e3f2e8;
+      --border: #d5e4da;
+      --shadow: 0 12px 32px rgba(20, 34, 25, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101713;
+        --surface: #18231c;
+        --surface-alt: #203027;
+        --text: #eef6f0;
+        --text-muted: #a6bbb0;
+        --primary: #6fcf97;
+        --primary-hover: #58bf83;
+        --primary-text: #0e1e15;
+        --accent-soft: #1f3328;
+        --border: #2a3f33;
+        --shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+      line-height: 1.5;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 24px;
+      box-shadow: var(--shadow);
+    }
+    .brand {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--primary);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.7rem;
+      line-height: 1.2;
+    }
+    .subtitle {
+      margin: 0 0 20px;
+      color: var(--text-muted);
+      font-size: 0.96rem;
+    }
+    .features {
+      margin: 0 0 22px;
+      padding-left: 20px;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+    .features li { margin-bottom: 6px; }
+    .join-box {
+      border-top: 1px solid var(--border);
+      padding-top: 18px;
+      margin-top: 6px;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      padding: 11px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.98rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    input[type="text"]:focus {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 16px;
+      border-radius: 12px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .btn-primary {
+      width: 100%;
+      background: var(--primary);
+      color: var(--primary-text);
+      margin-bottom: 10px;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary {
+      background: var(--surface-alt);
+      color: var(--text);
+      border-color: var(--border);
+      flex-shrink: 0;
+    }
+    .btn-secondary:hover { background: var(--accent-soft); }
+    .status {
+      min-height: 1.2em;
+      margin-top: 6px;
+      font-size: 0.84rem;
+      color: var(--primary);
+    }
+    .note {
+      margin: 14px 0 0;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="brand">SEMI</span>
+    <h1>Your shared kitchen &amp; grocery ledger</h1>
+    <p class="subtitle">Know what is in the fridge, cook what is expiring first, and track grocery spending together.</p>
+    <ul class="features">
+      <li>Live Fridge, Freezer &amp; Pantry inventory with expiry tracking</li>
+      <li>Cross-language recipe matcher &amp; FEFO cooking deduction</li>
+      <li>Rolling shopping list, pack-size rounding &amp; price history</li>
+    </ul>
+
+    <a class="btn btn-primary" href="https://appdistribution.firebase.dev/i/4d5fc33d8cbbe027" target="_blank" rel="noopener noreferrer">Download Android Beta</a>
+
+    <form class="join-box" id="join-form" novalidate>
+      <label for="invite-input">Have a household invite code?</label>
+      <div class="row">
+        <input id="invite-input" type="text" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7P9M2" pattern="[A-Za-z0-9]{4,32}" />
+        <button type="submit" class="btn btn-secondary">Join</button>
+      </div>
+      <div class="status" id="join-status" role="status" aria-live="polite"></div>
+    </form>
+
+    <p class="note">Private beta powered by Firebase. No ads, no tracking scripts.</p>
+  </main>
+
+  <script>
+    (function () {
+      var CODE_RE = /^[A-Za-z0-9]{4,32}$/;
+      document.getElementById("join-form").addEventListener("submit", function (event) {
+        event.preventDefault();
+        var raw = (document.getElementById("invite-input").value || "").trim();
+        var statusEl = document.getElementById("join-status");
+        if (!CODE_RE.test(raw)) {
+          statusEl.textContent = "Please enter 4–32 letters or numbers.";
+          return;
+        }
+        window.location.assign("/join/" + raw.toUpperCase());
+      });
+    })();
+  </script>
+</body>
+</html>
