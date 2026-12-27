@@ -1,6 +1,8 @@
 package id.aktiadi.semi.widget
 
 import android.content.Context
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.glance.Button
 import androidx.glance.GlanceId
@@ -33,16 +35,29 @@ import id.aktiadi.semi.WidgetStockActions
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.WidgetStockItem
+import id.aktiadi.semi.core.model.WidgetStockSelector
 import id.aktiadi.semi.core.model.WidgetStockSnapshot
+import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
 
 class QuickSubtractWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetStockActions.cachedSnapshot()
+        WidgetStockBridge.init(context)
         provideContent {
+            val snapshot by WidgetStockActions.observeSnapshot().collectAsState()
             GlanceTheme {
                 WidgetContent(snapshot)
             }
         }
+    }
+
+    override fun onCompositionError(
+        context: Context,
+        glanceId: GlanceId,
+        appWidgetId: Int,
+        throwable: Throwable,
+    ) {
+        WidgetStockActions.reportError(throwable, "glance_widget_composition")
+        super.onCompositionError(context, glanceId, appWidgetId, throwable)
     }
 }
 
@@ -91,6 +106,7 @@ private fun WidgetContent(snapshot: WidgetStockSnapshot?) {
             EmptyStateCard(
                 message = "Open SEMI to sign in and sync your fridge.",
                 actionLabel = "Open SEMI",
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             )
             return@Column
         }
@@ -124,12 +140,13 @@ private fun WidgetContent(snapshot: WidgetStockSnapshot?) {
             EmptyStateCard(
                 message = "Add or pin items in Fridge for one-tap updates.",
                 actionLabel = "Open Fridge",
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             )
             return@Column
         }
 
-        LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-            items(snapshot.items, itemId = { stableItemId(it.ingredientId) }) { item ->
+        LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+            items(snapshot.items, itemId = { WidgetStockSelector.stableWidgetItemId(it.ingredientId) }) { item ->
                 WidgetItemRow(item = item, canEdit = snapshot.canEdit)
             }
         }
@@ -205,11 +222,13 @@ private fun WidgetItemRow(item: WidgetStockItem, canEdit: Boolean) {
 }
 
 @androidx.compose.runtime.Composable
-private fun EmptyStateCard(message: String, actionLabel: String) {
+private fun EmptyStateCard(
+    message: String,
+    actionLabel: String,
+    modifier: GlanceModifier = GlanceModifier,
+) {
     Column(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .padding(8.dp),
+        modifier = modifier.padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -223,13 +242,4 @@ private fun EmptyStateCard(message: String, actionLabel: String) {
             onClick = actionStartActivity<MainActivity>(),
         )
     }
-}
-
-private fun stableItemId(value: String): Long {
-    var hash = -0x340d631b7bdddcdbL
-    for (ch in value) {
-        hash = hash xor ch.code.toLong()
-        hash *= 0x100000001b3L
-    }
-    return hash
 }

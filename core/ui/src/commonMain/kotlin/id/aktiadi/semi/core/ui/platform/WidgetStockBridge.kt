@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 expect object WidgetStockBridge : WidgetSnapshotStore {
     override val pinnedVersion: StateFlow<Long>
+    val snapshotFlow: StateFlow<WidgetStockSnapshot?>
     override fun getPinnedIds(householdId: HouseholdId): Set<IngredientId>
     override fun togglePin(householdId: HouseholdId, ingredientId: IngredientId): Set<IngredientId>
     override fun loadSnapshot(): WidgetStockSnapshot?

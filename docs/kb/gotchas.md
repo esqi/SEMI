@@ -115,3 +115,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** `androidx.glance:glance-appwidget:1.2.0` transitively pulls in `androidx.work:work-runtime:2.7.1` and `androidx.room:room-runtime:2.2.5`, whose consumer ProGuard rules keep the class names *without* `{ <init>(); }`. Under AGP 9.5.3's R8 full mode, their default constructors are stripped, causing a cold-start `StartupException` (`Failed to create an instance of androidx.work.impl.WorkDatabase`) inside `InitializationProvider`.
 - **Files:** `androidApp/proguard-rules.pro`
 - **Check:** `./gradlew :androidApp:assembleRelease` and verify `WorkDatabase_Impl.<init>()V`, `OverwritingInputMerger.<init>()V`, and `ArrayCreatingInputMerger.<init>()V` via `dexdump`.
+
+## KB-019 — Jetpack Glance `LazyColumn` Reserves Negative `itemId`s
+- **Rule:** Mask hash-based `LazyColumn` `itemId`s to non-negative 63-bit values (`hash and Long.MAX_VALUE`, via `WidgetStockSelector.stableWidgetItemId`), observe `WidgetStockActions.observeSnapshot()` reactively inside `provideContent`, and forward `GlanceAppWidget.onCompositionError` to `ErrorReporter` (Crashlytics).
+- **Why:** `androidx.glance:glance-appwidget:1.2.0` rejects any `itemId <= -4611686018427387904L` (25% of signed 64-bit hashes per item) with `IllegalArgumentException`, catches it inside `onCompositionError`, and renders `"Can't show content"` without reporting to Crashlytics.
+- **Files:** `core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/WidgetModels.kt`, `androidApp/src/main/kotlin/id/aktiadi/semi/widget/QuickSubtractWidget.kt`, `core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/WidgetStockBridge.kt`
+- **Check:** `./gradlew testAndroidHostTest :androidApp:assembleRelease` (`WidgetStockSelectorTest.stableWidgetItemIdIsAlwaysNonNegativeAndDeterministic`).

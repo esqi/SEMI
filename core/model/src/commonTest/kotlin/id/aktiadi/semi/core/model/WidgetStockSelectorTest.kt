@@ -153,4 +153,23 @@ class WidgetStockSelectorTest {
         val otherHousehold = afterSub.copy(householdId = "h2")
         assertNull(WidgetStockSelector.applyOptimisticUndo(otherHousehold))
     }
+
+    @Test
+    fun stableWidgetItemIdIsAlwaysNonNegativeAndDeterministic() {
+        val samples = buildList {
+            add("")
+            add("牛乳")
+            add("卵・バター")
+            for (i in 0 until 1000) add("ing_$i")
+        }
+        val ids = samples.map { key ->
+            val first = WidgetStockSelector.stableWidgetItemId(key)
+            val second = WidgetStockSelector.stableWidgetItemId(key)
+            assertEquals(first, second, "ID must be deterministic for '$key'")
+            assertTrue(first >= 0L, "ID must be non-negative for '$key' (got $first)")
+            assertTrue(first > -4611686018427387904L, "ID must stay outside Glance reserved range")
+            first
+        }
+        assertEquals(samples.size, ids.toSet().size, "Sample IDs should be distinct")
+    }
 }

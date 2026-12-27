@@ -17,6 +17,8 @@ actual object WidgetStockBridge : WidgetSnapshotStore {
     private val json = Json { ignoreUnknownKeys = true }
     private val _pinnedVersion = MutableStateFlow(0L)
     actual override val pinnedVersion: StateFlow<Long> = _pinnedVersion
+    private val _snapshotFlow = MutableStateFlow(loadSnapshot())
+    actual val snapshotFlow: StateFlow<WidgetStockSnapshot?> = _snapshotFlow
 
     actual override fun getPinnedIds(householdId: HouseholdId): Set<IngredientId> {
         val raw = NSUserDefaults.standardUserDefaults.stringArrayForKey("$KEY_PINNED_PREFIX${householdId.value}")
@@ -56,6 +58,7 @@ actual object WidgetStockBridge : WidgetSnapshotStore {
         } else {
             defaults.setObject(encoded, forKey = KEY_SNAPSHOT_JSON)
         }
+        _snapshotFlow.value = snapshot
     }
 
     actual override fun clearOnSignOut() {
@@ -65,6 +68,7 @@ actual object WidgetStockBridge : WidgetSnapshotStore {
             .mapNotNull { it as? String }
             .filter { it.startsWith(KEY_PINNED_PREFIX) }
             .forEach { defaults.removeObjectForKey(it) }
+        _snapshotFlow.value = null
         _pinnedVersion.update { it + 1L }
     }
 }

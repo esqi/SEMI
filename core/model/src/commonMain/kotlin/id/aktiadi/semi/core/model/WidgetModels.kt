@@ -42,6 +42,19 @@ object WidgetStockSelector {
     const val MAX_WIDGET_ITEMS = 6
     private const val EPSILON = 1e-9
 
+    /**
+     * Deterministic non-negative 63-bit FNV-1a ID safe for Jetpack Glance LazyColumn
+     * (Glance reserves item IDs <= -4611686018427387904L and throws IllegalArgumentException).
+     */
+    fun stableWidgetItemId(value: String): Long {
+        var hash = -0x340d631b7bdddcdbL
+        for (ch in value) {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return hash and Long.MAX_VALUE
+    }
+
     fun selectItems(
         ingredients: List<Ingredient>,
         pinnedIds: Set<IngredientId>,

@@ -1,9 +1,11 @@
 package id.aktiadi.semi
 
+import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.WidgetActionOutcome
 import id.aktiadi.semi.core.domain.WidgetStockActionRunner
 import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
+import kotlinx.coroutines.flow.StateFlow
 import org.koin.mp.KoinPlatformTools
 
 /**
@@ -25,5 +27,17 @@ object WidgetStockActions {
 
     fun cachedSnapshot(): WidgetStockSnapshot? = WidgetStockBridge.loadSnapshot()
 
+    fun observeSnapshot(): StateFlow<WidgetStockSnapshot?> = WidgetStockBridge.snapshotFlow
+
     fun cachedSnapshotJson(): String? = WidgetStockBridge.loadSnapshotJson()
+
+    fun reportError(throwable: Throwable, operation: String) {
+        try {
+            KoinPlatformTools.defaultContext().getOrNull()
+                ?.getOrNull<ErrorReporter>()
+                ?.recordNonFatal(throwable, mapOf("operation" to operation))
+        } catch (_: Exception) {
+            // Best-effort telemetry from widget error hook; never mask the original composition error.
+        }
+    }
 }
