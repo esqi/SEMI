@@ -1,7 +1,7 @@
 # SEMI — Engineering Knowledge Base & Runbook
 
 > **Audience:** Contributors & maintainers building SEMI on Android, iOS, and Firebase (Spark Free Plan)  
-> **Last Updated:** 2026-12-27  
+> **Last Updated:** 2026-12-28  
 > **Related:** [System Design & Architecture (`docs/design-doc.md`)](design-doc.md) · [Shared Idea Board (`docs/ideas.md`)](ideas.md)  
 > **Machine-Readable Index:** [`llms.txt`](../llms.txt) · [`docs/kb/manifest.json`](kb/manifest.json) · [`docs/kb/module-map.md`](kb/module-map.md) · [`docs/kb/gotchas.md`](kb/gotchas.md)
 
@@ -191,6 +191,9 @@ npx -y firebase-tools@latest emulators:exec --project demo-semi-rules-test --onl
 
 # Deploy Firestore rules & indexes (once .firebaserc is configured)
 npx -y firebase-tools@latest deploy --only firestore --non-interactive
+
+# Deploy classic static Firebase Hosting (/join/** invite landing page + /.well-known/assetlinks.json)
+npx -y firebase-tools@16.0.1 deploy --only hosting --non-interactive
 ```
 
 ### Code Coverage (Kotlinx Kover `0.9.11`)
@@ -199,7 +202,7 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 - **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.9%`** line / **`53.9%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model` incl. `DateAndTextHelpersKt`; raise this floor as test coverage grows).
 - **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
 
-- **Machine-Readable Knowledge Base:** Updated for `SEMI-20` (`globalIngredients`, `CanonicalIngredientCatalog`, `CanonicalIngredientValidation`, `FirestoreCanonicalIngredientRepository`, `IngredientForm`), `SEMI-21` (`recipeGroups`, `globalRecipes`, `RecipeScope`, `RecipeSimilarityMatcher`, cross-language canonical recipe matching/cooking, composite index `groupId ASC, updatedAt DESC`), `SEMI-22` (Android Jetpack Glance `1.2.0` `QuickSubtractWidget`, iOS `AppIntents` shortcuts in `iOSApp.swift`, `WidgetStockSelector`, `WidgetStockActionRunner`, `WidgetStockBridge`), `SEMI-23` (`ThemeMode`, `ThemePreferences`, `ThemeController`, dynamic edge-to-edge `SystemBarStyle` & iOS `overrideUserInterfaceStyle`), and `SEMI-25` (Bundle A security hardening: `firestore.rules` append-only prefix preservation, list/number finiteness bounds, `createdBy` pinning, owner-orphan delete guard, `PhotoBridge` 20 MiB / 12,000 px / 2,048 px limits, Android `network_security_config.xml` cleartext opt-out, `AppLockController` monotonic clock + sign-out reset, `AuthScreen` password clearing, sanitized `AppError` messages, SHA-pinned GitHub Actions, `permissions: contents: read`, and `firebase-tools@16.0.1`).
+- **Machine-Readable Knowledge Base:** Updated for `SEMI-20` (`globalIngredients`, `CanonicalIngredientCatalog`, `CanonicalIngredientValidation`, `FirestoreCanonicalIngredientRepository`, `IngredientForm`), `SEMI-21` (`recipeGroups`, `globalRecipes`, `RecipeScope`, `RecipeSimilarityMatcher`, cross-language canonical recipe matching/cooking, composite index `groupId ASC, updatedAt DESC`), `SEMI-22` (Android Jetpack Glance `1.2.0` `QuickSubtractWidget`, iOS `AppIntents` shortcuts in `iOSApp.swift`, `WidgetStockSelector`, `WidgetStockActionRunner`, `WidgetStockBridge`), `SEMI-23` (`ThemeMode`, `ThemePreferences`, `ThemeController`, dynamic edge-to-edge `SystemBarStyle` & iOS `overrideUserInterfaceStyle`), `SEMI-24` (classic Spark-free Firebase Hosting static invite landing page at `hosting/public/`, `/join/**` rewrite, `/.well-known/assetlinks.json` for Android App Links, strict CSP/frame/referrer headers), and `SEMI-25` (Bundle A security hardening: `firestore.rules` append-only prefix preservation, list/number finiteness bounds, `createdBy` pinning, owner-orphan delete guard, `PhotoBridge` 20 MiB / 12,000 px / 2,048 px limits, Android `network_security_config.xml` cleartext opt-out, `AppLockController` monotonic clock + sign-out reset, `AuthScreen` password clearing, sanitized `AppError` messages, SHA-pinned GitHub Actions, `permissions: contents: read`, and `firebase-tools@16.0.1`).
 - **Jira + Multi-Surface Docs Process:** Standard workflow documented in `AGENTS.md` §6 and `.agents/skills/semi-release-pr/SKILL.md`: create `SEMI-XX` ticket with Specs & Implementation Plan before coding, update repo + Confluence docs, post Walkthrough & PR link on merge, transition to `Done`.
 
 ### CI & Distribution Pipelines

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Join Kitchen — SEMI</title>
+  <style>
+    :root {
+      --bg: #f6faf7;
+      --surface: #ffffff;
+      --surface-alt: #eaf4ee;
+      --text: #142219;
+      --text-muted: #4b6154;
+      --primary: #2e7d52;
+      --primary-hover: #246441;
+      --primary-text: #ffffff;
+      --accent-soft: #e3f2e8;
+      --border: #d5e4da;
+      --shadow: 0 12px 32px rgba(20, 34, 25, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101713;
+        --surface: #18231c;
+        --surface-alt: #203027;
+        --text: #eef6f0;
+        --text-muted: #a6bbb0;
+        --primary: #6fcf97;
+        --primary-hover: #58bf83;
+        --primary-text: #0e1e15;
+        --accent-soft: #1f3328;
+        --border: #2a3f33;
+        --shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+      line-height: 1.5;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px 24px;
+      box-shadow: var(--shadow);
+    }
+    .brand {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--primary);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.5rem;
+      line-height: 1.25;
+    }
+    .subtitle {
+      margin: 0 0 20px;
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+    .code-box {
+      background: var(--surface-alt);
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .code-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      display: block;
+    }
+    .code-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text);
+      word-break: break-all;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      font-size: 0.98rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background-color 0.15s ease, transform 0.08s ease;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-text);
+      margin-bottom: 10px;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border-color: var(--border);
+      margin-bottom: 10px;
+    }
+    .btn-secondary:hover { background: var(--surface-alt); }
+    .btn-compact {
+      width: auto;
+      padding: 9px 14px;
+      font-size: 0.88rem;
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+      flex-shrink: 0;
+    }
+    .btn-compact:hover { background: var(--accent-soft); }
+    .status {
+      min-height: 1.25em;
+      margin: -4px 0 12px;
+      font-size: 0.85rem;
+      color: var(--primary);
+      text-align: center;
+    }
+    .field {
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.05rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    input[type="text"]:focus {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+    .steps {
+      margin: 18px 0 0;
+      padding: 16px 0 0 20px;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+    .steps li { margin-bottom: 6px; }
+    .note {
+      margin: 12px 0 0;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .hidden { display: none; }
+    .footer-link {
+      display: inline-block;
+      margin-top: 16px;
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="brand">SEMI Kitchen</span>
+    <h1 id="heading">Join a shared kitchen</h1>
+    <p class="subtitle" id="subtitle">Track fridge stock, recipes, and grocery spending together.</p>
+
+    <section id="valid-section" class="hidden" aria-live="polite">
+      <div class="code-box">
+        <div>
+          <span class="code-label">Invite Code</span>
+          <span class="code-value" id="invite-code"></span>
+        </div>
+        <button type="button" class="btn btn-compact" id="copy-btn">Copy</button>
+      </div>
+      <div class="status" id="copy-status" role="status" aria-live="polite"></div>
+      <a class="btn btn-primary" id="open-app-btn" href="semi://join/">Open in SEMI App</a>
+      <a class="btn btn-secondary" href="https://appdistribution.firebase.dev/i/4d5fc33d8cbbe027" target="_blank" rel="noopener noreferrer">Download Android Beta</a>
+      <ol class="steps">
+        <li>Copy your invite code above.</li>
+        <li>If SEMI isn't installed yet, download the Android Beta (or ask your host for the iOS build).</li>
+        <li>Sign in and paste the code under <strong>Join with Code</strong>.</li>
+      </ol>
+      <p class="note">iOS beta builds are currently shared directly via Xcode sideloading.</p>
+    </section>
+
+    <section id="manual-section" class="hidden">
+      <form id="manual-form" novalidate>
+        <div class="field">
+          <label for="manual-input">Enter Invite Code</label>
+          <input id="manual-input" type="text" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7P9M2" pattern="[A-Za-z0-9]{4,32}" />
+        </div>
+        <div class="status" id="manual-status" role="status" aria-live="polite"></div>
+        <button type="submit" class="btn btn-primary">Continue with Code</button>
+      </form>
+      <a class="btn btn-secondary" href="https://appdistribution.firebase.dev/i/4d5fc33d8cbbe027" target="_blank" rel="noopener noreferrer">Download Android Beta</a>
+    </section>
+
+    <a class="footer-link" href="/">About SEMI</a>
+  </main>
+
+  <script>
+    (function () {
+      var CODE_RE = /^[A-Za-z0-9]{4,32}$/;
+
+      function extractCodeFromPath(pathname) {
+        var cleaned = String(pathname || "").split("?")[0].split("#")[0];
+        var match = cleaned.match(/^\/join\/([^/]+)/i);
+        if (!match) return null;
+        var candidate = decodeURIComponent(match[1]).trim();
+        return CODE_RE.test(candidate) ? candidate.toUpperCase() : null;
+      }
+
+      function copyText(text, statusEl) {
+        function done() {
+          statusEl.textContent = "Invite code copied!";
+        }
+        function fail() {
+          statusEl.textContent = "Select and copy the code above manually.";
+        }
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(done, function () {
+            fallbackCopy(text, done, fail);
+          });
+        } else {
+          fallbackCopy(text, done, fail);
+        }
+      }
+
+      function fallbackCopy(text, onOk, onErr) {
+        var ta = null;
+        try {
+          ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = document.execCommand("copy");
+          if (ok) onOk(); else onErr();
+        } catch (e) {
+          onErr();
+        } finally {
+          if (ta && ta.parentNode) {
+            ta.parentNode.removeChild(ta);
+          }
+        }
+      }
+
+      var code = null;
+      try {
+        code = extractCodeFromPath(window.location.pathname);
+      } catch (e) {
+        code = null;
+      }
+
+      var validSection = document.getElementById("valid-section");
+      var manualSection = document.getElementById("manual-section");
+
+      if (code) {
+        document.getElementById("invite-code").textContent = code;
+        document.getElementById("open-app-btn").setAttribute("href", "semi://join/" + code);
+        document.getElementById("copy-btn").addEventListener("click", function () {
+          copyText(code, document.getElementById("copy-status"));
+        });
+        validSection.classList.remove("hidden");
+      } else {
+        document.getElementById("heading").textContent = "Enter your invite code";
+        document.getElementById("subtitle").textContent = "Paste the 4–32 character code shared by your household owner.";
+        manualSection.classList.remove("hidden");
+
+        document.getElementById("manual-form").addEventListener("submit", function (event) {
+          event.preventDefault();
+          var raw = (document.getElementById("manual-input").value || "").trim();
+          var statusEl = document.getElementById("manual-status");
+          if (!CODE_RE.test(raw)) {
+            statusEl.textContent = "Please enter 4–32 letters or numbers.";
+            return;
+          }
+          var normalized = raw.toUpperCase();
+          window.location.assign("/join/" + normalized);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

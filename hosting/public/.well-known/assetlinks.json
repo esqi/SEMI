@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "id.aktiadi.semi",
+      "sha256_cert_fingerprints": [
+        "B1:CD:D4:76:BB:0E:12:01:13:D8:9D:D6:79:EC:7D:A3:41:E2:F4:45:03:8D:F8:99:4B:18:38:26:3D:47:3C:25"
+      ]
+    }
+  }
+]

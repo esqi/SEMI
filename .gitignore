@@ -50,6 +50,7 @@ xcuserdata/
 .env
 .env.*
 .firebaserc
+.firebase/
 .agents/rules/local-anchors.md
 local.properties
 google-services.json
