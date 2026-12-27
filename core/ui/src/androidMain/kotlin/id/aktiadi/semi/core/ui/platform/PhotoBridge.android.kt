@@ -23,7 +23,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import kotlin.math.max
+
+private const val MAX_RAW_IMAGE_BYTES = 20 * 1024 * 1024 // 20 MiB
+private const val MAX_SOURCE_DIMENSION_PX = 12_000
+private const val MAX_DISPLAY_DIMENSION_PX = 2_048
+
+private fun InputStream.readBytesLimited(maxBytes: Int): ByteArray {
+    val buffer = ByteArray(8 * 1024)
+    val out = ByteArrayOutputStream()
+    var total = 0
+    while (true) {
+        val read = read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+            throw IllegalArgumentException("Selected image exceeds maximum allowed size.")
+        }
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
+}
 
 @Composable
 actual fun rememberPhotoPickerLauncher(
@@ -44,7 +65,7 @@ actual fun rememberPhotoPickerLauncher(
         scope.launch {
             try {
                 val compressed = withContext(Dispatchers.IO) {
-                    val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytesLimited(MAX_RAW_IMAGE_BYTES) }
                         ?: throw IllegalArgumentException("Unable to read selected image")
                     compressToJpeg(raw)
                 }
@@ -76,7 +97,7 @@ actual fun rememberPhotoPickerLauncher(
         scope.launch {
             try {
                 val compressed = withContext(Dispatchers.IO) {
-                    val raw = file.readBytes()
+                    val raw = file.inputStream().use { it.readBytesLimited(MAX_RAW_IMAGE_BYTES) }
                     compressToJpeg(raw)
                 }
                 latestOnSelected(compressed)
@@ -142,6 +163,7 @@ actual suspend fun compressToJpeg(
     maxDimensionPx: Int,
 ): ByteArray = withContext(Dispatchers.Default) {
     require(bytes.isNotEmpty()) { "Image bytes must not be empty" }
+    require(bytes.size <= MAX_RAW_IMAGE_BYTES) { "Selected image exceeds maximum allowed size" }
     require(maxBytes > 0) { "maxBytes must be positive" }
     require(maxDimensionPx > 0) { "maxDimensionPx must be positive" }
 
@@ -151,6 +173,9 @@ actual suspend fun compressToJpeg(
     val rawH = bounds.outHeight
     if (rawW <= 0 || rawH <= 0) {
         throw IllegalArgumentException("Unable to decode image dimensions")
+    }
+    if (rawW > MAX_SOURCE_DIMENSION_PX || rawH > MAX_SOURCE_DIMENSION_PX) {
+        throw IllegalArgumentException("Image dimensions are too large to process safely")
     }
 
     var sampleSize = 1
@@ -196,9 +221,21 @@ actual suspend fun compressToJpeg(
 }
 
 actual fun decodeImageBitmap(bytes: ByteArray): ImageBitmap? {
-    if (bytes.isEmpty()) return null
+    if (bytes.isEmpty() || bytes.size > MAX_RAW_IMAGE_BYTES) return null
     return try {
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0 || rawW > MAX_SOURCE_DIMENSION_PX || rawH > MAX_SOURCE_DIMENSION_PX) {
+            return null
+        }
+        var sampleSize = 1
+        while (max(rawW / sampleSize, rawH / sampleSize) > MAX_DISPLAY_DIMENSION_PX) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
     } catch (_: Exception) {
         null
     }

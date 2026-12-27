@@ -76,15 +76,17 @@ internal fun Throwable.toAppError(): AppError {
             msg.contains("REQUIRES_RECENT_LOGIN", ignoreCase = true) ->
             AppError.PermissionDenied("For your security, please sign out and sign back in before deleting your account.")
         msg.contains("ALREADY_EXISTS", ignoreCase = true) ->
-            AppError.Validation(msg)
+            AppError.Validation("That item already exists.")
         msg.contains("PERMISSION_DENIED", ignoreCase = true) ||
             msg.contains("insufficient permissions", ignoreCase = true) ->
-            AppError.PermissionDenied(msg)
+            AppError.PermissionDenied("You do not have permission to perform this action.")
         msg.contains("UNAVAILABLE", ignoreCase = true) ||
             msg.contains("offline", ignoreCase = true) ||
-            msg.contains("network", ignoreCase = true) -> AppError.OfflineRequired(msg)
-        msg.contains("NOT_FOUND", ignoreCase = true) -> AppError.NotFound(msg)
-        else -> AppError.Unknown(msg, this)
+            msg.contains("network", ignoreCase = true) ->
+            AppError.OfflineRequired("You appear to be offline. Please check your connection and try again.")
+        msg.contains("NOT_FOUND", ignoreCase = true) ->
+            AppError.NotFound("The requested item could not be found.")
+        else -> AppError.Unknown("Something went wrong. Please try again.", this)
     }
 }
 

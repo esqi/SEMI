@@ -11,6 +11,7 @@ object RecipeValidation {
     const val MAX_VARIANT_LABEL_BYTES = 80
     const val MAX_GROUP_ALIASES = 30
     const val MAX_SERVINGS = 100
+    const val MAX_MINUTES = 1440
     const val MAX_INGREDIENTS = 100
     const val MAX_STEPS = 100
     const val MAX_STEP_BYTES = 500
@@ -82,8 +83,8 @@ object RecipeValidation {
     }
 
     fun validateOptionalMinutes(minutes: Int?, field: String): AppError.Validation? {
-        if (minutes != null && minutes < 0) {
-            return AppError.Validation("Minutes cannot be negative.", field = field)
+        if (minutes != null && minutes !in 0..MAX_MINUTES) {
+            return AppError.Validation("Minutes must be between 0 and $MAX_MINUTES.", field = field)
         }
         return null
     }

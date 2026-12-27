@@ -1,7 +1,7 @@
 # SEMI — Engineering Knowledge Base & Runbook
 
 > **Audience:** Contributors & maintainers building SEMI on Android, iOS, and Firebase (Spark Free Plan)  
-> **Last Updated:** 2026-12-26  
+> **Last Updated:** 2026-12-27  
 > **Related:** [System Design & Architecture (`docs/design-doc.md`)](design-doc.md) · [Shared Idea Board (`docs/ideas.md`)](ideas.md)  
 > **Machine-Readable Index:** [`llms.txt`](../llms.txt) · [`docs/kb/manifest.json`](kb/manifest.json) · [`docs/kb/module-map.md`](kb/module-map.md) · [`docs/kb/gotchas.md`](kb/gotchas.md)
 
@@ -16,7 +16,7 @@ This document captures the verified toolchain, platform gotchas, Firebase Spark 
 | **JDK** | OpenJDK **25** LTS (ARM64 on Apple Silicon) | Avoid legacy x86 JDKs on Apple Silicon Macs. Ensure `JAVA_HOME` points to JDK 25 (e.g., `/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home`). |
 | **Android SDK** | `compileSdk 37.2`, `minSdk 26`, `targetSdk 37` | Compose Multiplatform `1.13.0` requires `compileSdk >= 37.1`; SEMI pins `compileSdk 37.2` and `targetSdk 37` (Android 17) in `gradle/libs.versions.toml`. |
 | **Gradle Wrapper** | **9.9.4** | Always invoke `./gradlew`. |
-| **Firebase CLI** | `npx -y firebase-tools@latest` | Prefer `npx` over a global install to avoid stale versions. Use `--non-interactive` in scripts/CI. |
+| **Firebase CLI** | `npx -y firebase-tools@16.0.1` | Pinned in CI/CD (`ci.yml`, `distribute-android.yml`); prefer `npx` over a global install. Use `--non-interactive` in scripts/CI. |
 | **Xcode (iOS)** | **Xcode 15+** (full app) | Full iOS app signing/running requires Xcode.app. Kotlin/Native compilation (`:composeApp:compileKotlinIosSimulatorArm64`) works with Apple Command Line Tools alone. |
 
 ---
@@ -199,18 +199,20 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 - **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.9%`** line / **`53.9%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model` incl. `DateAndTextHelpersKt`; raise this floor as test coverage grows).
 - **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
 
-- **Machine-Readable Knowledge Base:** Updated for `SEMI-20` (`globalIngredients`, `CanonicalIngredientCatalog`, `CanonicalIngredientValidation`, `FirestoreCanonicalIngredientRepository`, `IngredientForm`), `SEMI-21` (`recipeGroups`, `globalRecipes`, `RecipeScope`, `RecipeSimilarityMatcher`, cross-language canonical recipe matching/cooking, composite index `groupId ASC, updatedAt DESC`), `SEMI-22` (Android Jetpack Glance `1.2.0` `QuickSubtractWidget`, iOS `AppIntents` shortcuts in `iOSApp.swift`, `WidgetStockSelector`, `WidgetStockActionRunner`, `WidgetStockBridge`), and `SEMI-23` (`ThemeMode`, `ThemePreferences`, `ThemeController`, dynamic edge-to-edge `SystemBarStyle` & iOS `overrideUserInterfaceStyle`).
+- **Machine-Readable Knowledge Base:** Updated for `SEMI-20` (`globalIngredients`, `CanonicalIngredientCatalog`, `CanonicalIngredientValidation`, `FirestoreCanonicalIngredientRepository`, `IngredientForm`), `SEMI-21` (`recipeGroups`, `globalRecipes`, `RecipeScope`, `RecipeSimilarityMatcher`, cross-language canonical recipe matching/cooking, composite index `groupId ASC, updatedAt DESC`), `SEMI-22` (Android Jetpack Glance `1.2.0` `QuickSubtractWidget`, iOS `AppIntents` shortcuts in `iOSApp.swift`, `WidgetStockSelector`, `WidgetStockActionRunner`, `WidgetStockBridge`), `SEMI-23` (`ThemeMode`, `ThemePreferences`, `ThemeController`, dynamic edge-to-edge `SystemBarStyle` & iOS `overrideUserInterfaceStyle`), and `SEMI-25` (Bundle A security hardening: `firestore.rules` append-only prefix preservation, list/number finiteness bounds, `createdBy` pinning, owner-orphan delete guard, `PhotoBridge` 20 MiB / 12,000 px / 2,048 px limits, Android `network_security_config.xml` cleartext opt-out, `AppLockController` monotonic clock + sign-out reset, `AuthScreen` password clearing, sanitized `AppError` messages, SHA-pinned GitHub Actions, `permissions: contents: read`, and `firebase-tools@16.0.1`).
 - **Jira + Multi-Surface Docs Process:** Standard workflow documented in `AGENTS.md` §6 and `.agents/skills/semi-release-pr/SKILL.md`: create `SEMI-XX` ticket with Specs & Implementation Plan before coding, update repo + Confluence docs, post Walkthrough & PR link on merge, transition to `Done`.
 
 ### CI & Distribution Pipelines
 - **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
+  - Pinned to exact 40-char Action SHAs with `permissions: contents: read` and an expanded public-repo hygiene check (secrets, keystores/certs, service-account JSON, API keys, case-insensitive Atlassian URLs).
   - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 25 and a placeholder `androidApp/google-services.json`, running Detekt and generating Kover HTML/XML reports via `./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
   - `ios-compile` (`macos-latest`) runs only on `push` to `main` or manual `workflow_dispatch` so macOS runner queues do not block PRs.
-  - `firestore-rules-tests` (`ubuntu-latest`) runs `@firebase/rules-unit-testing` against the local Firestore Emulator (`firebase-tools@latest` on JDK 25) via `npm --prefix rules-tests ci`.
+  - `firestore-rules-tests` (`ubuntu-latest`) runs `@firebase/rules-unit-testing` (`21/21` cases) against the local Firestore Emulator (`firebase-tools@16.0.1` on JDK 25) via `npm --prefix rules-tests ci`.
 - **[`.github/workflows/distribute-android.yml`](../.github/workflows/distribute-android.yml):**
+  - Pinned to exact Action SHAs with `permissions: contents: read`, `"$RUNNER_TEMP"` quoting, `firebase-tools@16.0.1`, and `TESTER_GROUPS` regex allowlist validation (`^[a-zA-Z0-9,._-]+$`).
   - Automatically runs on code `push` to `main` (skipping `docs/**`, `**/*.md`, `.agents/**`, `llms.txt`, and `.github/pull_request_template.md`), running `./gradlew testAndroidHostTest` before building and uploading the R8-minified `release` APK (`isMinifyEnabled = true`, `isShrinkResources = true`, `androidApp/proguard-rules.pro`) with dynamic `ANDROID_VERSION_CODE=${github.run_number}` / `ANDROID_VERSION_NAME=0.1.${github.run_number}` to `internal-testers` and release notes derived from the commit subject.
   - Also supports manual `workflow_dispatch` on `main` to build `release` or `debug` APK/AAB with custom tester groups or release notes.
-  - Retains every built artifact for 30 days as a GitHub Actions Artifact.
+  - Uploads GitHub Actions Artifacts for `debug` builds only (retained 7 days; `release` builds distribute directly to Firebase App Distribution).
   - **Required GitHub Actions Secrets:**
     - `GOOGLE_SERVICES_JSON_B64` — base64-encoded `androidApp/google-services.json`.
     - `FIREBASE_ANDROID_APP_ID` — Firebase Android App ID.

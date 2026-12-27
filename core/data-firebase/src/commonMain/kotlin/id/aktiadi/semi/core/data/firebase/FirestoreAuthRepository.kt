@@ -150,6 +150,8 @@ class FirestoreAuthRepository(
             ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
         val uid = user.uid
         return runFirebaseCall {
+            // Refresh the ID token right before destructive cleanup to reduce mid-flow expiry risk on Spark.
+            user.getIdToken(forceRefresh = true)
             val userDocRef = firestore.collection("users").document(uid)
             val subcollections = listOf(
                 "householdRefs",
@@ -166,7 +168,24 @@ class FirestoreAuthRepository(
                 }
             }
             userDocRef.delete()
-            user.delete()
+            try {
+                user.delete()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (original: Exception) {
+                val msg = original.message.orEmpty()
+                if (msg.contains("REQUIRES_RECENT_LOGIN", ignoreCase = true)) {
+                    throw original
+                }
+                try {
+                    user.getIdToken(forceRefresh = true)
+                    user.delete()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    throw original
+                }
+            }
         }
     }
 

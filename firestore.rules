@@ -99,17 +99,18 @@ rules_version = '2';
 //   - defaultZone: string (required, 'FRIDGE' | 'FREEZER' | 'PANTRY')
 //   - baseUnit: string (required, 1..16, immutable)
 //   - unitFamily: string (required, 'MASS' | 'VOLUME' | 'COUNT', immutable)
-//   - aliases: list<string> (required, <= 30; non-author updates append-only)
-//   - searchTokens: list<string> (required, <= 60; non-author updates append-only)
+//   - aliases: list<string> (required, <= 30; non-author updates single-element prefix-preserving append-only)
+//   - searchTokens: list<string> (required, <= 60; non-author updates prefix-preserving append-only)
 //   - nutritionPer100Unit: map (optional, nutrition metrics: kcal, sugarGrams, sodiumMg, fatGrams, proteinGrams, carbsGrams)
 //   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
 //   - createdAt: timestamp (required, == request.time on create, immutable)
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
 // Collection: recipeGroups/{groupId} (global dish family / variant grouping; no hard delete)
+//   - Document ID: 1..128, ^[A-Za-z0-9_-]+$
 //   - canonicalTitle: string (required, 1..160)
-//   - aliases: list<string> (required, <= 30, elem 1..160; non-author updates append-only)
-//   - searchTokens: list<string> (required, <= 60, elem 1..80; non-author updates append-only)
+//   - aliases: list<string> (required, <= 30, elem 1..160; non-author updates single-element prefix-preserving append-only)
+//   - searchTokens: list<string> (required, <= 60, elem 1..80; non-author updates prefix-preserving append-only)
 //   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
 //   - createdAt: timestamp (required, == request.time on create, immutable)
 //   - updatedAt: timestamp (required, == request.time on create/update)
@@ -118,17 +119,17 @@ rules_version = '2';
 //   - groupId: string (required, 1..128, must exist after write in recipeGroups/{groupId})
 //   - variantLabel: string (optional, 1..80)
 //   - title: string (required, 1..160)
-//   - servings: number (required, > 0)
+//   - servings: number (required, 1..100)
 //   - source: string (optional, 'USER' | 'AI')
 //   - instructions: string (optional, 0..10000)
-//   - steps: list (optional, <= 100)
-//   - ingredients: list (required, <= 100)
-//   - prepMinutes: int (optional, >= 0)
-//   - cookMinutes: int (optional, >= 0)
+//   - steps: list<string> (optional, <= 100, elem 1..500 sampled)
+//   - ingredients: list<map> (required, <= 100, first/last entry map shape sampled)
+//   - prepMinutes: int (optional, 0..1440)
+//   - cookMinutes: int (optional, 0..1440)
 //   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
 //   - createdAt: timestamp (required, == request.time on create, immutable)
 //   - updatedAt: timestamp (required, == request.time on create/update)
-//   - deletedAt: timestamp (optional)
+//   - deletedAt: timestamp (optional, absent/null on create)
 //
 // Subcollection: households/{householdId}/ingredients/{ingredientId}
 //   - name: string (required, 1..120)
@@ -139,7 +140,7 @@ rules_version = '2';
 //   - baseUnit: string (optional, 1..16)
 //   - unitFamily: string (optional, 'MASS' | 'VOLUME' | 'COUNT')
 //   - defaultZone: string (optional, 'FRIDGE' | 'FREEZER' | 'PANTRY')
-//   - cachedTotalQty: number (optional, >= 0)
+//   - cachedTotalQty: number (optional, 0..1000000000)
 //   - stapleLevel: string (optional, 'FULL' | 'LOW' | 'OUT')
 //   - lowStockThreshold: number (optional, >= 0)
 //   - nearestExpiry: timestamp | string (optional)
@@ -158,7 +159,7 @@ rules_version = '2';
 // Subcollection: households/{householdId}/stockBatches/{batchId}
 //   - ingredientId: string (required, 1..128)
 //   - zone: string (required, 'FRIDGE' | 'FREEZER' | 'PANTRY')
-//   - remainingQty: number (required, >= 0)
+//   - remainingQty: number (required, 0..1000000000)
 //   - initialQty: number (optional, >= 0)
 //   - unit: string (optional, 1..16)
 //   - expiryDate: timestamp | string (optional)
@@ -174,7 +175,7 @@ rules_version = '2';
 //   - ingredientId: string (required, 1..128)
 //   - batchId: string (optional, 1..128)
 //   - type: string (required, 'BUY' | 'COOK' | 'WASTE' | 'ADJUST')
-//   - deltaQty: number (required)
+//   - deltaQty: number (required, -1000000000..1000000000)
 //   - unit: string (optional, 1..16)
 //   - unitCostMinor: int (optional, >= 0)
 //   - note: string (optional, 0..300)
@@ -198,9 +199,9 @@ rules_version = '2';
 //   - totalMinor: int (required, >= 0)
 //   - currencyCode: string (optional, 3)
 //   - lineItems: list (required, <= 200)
-//   - receiptPhotoIds: list<string> (optional, <= 10)
+//   - receiptPhotoIds: list<string> (optional, <= 10, elem 1..128 sampled)
 //   - linkedTxId: string (optional, 1..128)
-//   - createdBy: string (optional, 1..128, immutable)
+//   - createdBy: string (optional, 1..128, == request.auth.uid when set on create, immutable)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
 //   - deletedAt: timestamp (optional)
@@ -210,7 +211,7 @@ rules_version = '2';
 //   - ownerEntityId: string (required, 1..128)
 //   - mimeType: string (required, 'image/jpeg' | 'image/webp')
 //   - data: bytes (required, 1..163840 bytes)
-//   - byteSize: int (required, 1..163840)
+//   - byteSize: int (required, == data.size(), 1..163840)
 //   - createdBy: string (required, == request.auth.uid)
 //   - createdAt: timestamp (required)
 //
@@ -226,13 +227,13 @@ rules_version = '2';
 //
 // Subcollection: households/{householdId}/recipes/{recipeId}
 //   - title: string (required, 1..160)
-//   - servings: number (required, > 0)
+//   - servings: number (required, 1..100)
 //   - source: string (optional, 'USER' | 'AI')
 //   - instructions: string (optional, 0..10000)
-//   - steps: list (optional, <= 100)
-//   - ingredients: list (required, <= 100)
-//   - prepMinutes: int (optional, >= 0)
-//   - cookMinutes: int (optional, >= 0)
+//   - steps: list<string> (optional, <= 100, elem 1..500 sampled)
+//   - ingredients: list<map> (required, <= 100, first/last entry map shape sampled)
+//   - prepMinutes: int (optional, 0..1440)
+//   - cookMinutes: int (optional, 0..1440)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
 //   - deletedAt: timestamp (optional)
@@ -264,7 +265,7 @@ rules_version = '2';
 //   - canonicalIngredientId: string (optional, 1..128)
 //   - label: string (required, 1..160)
 //   - category: string (optional, 1..64)
-//   - deficitQty: number (optional, >= 0)
+//   - deficitQty: number (optional, 0..1000000000)
 //   - suggestedPackCount: int (optional, >= 1)
 //   - suggestedPackQty: number (optional, > 0)
 //   - unit: string (optional, 1..16)
@@ -284,7 +285,7 @@ rules_version = '2';
 //   - linkedPurchaseId: string (optional, 1..128)
 //   - note: string (optional, 0..500)
 //   - occurredAt: timestamp (required)
-//   - createdBy: string (optional, 1..128, immutable)
+//   - createdBy: string (optional, 1..128, == request.auth.uid when set on create, immutable)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
 //   - deletedAt: timestamp (optional)
@@ -362,6 +363,15 @@ service cloud.firestore {
 
     function isOptionalIntRange(data, field, minVal, maxVal) {
       return !(field in data) || data[field] == null || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // In CEL, NaN and ±Infinity fail numeric range comparisons.
+    function isFiniteNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isOptionalNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || isFiniteNumberRange(data[field], minVal, maxVal);
     }
 
     function isOptionalNumberMin(data, field, minVal) {
@@ -638,10 +648,36 @@ service cloud.firestore {
     // Firestore Rules CEL cannot iterate over arbitrary list elements, so this
     // bounds total size and samples the first and last elements only.
     function isValidStringListSample(val, maxSize, minElemLen, maxElemLen) {
-      return isValidList(val, maxSize)
+      return val is list
+        && val.size() <= maxSize
         && (val.size() == 0
-          || (isValidString(val[0], minElemLen, maxElemLen)
-            && isValidString(val[val.size() - 1], minElemLen, maxElemLen)));
+          || (val[0] is string
+            && val[0].size() >= minElemLen
+            && val[0].size() <= maxElemLen
+            && val[val.size() - 1] is string
+            && val[val.size() - 1].size() >= minElemLen
+            && val[val.size() - 1].size() <= maxElemLen));
+    }
+
+    function isValidRecipeIngredientEntry(entry) {
+      return entry is map
+        && entry.size() <= 7
+        && entry.keys().hasOnly([
+          'ingredientId', 'ingredientName', 'quantity', 'unit',
+          'isOptional', 'canonicalIngredientId', 'form'
+        ])
+        && (!('quantity' in entry) || entry.quantity == null || isFiniteNumberRange(entry.quantity, 0, 1000000000))
+        && (!('form' in entry) || entry.form == null || isValidIngredientForm(entry.form));
+    }
+
+    // Firestore Rules CEL cannot iterate over arbitrary list elements, so this
+    // bounds total size and samples the first and last ingredient maps only.
+    function isValidRecipeIngredientSample(val, maxSize) {
+      return val is list
+        && val.size() <= maxSize
+        && (val.size() == 0
+          || (isValidRecipeIngredientEntry(val[0])
+            && isValidRecipeIngredientEntry(val[val.size() - 1])));
     }
 
     function isValidGlobalIngredient(data) {
@@ -671,14 +707,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Non-author append-only update for globalIngredients:
+    // - aliases: at most +1 element per tx with exact prefix preservation, so
+    //   isValidStringListSample guarantees the newly appended last element is validated.
+    // - searchTokens: exact prefix preservation prevents mid-list mutation; CEL cannot
+    //   iterate over arbitrary suffix elements when multiple tokens are added for one alias.
     function isAppendOnlyGlobalIngredientAliases() {
+      let oldAliases = resource.data.aliases;
+      let newAliases = request.resource.data.aliases;
+      let oldTokens = resource.data.searchTokens;
+      let newTokens = request.resource.data.searchTokens;
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'aliases', 'searchTokens', 'updatedAt'
         ])
-        && request.resource.data.aliases.hasAll(resource.data.aliases)
-        && request.resource.data.aliases.size() >= resource.data.aliases.size()
-        && request.resource.data.searchTokens.hasAll(resource.data.searchTokens)
-        && request.resource.data.searchTokens.size() >= resource.data.searchTokens.size();
+        && newAliases is list
+        && newAliases.hasAll(oldAliases)
+        && (newAliases.size() == oldAliases.size()
+          || newAliases.size() == oldAliases.size() + 1)
+        && (oldAliases.size() == 0 || newAliases[0:oldAliases.size()] == oldAliases)
+        && newTokens is list
+        && newTokens.hasAll(oldTokens)
+        && newTokens.size() >= oldTokens.size()
+        && (oldTokens.size() == 0 || newTokens[0:oldTokens.size()] == oldTokens);
     }
 
     function isValidIngredient(data) {
@@ -699,7 +749,7 @@ service cloud.firestore {
         && isOptionalString(data, 'baseUnit', 1, 16)
         && (!('unitFamily' in data) || data.unitFamily == null || data.unitFamily in ['MASS', 'VOLUME', 'COUNT'])
         && (!('defaultZone' in data) || data.defaultZone == null || data.defaultZone in ['FRIDGE', 'FREEZER', 'PANTRY'])
-        && isOptionalNumberMin(data, 'cachedTotalQty', 0)
+        && isOptionalNumberRange(data, 'cachedTotalQty', 0, 1000000000)
         && (!('stapleLevel' in data) || data.stapleLevel == null || data.stapleLevel in ['FULL', 'LOW', 'OUT'])
         && isOptionalNumberMin(data, 'lowStockThreshold', 0)
         && (!('nearestExpiry' in data) || data.nearestExpiry == null || data.nearestExpiry is timestamp || isValidString(data.nearestExpiry, 8, 32))
@@ -725,7 +775,7 @@ service cloud.firestore {
         ])
         && isValidString(data.ingredientId, 1, 128)
         && data.zone in ['FRIDGE', 'FREEZER', 'PANTRY']
-        && data.remainingQty is number && data.remainingQty >= 0
+        && isFiniteNumberRange(data.remainingQty, 0, 1000000000)
         && isOptionalNumberMin(data, 'initialQty', 0)
         && isOptionalString(data, 'unit', 1, 16)
         && (!('expiryDate' in data) || data.expiryDate == null || data.expiryDate is timestamp || isValidString(data.expiryDate, 8, 32))
@@ -747,7 +797,7 @@ service cloud.firestore {
         && isValidString(data.ingredientId, 1, 128)
         && isOptionalString(data, 'batchId', 1, 128)
         && data.type in ['BUY', 'COOK', 'WASTE', 'ADJUST']
-        && data.deltaQty is number
+        && isFiniteNumberRange(data.deltaQty, -1000000000, 1000000000)
         && isOptionalString(data, 'unit', 1, 16)
         && isOptionalIntMin(data, 'unitCostMinor', 0)
         && isOptionalString(data, 'note', 0, 300)
@@ -783,7 +833,7 @@ service cloud.firestore {
         && data.totalMinor is int && data.totalMinor >= 0
         && (!('currencyCode' in data) || data.currencyCode == null || isValidCurrencyCode(data.currencyCode))
         && isValidList(data.lineItems, 200)
-        && (!('receiptPhotoIds' in data) || data.receiptPhotoIds == null || isValidList(data.receiptPhotoIds, 10))
+        && (!('receiptPhotoIds' in data) || data.receiptPhotoIds == null || isValidStringListSample(data.receiptPhotoIds, 10, 1, 128))
         && isOptionalString(data, 'linkedTxId', 1, 128)
         && isOptionalString(data, 'createdBy', 1, 128)
         && isOptionalTimestamp(data, 'createdAt')
@@ -804,7 +854,7 @@ service cloud.firestore {
         && isValidString(data.ownerEntityId, 1, 128)
         && data.mimeType in ['image/jpeg', 'image/webp']
         && data.data is bytes && data.data.size() > 0 && data.data.size() <= 163840
-        && data.byteSize is int && data.byteSize > 0 && data.byteSize <= 163840
+        && data.byteSize is int && data.byteSize == data.data.size() && data.byteSize > 0 && data.byteSize <= 163840
         && data.createdBy == request.auth.uid
         && data.createdAt is timestamp;
     }
@@ -833,13 +883,13 @@ service cloud.firestore {
           'createdAt', 'updatedAt', 'deletedAt'
         ])
         && isValidString(data.title, 1, 160)
-        && data.servings is number && data.servings > 0
+        && isFiniteNumberRange(data.servings, 1, 100)
         && (!('source' in data) || data.source == null || data.source in ['USER', 'AI'])
         && isOptionalString(data, 'instructions', 0, 10000)
-        && (!('steps' in data) || data.steps == null || isValidList(data.steps, 100))
-        && isValidList(data.ingredients, 100)
-        && isOptionalIntMin(data, 'prepMinutes', 0)
-        && isOptionalIntMin(data, 'cookMinutes', 0)
+        && (!('steps' in data) || data.steps == null || isValidStringListSample(data.steps, 100, 1, 500))
+        && isValidRecipeIngredientSample(data.ingredients, 100)
+        && isOptionalIntRange(data, 'prepMinutes', 0, 1440)
+        && isOptionalIntRange(data, 'cookMinutes', 0, 1440)
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt')
         && isOptionalTimestamp(data, 'deletedAt');
@@ -862,14 +912,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Non-author append-only update for recipeGroups:
+    // - aliases: at most +1 element per tx with exact prefix preservation, so
+    //   isValidStringListSample guarantees the newly appended last element is validated.
+    // - searchTokens: exact prefix preservation prevents mid-list mutation; CEL cannot
+    //   iterate over arbitrary suffix elements when multiple tokens are added for one alias.
     function isAppendOnlyRecipeGroupAliases() {
+      let oldAliases = resource.data.aliases;
+      let newAliases = request.resource.data.aliases;
+      let oldTokens = resource.data.searchTokens;
+      let newTokens = request.resource.data.searchTokens;
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'aliases', 'searchTokens', 'updatedAt'
         ])
-        && request.resource.data.aliases.hasAll(resource.data.aliases)
-        && request.resource.data.aliases.size() >= resource.data.aliases.size()
-        && request.resource.data.searchTokens.hasAll(resource.data.searchTokens)
-        && request.resource.data.searchTokens.size() >= resource.data.searchTokens.size();
+        && newAliases is list
+        && newAliases.hasAll(oldAliases)
+        && (newAliases.size() == oldAliases.size()
+          || newAliases.size() == oldAliases.size() + 1)
+        && (oldAliases.size() == 0 || newAliases[0:oldAliases.size()] == oldAliases)
+        && newTokens is list
+        && newTokens.hasAll(oldTokens)
+        && newTokens.size() >= oldTokens.size()
+        && (oldTokens.size() == 0 || newTokens[0:oldTokens.size()] == oldTokens);
     }
 
     function isValidGlobalRecipe(data) {
@@ -888,13 +952,13 @@ service cloud.firestore {
         && data.groupId != ".."
         && isOptionalString(data, 'variantLabel', 1, 80)
         && isValidString(data.title, 1, 160)
-        && data.servings is number && data.servings > 0
+        && isFiniteNumberRange(data.servings, 1, 100)
         && (!('source' in data) || data.source == null || data.source in ['USER', 'AI'])
         && isOptionalString(data, 'instructions', 0, 10000)
-        && (!('steps' in data) || data.steps == null || isValidList(data.steps, 100))
-        && isValidList(data.ingredients, 100)
-        && isOptionalIntMin(data, 'prepMinutes', 0)
-        && isOptionalIntMin(data, 'cookMinutes', 0)
+        && (!('steps' in data) || data.steps == null || isValidStringListSample(data.steps, 100, 1, 500))
+        && isValidRecipeIngredientSample(data.ingredients, 100)
+        && isOptionalIntRange(data, 'prepMinutes', 0, 1440)
+        && isOptionalIntRange(data, 'cookMinutes', 0, 1440)
         && isValidString(data.createdBy, 1, 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -956,7 +1020,7 @@ service cloud.firestore {
         && isOptionalString(data, 'canonicalIngredientId', 1, 128)
         && isValidString(data.label, 1, 160)
         && isOptionalString(data, 'category', 1, 64)
-        && isOptionalNumberMin(data, 'deficitQty', 0)
+        && isOptionalNumberRange(data, 'deficitQty', 0, 1000000000)
         && isOptionalIntMin(data, 'suggestedPackCount', 1)
         && isOptionalNumberGtZero(data, 'suggestedPackQty')
         && isOptionalString(data, 'unit', 1, 16)
@@ -1104,8 +1168,10 @@ service cloud.firestore {
           && isValidMember(request.resource.data)
           && areImmutableFieldsUnchanged(['joinedAt', 'inviteCode']);
 
-        // OWNER can remove members; non-OWNERs can self-leave
-        allow delete: if isHouseholdOwner(householdId)
+        // OWNER can remove other members (or self only when deleting the household in the same batch);
+        // non-OWNERs can self-leave
+        allow delete: if (isHouseholdOwner(householdId)
+            && (request.auth.uid != memberUid || !existsAfter(householdDocPath(householdId))))
           || (isAuthenticated() && request.auth.uid == memberUid && resource.data.role != 'OWNER');
       }
 
@@ -1160,7 +1226,11 @@ service cloud.firestore {
 
       match /purchases/{purchaseId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidPurchase(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isValidPurchase(request.resource.data)
+          && (!('createdBy' in request.resource.data)
+            || request.resource.data.createdBy == null
+            || request.resource.data.createdBy == request.auth.uid);
         allow update: if canWriteHousehold(householdId)
           && isValidPurchase(request.resource.data)
           && areImmutableFieldsUnchanged(['createdBy', 'createdAt']);
@@ -1234,7 +1304,11 @@ service cloud.firestore {
       // ----------------------------------------------------------------------
       match /financeTransactions/{txId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidFinanceTransaction(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isValidFinanceTransaction(request.resource.data)
+          && (!('createdBy' in request.resource.data)
+            || request.resource.data.createdBy == null
+            || request.resource.data.createdBy == request.auth.uid);
         allow update: if canWriteHousehold(householdId)
           && isValidFinanceTransaction(request.resource.data)
           && areImmutableFieldsUnchanged(['createdBy', 'createdAt']);
@@ -1297,6 +1371,9 @@ service cloud.firestore {
       allow read: if isAuthenticated();
 
       allow create: if isAuthenticated()
+        && groupId.size() >= 1
+        && groupId.size() <= 128
+        && groupId.matches('^[A-Za-z0-9_-]+$')
         && isValidRecipeGroup(request.resource.data)
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time
@@ -1327,6 +1404,7 @@ service cloud.firestore {
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
+        && (!('deletedAt' in request.resource.data) || request.resource.data.deletedAt == null)
         && existsAfter(/databases/$(database)/documents/recipeGroups/$(request.resource.data.groupId));
 
       allow update: if isAuthenticated()
