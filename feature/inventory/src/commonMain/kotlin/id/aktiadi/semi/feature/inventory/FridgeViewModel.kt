@@ -78,8 +78,10 @@ import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
+import id.aktiadi.semi.core.domain.NoOpWidgetSnapshotStore
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CanonicalIngredient
 import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
@@ -129,11 +131,12 @@ import org.koin.dsl.module
 @Serializable
 data object FridgeRoute
 
-enum class FridgeStatusFilter { EXPIRING_SOON, LOW_OR_OUT, NEEDS_CHECK }
+enum class FridgeStatusFilter { PINNED, EXPIRING_SOON, LOW_OR_OUT, NEEDS_CHECK }
 
 data class FridgeState(
     val activeHouseholdId: HouseholdId? = null,
     val ingredients: List<Ingredient> = emptyList(),
+    val pinnedIngredientIds: Set<IngredientId> = emptySet(),
     val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     val autoLinkCandidates: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>> = emptyMap(),
     val searchQuery: String = "",
@@ -158,6 +161,7 @@ data class FridgeState(
                 .filter { ing ->
                     when (statusFilter) {
                         null -> true
+                        FridgeStatusFilter.PINNED -> ing.id in pinnedIngredientIds
                         FridgeStatusFilter.EXPIRING_SOON -> ExpiryEvaluator.isExpiringOrExpired(ing.nearestExpiry, today)
                         FridgeStatusFilter.LOW_OR_OUT -> ing.isLowOrOut()
                         FridgeStatusFilter.NEEDS_CHECK -> ing.needsReconciliation
@@ -190,6 +194,7 @@ sealed interface FridgeIntent {
     data class ToggleStatusFilter(val filter: FridgeStatusFilter) : FridgeIntent
     data class QuickAdjust(val ingredient: Ingredient, val isIncrease: Boolean) : FridgeIntent
     data class SetStapleLevel(val ingredient: Ingredient, val level: StapleLevel) : FridgeIntent
+    data class ToggleWidgetPin(val ingredientId: IngredientId) : FridgeIntent
     data class CreateIngredient(
         val name: String,
         val defaultZone: StorageZone,
@@ -232,6 +237,7 @@ class FridgeViewModel(
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val canonicalIngredientRepository: CanonicalIngredientRepository = NoOpCanonicalIngredientRepository,
+    private val widgetSnapshotStore: WidgetSnapshotStore = NoOpWidgetSnapshotStore,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<FridgeState, FridgeIntent, FridgeEffect>(FridgeState(today = todayProvider())) {
 
@@ -255,7 +261,8 @@ class FridgeViewModel(
             combine(
                 sessionManager.currentUserId,
                 sessionManager.activeHouseholdId,
-            ) { uid, hid -> uid to hid }
+                widgetSnapshotStore.pinnedVersion,
+            ) { uid, hid, _ -> uid to hid }
                 .flatMapLatest { (uid, hid) ->
                     if (uid == null || hid == null) {
                         flowOf(Triple(null as HouseholdId?, emptyList<Ingredient>(), false))
@@ -280,10 +287,12 @@ class FridgeViewModel(
                     }
                 }
                 .collect { (hid, list, canEdit) ->
+                    val pinned = hid?.let { widgetSnapshotStore.getPinnedIds(it) }.orEmpty()
                     updateState {
                         it.copy(
                             activeHouseholdId = hid,
                             ingredients = list,
+                            pinnedIngredientIds = pinned,
                             autoLinkCandidates = computeAutoLinkCandidates(list, it.canonicalCatalog),
                             canEdit = canEdit,
                             today = todayProvider(),
@@ -329,10 +338,19 @@ class FridgeViewModel(
         when (intent) {
             is FridgeIntent.QuickAdjust -> quickAdjust(intent.ingredient, intent.isIncrease)
             is FridgeIntent.SetStapleLevel -> setStapleLevel(intent.ingredient, intent.level)
+            is FridgeIntent.ToggleWidgetPin -> toggleWidgetPin(intent.ingredientId)
             is FridgeIntent.CreateIngredient -> createIngredient(intent)
             FridgeIntent.AutoLinkExistingIngredients -> autoLinkExisting()
             else -> Unit
         }
+    }
+
+    private fun toggleWidgetPin(ingredientId: IngredientId) {
+        val hid = state.value.activeHouseholdId ?: return
+        val updated = widgetSnapshotStore.togglePin(hid, ingredientId)
+        val pinned = ingredientId in updated
+        analyticsTracker.logEvent("widget_pin_toggled", mapOf("pinned" to pinned.toString()))
+        updateState { it.copy(pinnedIngredientIds = updated) }
     }
 
     private fun autoLinkExisting() {
@@ -653,6 +671,7 @@ val inventoryModule = module {
             analyticsTracker = get(),
             errorReporter = get(),
             canonicalIngredientRepository = get(),
+            widgetSnapshotStore = get(),
         )
     }
     viewModel {
@@ -665,6 +684,7 @@ val inventoryModule = module {
             errorReporter = get(),
             purchaseRepository = get(),
             canonicalIngredientRepository = get(),
+            widgetSnapshotStore = get(),
         )
     }
 }

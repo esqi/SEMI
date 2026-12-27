@@ -36,3 +36,8 @@
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -dontwarn androidx.credentials.**
 -dontwarn com.google.android.libraries.identity.googleid.**
+
+# Jetpack Glance Quick-Subtract Widget
+-keep class id.aktiadi.semi.widget.** { *; }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback { *; }
+-dontwarn androidx.glance.**

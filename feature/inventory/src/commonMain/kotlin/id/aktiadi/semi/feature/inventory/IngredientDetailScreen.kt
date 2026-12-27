@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -182,6 +183,19 @@ fun IngredientDetailScreen(
                     }
                 },
                 actions = {
+                    if (ingredient != null) {
+                        IconButton(onClick = { viewModel.onIntent(IngredientDetailIntent.ToggleWidgetPin) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = if (state.isPinnedForWidget) "Unpin from widget" else "Pin to widget",
+                                tint = if (state.isPinnedForWidget) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                            )
+                        }
+                    }
                     if (state.canEdit && ingredient != null) {
                         IconButton(onClick = { showEditIngredient = true }, enabled = !state.isBusy) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit ingredient")

@@ -72,10 +72,12 @@ import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.NoOpWidgetSnapshotStore
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
+import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.CanonicalIngredient
@@ -144,6 +146,7 @@ data class IngredientDetailState(
     val priceHistory: List<PriceHistoryEntry> = emptyList(),
     val storesById: Map<StoreId, Store> = emptyMap(),
     val canEdit: Boolean = false,
+    val isPinnedForWidget: Boolean = false,
     val isLoading: Boolean = true,
     val isBusy: Boolean = false,
     val message: String? = null,
@@ -194,6 +197,7 @@ sealed interface IngredientDetailIntent {
     ) : IngredientDetailIntent
     data class ReconcileStock(val confirmedTotalText: String) : IngredientDetailIntent
     data class PhotoViewed(val kind: String) : IngredientDetailIntent
+    data object ToggleWidgetPin : IngredientDetailIntent
     data object ClearMessages : IngredientDetailIntent
 }
 
@@ -214,6 +218,7 @@ class IngredientDetailViewModel(
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val purchaseRepository: PurchaseRepository = NoOpPurchaseRepository,
     private val canonicalIngredientRepository: CanonicalIngredientRepository = NoOpCanonicalIngredientRepository,
+    private val widgetSnapshotStore: WidgetSnapshotStore = NoOpWidgetSnapshotStore,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<IngredientDetailState, IngredientDetailIntent, IngredientDetailEffect>(
     IngredientDetailState(today = todayProvider()),
@@ -236,7 +241,8 @@ class IngredientDetailViewModel(
                 sessionManager.currentUserId,
                 sessionManager.activeHouseholdId,
                 targetIngredientId,
-            ) { uid, hid, ingId -> Triple(uid, hid, ingId) }
+                widgetSnapshotStore.pinnedVersion,
+            ) { uid, hid, ingId, _ -> Triple(uid, hid, ingId) }
                 .flatMapLatest { (uid, hid, ingId) ->
                     if (uid == null || hid == null || ingId == null) {
                         flowOf(DetailSnapshot(hid, CurrencySpec.IDR.code, null, emptySet(), emptyList(), emptyList(), emptyMap(), false, isLoading = true))
@@ -296,6 +302,8 @@ class IngredientDetailViewModel(
                     }
                 }
                 .collect { snap ->
+                    val pinned = snap.householdId != null && snap.ingredient != null &&
+                        snap.ingredient.id in widgetSnapshotStore.getPinnedIds(snap.householdId)
                     updateState {
                         it.copy(
                             activeHouseholdId = snap.householdId,
@@ -306,6 +314,7 @@ class IngredientDetailViewModel(
                             priceHistory = snap.priceHistory,
                             storesById = snap.storesById,
                             canEdit = snap.canEdit,
+                            isPinnedForWidget = pinned,
                             isLoading = snap.isLoading,
                             today = todayProvider(),
                         )
@@ -342,6 +351,14 @@ class IngredientDetailViewModel(
             is IngredientDetailIntent.AdjustBatch -> adjustBatch(intent)
             is IngredientDetailIntent.ReconcileStock -> reconcileStock(intent.confirmedTotalText)
             is IngredientDetailIntent.PhotoViewed -> analyticsTracker.logEvent("photo_viewed", mapOf("kind" to intent.kind))
+            IngredientDetailIntent.ToggleWidgetPin -> {
+                val hid = state.value.activeHouseholdId ?: return
+                val ingId = state.value.ingredient?.id ?: return
+                val updated = widgetSnapshotStore.togglePin(hid, ingId)
+                val pinned = ingId in updated
+                analyticsTracker.logEvent("widget_pin_toggled", mapOf("pinned" to pinned.toString()))
+                updateState { it.copy(isPinnedForWidget = pinned) }
+            }
             IngredientDetailIntent.ClearMessages -> Unit
         }
     }

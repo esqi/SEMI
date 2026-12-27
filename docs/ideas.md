@@ -39,8 +39,9 @@ Pick whichever way is easiest for you:
 | **Ingredient Categories & Unified Form** | Categorize ingredients across 12 types (Vegetables, Fruits, Meat, Seafood, etc.) with one-tap expiry suggestions and one shared New-Ingredient form across Fridge & Log Purchase. | Shipped (`#7`, `#8`) |
 | **Global Canonical Ingredients** | Shared EN/ID/JP ingredient identity (`Garlic` = `Bawang putih` = `にんにく`) with 12-form distinction (`fresh` vs `powder` vs `fried`), offline starter catalog, and one-tap Auto-Link in Fridge. | Shipped (`SEMI-20`) |
 | **Global Recipes & Dish Variants** | Share recipes globally across languages, group variants under one Dish card showing your best-matching version, plus an optional Private (Household only) toggle. | Shipped (`SEMI-21`) |
-| **Quick-Subtract Home Screen Widgets** | One-tap `-` / `Full → Low → Out` Home Screen widgets for Android (Glance) and iOS (App Intents / WidgetKit; App Groups requires paid Apple Developer Program). | Backlog (`SEMI-22`) |
+| **Quick-Subtract Home Screen Widgets** | One-tap `-` / `Full → Low → Out` Home Screen widget on Android (Jetpack Glance) and iOS App Intents / Shortcuts (free Apple ID compatible, pinned-first + Undo). | Shipped (`SEMI-22`) |
 | **Theme Selector (Auto / Light / Dark)** | Switch the app appearance between **Auto (System)**, **Light**, and **Dark** themes from settings. | Backlog (`SEMI-23`) |
+| **Invite Landing Page & App Links** | Static Firebase Hosting page at `semi.aktiadi.id/join/{code}` with verified Android App Links (`assetlinks.json`), Copy Code, and Firebase App Distribution beta download fallback. | Backlog (`SEMI-24`, awaiting domain) |
 
 ### Later Ideas (Phases 2–4)
 

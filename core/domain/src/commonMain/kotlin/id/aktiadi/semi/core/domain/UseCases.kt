@@ -399,4 +399,14 @@ val domainModule = module {
     factory { ComputeRecipeNutritionUseCase() }
     factory { ShoppingListPlannerUseCase() }
     factory { DeleteAccountUseCase(get(), get()) }
+    factory {
+        WidgetStockActionRunner(
+            authRepository = get(),
+            householdRepository = get(),
+            inventoryRepository = get(),
+            snapshotStore = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+        )
+    }
 }
