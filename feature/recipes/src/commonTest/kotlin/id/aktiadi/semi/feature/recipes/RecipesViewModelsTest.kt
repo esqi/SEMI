@@ -4,6 +4,7 @@ import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.CalculateRecipeMatchUseCase
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.ComputeRecipeNutritionUseCase
 import id.aktiadi.semi.core.domain.CookRecipeInput
 import id.aktiadi.semi.core.domain.CookRecipeResult
@@ -12,6 +13,7 @@ import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpInventoryRepository
 import id.aktiadi.semi.core.domain.NoOpPreparedMealRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
@@ -22,11 +24,13 @@ import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
 import id.aktiadi.semi.core.domain.ShoppingListRepository
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
 import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.FoodCategory
@@ -34,8 +38,11 @@ import id.aktiadi.semi.core.model.NutritionMetrics
 import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.Recipe
+import id.aktiadi.semi.core.model.RecipeGroup
+import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.RecipeIngredient
+import id.aktiadi.semi.core.model.RecipeScope
 import id.aktiadi.semi.core.model.ShoppingItemId
 import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.ShoppingListItem
@@ -101,8 +108,14 @@ class RecipesViewModelsTest {
 
     private class FakeRecipeRepo : RecipeRepository {
         val recipesFlow = MutableStateFlow<List<Recipe>>(emptyList())
+        val globalRecipesFlow = MutableStateFlow<List<Recipe>>(emptyList())
+        val groupsFlow = MutableStateFlow<List<RecipeGroup>>(emptyList())
         var lastUpserted: Recipe? = null
+        var lastGlobalUpserted: Recipe? = null
+        var lastGlobalGroupId: RecipeGroupId? = null
         var lastDeletedId: RecipeId? = null
+        var lastDeletedGlobalId: RecipeId? = null
+        var lastPublishedRecipeId: RecipeId? = null
 
         override fun observeRecipes(householdId: HouseholdId): Flow<List<Recipe>> = recipesFlow
         override fun observeRecipe(householdId: HouseholdId, recipeId: RecipeId): Flow<Recipe?> =
@@ -117,6 +130,66 @@ class RecipesViewModelsTest {
             lastDeletedId = recipeId
             recipesFlow.value = recipesFlow.value.filterNot { it.id == recipeId }
             return AppResult.Success(Unit)
+        }
+
+        override fun observeGlobalRecipes(): Flow<List<Recipe>> = globalRecipesFlow
+        override fun observeRecipeGroups(): Flow<List<RecipeGroup>> = groupsFlow
+        override fun observeGlobalRecipe(recipeId: RecipeId): Flow<Recipe?> =
+            globalRecipesFlow.map { list -> list.firstOrNull { it.id == recipeId } }
+        override fun observeGroupVariants(groupId: RecipeGroupId): Flow<List<Recipe>> =
+            globalRecipesFlow.map { list -> list.filter { it.groupId == groupId } }
+        override suspend fun upsertGlobalRecipe(
+            recipe: Recipe,
+            targetGroupId: RecipeGroupId?,
+            newGroupTitle: String?,
+            newGroupAliases: List<String>,
+        ): AppResult<Recipe> {
+            val gid = targetGroupId ?: RecipeGroupId("g-${groupsFlow.value.size + 1}")
+            if (targetGroupId == null) {
+                val grp = RecipeGroup(
+                    id = gid,
+                    canonicalTitle = newGroupTitle ?: recipe.title,
+                    aliases = newGroupAliases,
+                    createdBy = UserId("u1"),
+                )
+                groupsFlow.value = groupsFlow.value + grp
+            }
+            val saved = (if (recipe.id.value.isBlank()) recipe.copy(id = RecipeId("gr-${globalRecipesFlow.value.size + 1}")) else recipe)
+                .copy(scope = RecipeScope.GLOBAL, groupId = gid, createdBy = UserId("u1"))
+            lastGlobalUpserted = saved
+            lastGlobalGroupId = gid
+            globalRecipesFlow.value = globalRecipesFlow.value.filterNot { it.id == saved.id } + saved
+            return AppResult.Success(saved)
+        }
+        override suspend fun deleteGlobalRecipe(recipeId: RecipeId): AppResult<Unit> {
+            lastDeletedGlobalId = recipeId
+            globalRecipesFlow.value = globalRecipesFlow.value.filterNot { it.id == recipeId }
+            return AppResult.Success(Unit)
+        }
+        override suspend fun publishHouseholdRecipeToGlobal(
+            householdId: HouseholdId,
+            recipeId: RecipeId,
+            targetGroupId: RecipeGroupId?,
+            newGroupTitle: String?,
+            variantLabel: String?,
+            canonicalMapping: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>>,
+        ): AppResult<Recipe> {
+            val local = recipesFlow.value.firstOrNull { it.id == recipeId }
+                ?: return AppResult.Failure(AppError.NotFound("Recipe not found"))
+            lastPublishedRecipeId = recipeId
+            val mapped = local.copy(
+                id = RecipeId("gr-pub-${globalRecipesFlow.value.size + 1}"),
+                scope = RecipeScope.GLOBAL,
+                groupId = targetGroupId ?: RecipeGroupId("g-pub-1"),
+                variantLabel = variantLabel,
+                createdBy = UserId("u1"),
+                ingredients = local.ingredients.map { ri ->
+                    val link = canonicalMapping[ri.ingredientId]
+                    if (link != null) ri.copy(canonicalIngredientId = link.first, form = link.second) else ri
+                },
+            )
+            globalRecipesFlow.value = globalRecipesFlow.value + mapped
+            return AppResult.Success(mapped)
         }
     }
 
@@ -255,6 +328,7 @@ class RecipesViewModelsTest {
         advanceUntilIdle()
         assertTrue(inventory.ingredientsFlow.value.any { it.name == "Tofu" })
 
+        vm.onIntent(RecipeEditorIntent.SetGlobal(false))
         vm.onIntent(RecipeEditorIntent.TitleChanged("Miso Tofu Soup"))
         vm.onIntent(RecipeEditorIntent.ServingsChanged("3"))
         vm.onIntent(RecipeEditorIntent.PrepMinutesChanged("10"))
@@ -356,7 +430,7 @@ class RecipesViewModelsTest {
         }
 
         val vm = RecipeEditorViewModel(session, households, recipes, FakeInventoryRepo())
-        vm.onIntent(RecipeEditorIntent.Init(RecipeId("r1")))
+        vm.onIntent(RecipeEditorIntent.Init(RecipeId("r1"), isGlobal = false))
         advanceUntilIdle()
         assertEquals(RecipeId("r1"), vm.state.value.editingRecipeId)
         assertEquals(id.aktiadi.semi.core.model.RecipeSource.AI, vm.state.value.recipeSource)
@@ -364,6 +438,10 @@ class RecipesViewModelsTest {
         session.setActiveHousehold(HouseholdId("h2"))
         advanceUntilIdle()
         assertEquals(null, vm.state.value.editingRecipeId)
+        assertEquals(true, vm.state.value.isGlobal)
+        assertEquals(false, vm.state.value.isScopeLocked)
+        assertEquals(null, vm.state.value.selectedGroupId)
+        assertEquals("", vm.state.value.variantLabel)
         assertEquals("", vm.state.value.title)
         assertEquals("2", vm.state.value.servingsText)
         assertEquals("", vm.state.value.prepMinutesText)
@@ -382,6 +460,7 @@ class RecipesViewModelsTest {
                     single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<PreparedMealRepository> { NoOpPreparedMealRepository }
                     single<ShoppingListRepository> { FakeShoppingListRepo() }
+                    single<CanonicalIngredientRepository> { NoOpCanonicalIngredientRepository }
                     factory { CalculateRecipeMatchUseCase() }
                     factory { ComputeRecipeNutritionUseCase() }
                     factory { ShoppingListPlannerUseCase() }
@@ -520,5 +599,224 @@ class RecipesViewModelsTest {
         assertTrue(editorVm.state.value.steps.isEmpty())
         editorVm.onIntent(RecipeEditorIntent.ClearError)
         assertEquals(null, editorVm.state.value.errorMessage)
+    }
+
+    @Test
+    fun recipesViewModelGroupsDishVariantsFiltersScopeAndSearchesAliases() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val eggCid = CanonicalIngredientId("egg__fresh_whole")
+        val garlicCid = CanonicalIngredientId("garlic__fresh_whole")
+        val egg = Ingredient(
+            id = IngredientId("telur"),
+            name = "Telur",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.PIECE,
+            cachedTotalQty = 4.0,
+            canonicalIngredientId = eggCid,
+            form = IngredientForm.FRESH_WHOLE,
+        )
+        inventory.ingredientsFlow.value = listOf(egg)
+
+        val grp = RecipeGroup(RecipeGroupId("g-nasgor"), canonicalTitle = "Fried Rice", aliases = listOf("Nasi Goreng", "チャーハン"))
+        val recipes = FakeRecipeRepo().apply {
+            groupsFlow.value = listOf(grp)
+            globalRecipesFlow.value = listOf(
+                Recipe(
+                    id = RecipeId("gr-1"),
+                    title = "Simple Fried Rice",
+                    servings = 2,
+                    scope = RecipeScope.GLOBAL,
+                    groupId = grp.id,
+                    variantLabel = "Quick Egg",
+                    createdBy = UserId("u2"),
+                    ingredients = listOf(
+                        RecipeIngredient(IngredientId("ext-1"), 2.0, UnitType.PIECE, ingredientName = "Egg", canonicalIngredientId = eggCid, form = IngredientForm.FRESH_WHOLE),
+                    ),
+                ),
+                Recipe(
+                    id = RecipeId("gr-2"),
+                    title = "Garlic Fried Rice",
+                    servings = 2,
+                    scope = RecipeScope.GLOBAL,
+                    groupId = grp.id,
+                    variantLabel = "Extra Garlic",
+                    createdBy = UserId("u1"),
+                    ingredients = listOf(
+                        RecipeIngredient(IngredientId("ext-1"), 2.0, UnitType.PIECE, ingredientName = "Egg", canonicalIngredientId = eggCid, form = IngredientForm.FRESH_WHOLE),
+                        RecipeIngredient(IngredientId("ext-2"), 3.0, UnitType.PIECE, ingredientName = "Garlic", canonicalIngredientId = garlicCid, form = IngredientForm.FRESH_WHOLE),
+                    ),
+                ),
+            )
+            recipesFlow.value = listOf(
+                Recipe(
+                    id = RecipeId("pr-1"),
+                    title = "Secret Home Broth",
+                    servings = 2,
+                    scope = RecipeScope.HOUSEHOLD,
+                    ingredients = listOf(RecipeIngredient(egg.id, 1.0, UnitType.PIECE, ingredientName = "Telur")),
+                ),
+            )
+        }
+
+        val vm = RecipesViewModel(session, FakeHouseholdRepo(), recipes, inventory, todayProvider = { today })
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.groupedDishes.size)
+        val friedRiceGroup = vm.state.value.groupedDishes.first { it.group?.id == grp.id }
+        assertEquals(2, friedRiceGroup.variants.size)
+        assertEquals(RecipeId("gr-1"), friedRiceGroup.bestMatch.recipe.id)
+
+        vm.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.PRIVATE))
+        assertEquals(listOf("Secret Home Broth"), vm.state.value.visibleDishes.map { it.dishTitle })
+
+        vm.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.GLOBAL))
+        assertEquals(listOf("Fried Rice"), vm.state.value.visibleDishes.map { it.dishTitle })
+
+        vm.onIntent(RecipesIntent.SearchChanged("nasi goreng"))
+        assertEquals(listOf("Fried Rice"), vm.state.value.visibleDishes.map { it.dishTitle })
+
+        vm.onIntent(RecipesIntent.SearchChanged("チャーハン"))
+        assertEquals(listOf("Fried Rice"), vm.state.value.visibleDishes.map { it.dishTitle })
+    }
+
+    @Test
+    fun recipeDetailEnforcesAuthorOnlyModifyForGlobalAndPublishesPrivateRecipe() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val eggCid = CanonicalIngredientId("egg__fresh_whole")
+        val egg = Ingredient(
+            id = IngredientId("telur"),
+            name = "Telur",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.PIECE,
+            cachedTotalQty = 4.0,
+            canonicalIngredientId = eggCid,
+            form = IngredientForm.FRESH_WHOLE,
+        )
+        val inventory = FakeInventoryRepo().apply { ingredientsFlow.value = listOf(egg) }
+        val recipes = FakeRecipeRepo().apply {
+            globalRecipesFlow.value = listOf(
+                Recipe(
+                    id = RecipeId("gr-other"),
+                    title = "Other Author Recipe",
+                    servings = 2,
+                    scope = RecipeScope.GLOBAL,
+                    groupId = RecipeGroupId("g1"),
+                    createdBy = UserId("u2"),
+                    ingredients = listOf(RecipeIngredient(IngredientId("x"), 1.0, UnitType.PIECE, ingredientName = "Egg", canonicalIngredientId = eggCid, form = IngredientForm.FRESH_WHOLE)),
+                ),
+                Recipe(
+                    id = RecipeId("gr-mine"),
+                    title = "My Global Recipe",
+                    servings = 2,
+                    scope = RecipeScope.GLOBAL,
+                    groupId = RecipeGroupId("g1"),
+                    createdBy = UserId("u1"),
+                    ingredients = listOf(RecipeIngredient(IngredientId("x"), 1.0, UnitType.PIECE, ingredientName = "Egg", canonicalIngredientId = eggCid, form = IngredientForm.FRESH_WHOLE)),
+                ),
+            )
+            recipesFlow.value = listOf(
+                Recipe(
+                    id = RecipeId("pr-1"),
+                    title = "Private Omelette",
+                    servings = 1,
+                    scope = RecipeScope.HOUSEHOLD,
+                    ingredients = listOf(RecipeIngredient(egg.id, 2.0, UnitType.PIECE, ingredientName = "Telur")),
+                ),
+            )
+        }
+        val analytics = FakeAnalytics()
+        val vm = RecipeDetailViewModel(
+            session, FakeHouseholdRepo(), recipes, inventory, NoOpPurchaseRepository,
+            analyticsTracker = analytics, todayProvider = { today },
+        )
+
+        // Non-author cannot modify global recipe, but still sees variants
+        vm.onIntent(RecipeDetailIntent.Load(RecipeId("gr-other"), isGlobal = true))
+        advanceUntilIdle()
+        assertEquals(false, vm.state.value.canModifyRecipe)
+        assertEquals(2, vm.state.value.groupVariants.size)
+        vm.onIntent(RecipeDetailIntent.DeleteRecipe)
+        advanceUntilIdle()
+        assertEquals(null, recipes.lastDeletedGlobalId)
+
+        // Author can modify and delete global recipe; switching clears stale state
+        vm.onIntent(RecipeDetailIntent.Load(RecipeId("gr-mine"), isGlobal = true))
+        advanceUntilIdle()
+        assertEquals(true, vm.state.value.canModifyRecipe)
+        assertEquals(null, vm.state.value.errorMessage)
+        assertEquals(null, vm.state.value.lastCookResult)
+        vm.onIntent(RecipeDetailIntent.DeleteRecipe)
+        advanceUntilIdle()
+        assertEquals(RecipeId("gr-mine"), recipes.lastDeletedGlobalId)
+
+        // Household member can publish private recipe to global
+        vm.onIntent(RecipeDetailIntent.Load(RecipeId("pr-1"), isGlobal = false))
+        advanceUntilIdle()
+        assertEquals(true, vm.state.value.canModifyRecipe)
+        vm.onIntent(RecipeDetailIntent.PublishToGlobal(variantLabel = "Home Style"))
+        advanceUntilIdle()
+        assertEquals(RecipeId("pr-1"), recipes.lastPublishedRecipeId)
+        assertTrue(analytics.events.any { it.first == "recipe_published_global" })
+        assertTrue(recipes.globalRecipesFlow.value.any { it.variantLabel == "Home Style" && it.ingredients.first().canonicalIngredientId == eggCid })
+    }
+
+    @Test
+    fun recipeEditorSuggestsSimilarDishesAndSavesGlobalVariant() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val eggCid = CanonicalIngredientId("egg__fresh_whole")
+        val egg = Ingredient(
+            id = IngredientId("telur"),
+            name = "Telur",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.PIECE,
+            cachedTotalQty = 4.0,
+            canonicalIngredientId = eggCid,
+            form = IngredientForm.FRESH_WHOLE,
+        )
+        val inventory = FakeInventoryRepo().apply { ingredientsFlow.value = listOf(egg) }
+        val existingGroup = RecipeGroup(RecipeGroupId("g-omelette"), canonicalTitle = "Omelette", aliases = listOf("Tamagoyaki"))
+        val recipes = FakeRecipeRepo().apply {
+            groupsFlow.value = listOf(existingGroup)
+            globalRecipesFlow.value = listOf(
+                Recipe(
+                    id = RecipeId("gr-o1"),
+                    title = "Classic Omelette",
+                    servings = 2,
+                    scope = RecipeScope.GLOBAL,
+                    groupId = existingGroup.id,
+                    createdBy = UserId("u2"),
+                    ingredients = listOf(RecipeIngredient(IngredientId("x"), 2.0, UnitType.PIECE, ingredientName = "Egg", canonicalIngredientId = eggCid, form = IngredientForm.FRESH_WHOLE)),
+                ),
+            )
+        }
+        val analytics = FakeAnalytics()
+        val vm = RecipeEditorViewModel(session, FakeHouseholdRepo(), recipes, inventory, analytics)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isGlobal)
+        vm.onIntent(RecipeEditorIntent.TitleChanged("Cheese Omelette"))
+        vm.onIntent(
+            RecipeEditorIntent.AddIngredient(
+                RecipeIngredient(IngredientId("telur"), 2.0, UnitType.PIECE, ingredientName = "Egg", canonicalIngredientId = eggCid, form = IngredientForm.FRESH_WHOLE),
+            ),
+        )
+        assertTrue(vm.state.value.similarDishCandidates.any { it.group.id == existingGroup.id })
+
+        vm.onIntent(RecipeEditorIntent.SelectGroup(existingGroup.id))
+        vm.onIntent(RecipeEditorIntent.VariantLabelChanged("Cheesy"))
+        vm.onIntent(RecipeEditorIntent.Save)
+        advanceUntilIdle()
+
+        val saved = assertNotNull(recipes.lastGlobalUpserted)
+        assertEquals(RecipeScope.GLOBAL, saved.scope)
+        assertEquals(existingGroup.id, saved.groupId)
+        assertEquals("Cheesy", saved.variantLabel)
+        assertEquals(IngredientId(""), saved.ingredients.first().ingredientId)
+        assertEquals(existingGroup.id, recipes.lastGlobalGroupId)
+        assertTrue(analytics.events.any { it.first == "recipe_saved" && it.second["scope"] == "GLOBAL" })
     }
 }

@@ -47,6 +47,7 @@ import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.CalculateRecipeMatchUseCase
 import id.aktiadi.semi.core.domain.ErrorReporter
+import id.aktiadi.semi.core.domain.GroupedDishMatch
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
@@ -65,7 +66,9 @@ import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
+import id.aktiadi.semi.core.model.RecipeGroup
 import id.aktiadi.semi.core.model.RecipeId
+import id.aktiadi.semi.core.model.RecipeScope
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.EmptyStateView
@@ -92,12 +95,16 @@ import org.koin.dsl.module
 @Serializable
 data object RecipesRoute
 
+enum class RecipeScopeFilter { ALL, GLOBAL, PRIVATE }
+
 data class RecipesState(
     val activeHouseholdId: HouseholdId? = null,
     val currencyCode: String = CurrencySpec.IDR.code,
     val searchQuery: String = "",
     val selectedBucket: RecipeMatchBucket? = null,
+    val scopeFilter: RecipeScopeFilter = RecipeScopeFilter.ALL,
     val rankedMatches: List<RecipeMatchResult> = emptyList(),
+    val groupedDishes: List<GroupedDishMatch> = emptyList(),
     val leftovers: List<PreparedMeal> = emptyList(),
     val readyCount: Int = 0,
     val almostReadyCount: Int = 0,
@@ -110,12 +117,25 @@ data class RecipesState(
 ) {
     val leftoverCount: Int get() = leftovers.size
     val visibleMatches: List<RecipeMatchResult>
+        get() = visibleDishes.map { it.bestMatch }
+    val visibleDishes: List<GroupedDishMatch>
         get() {
             val q = searchQuery.trim()
-            return rankedMatches.filter { match ->
-                val matchesBucket = selectedBucket == null || match.bucket == selectedBucket
-                val matchesQuery = q.isEmpty() || match.recipe.title.contains(q, ignoreCase = true)
-                matchesBucket && matchesQuery
+            return groupedDishes.filter { dish ->
+                val matchesScope = when (scopeFilter) {
+                    RecipeScopeFilter.ALL -> true
+                    RecipeScopeFilter.GLOBAL -> !dish.isPrivate
+                    RecipeScopeFilter.PRIVATE -> dish.isPrivate
+                }
+                val matchesBucket = selectedBucket == null || dish.bestMatch.bucket == selectedBucket
+                val matchesQuery = q.isEmpty() ||
+                    dish.dishTitle.contains(q, ignoreCase = true) ||
+                    dish.group?.aliases?.any { it.contains(q, ignoreCase = true) } == true ||
+                    dish.variants.any {
+                        it.recipe.title.contains(q, ignoreCase = true) ||
+                            it.recipe.variantLabel?.contains(q, ignoreCase = true) == true
+                    }
+                matchesScope && matchesBucket && matchesQuery
             }
         }
 }
@@ -123,6 +143,7 @@ data class RecipesState(
 sealed interface RecipesIntent {
     data class SearchChanged(val query: String) : RecipesIntent
     data class SelectBucket(val bucket: RecipeMatchBucket?) : RecipesIntent
+    data class SelectScope(val scope: RecipeScopeFilter) : RecipesIntent
     data class EatOneLeftover(val mealId: PreparedMealId) : RecipesIntent
     data class DiscardLeftover(val mealId: PreparedMealId) : RecipesIntent
     data object ClearError : RecipesIntent
@@ -164,9 +185,19 @@ class RecipesViewModel(
                 }
                 .flatMapLatest { (uid, active) ->
                     if (uid == null || active == null) {
-                        flowOf(LoadedRecipes(null, CurrencySpec.IDR.code, false, emptyList(), emptyList(), isLoading = false))
+                        flowOf(LoadedRecipes(null, CurrencySpec.IDR.code, false, emptyList(), emptyList(), emptyList(), isLoading = false))
                     } else {
-                        val recipesFlow = recipeRepository.observeRecipes(active.id)
+                        val privateRecipesFlow = recipeRepository.observeRecipes(active.id)
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                        val globalRecipesFlow = recipeRepository.observeGlobalRecipes()
+                            .catch { e ->
+                                if (e is CancellationException) throw e
+                                emit(emptyList())
+                            }
+                        val groupsFlow = recipeRepository.observeRecipeGroups()
                             .catch { e ->
                                 if (e is CancellationException) throw e
                                 emit(emptyList())
@@ -190,21 +221,28 @@ class RecipesViewModel(
                                 val role = members.firstOrNull { it.userId == uid }?.role
                                 role == MemberRole.OWNER || role == MemberRole.MEMBER
                             }
-                        combine(recipesFlow, ingredientsFlow, leftoversFlow, canEditFlow) { recipes, ingredients, leftovers, canEdit ->
+                        val recipeBundleFlow = combine(privateRecipesFlow, globalRecipesFlow, groupsFlow) { priv, glob, grps ->
+                            Triple(priv, glob, grps)
+                        }
+                        combine(recipeBundleFlow, ingredientsFlow, leftoversFlow, canEditFlow) { (priv, glob, grps), ingredients, leftovers, canEdit ->
                             val byId = ingredients.associateBy { it.id }
                             val today = todayProvider()
-                            val rawMatches = recipes.map { recipe ->
+                            val allRecipes = glob + priv
+                            val rawMatches = allRecipes.map { recipe ->
                                 calculateRecipeMatch(
                                     recipe = recipe,
                                     ingredientsById = byId,
                                     today = today,
                                 )
                             }
+                            val ranked = calculateRecipeMatch.rankMatches(rawMatches)
+                            val grouped = calculateRecipeMatch.groupAndRankMatches(ranked, grps.associateBy { it.id })
                             LoadedRecipes(
                                 householdId = active.id,
                                 currencyCode = active.currencyCode,
                                 canEdit = canEdit,
-                                matches = calculateRecipeMatch.rankMatches(rawMatches),
+                                matches = ranked,
+                                groupedDishes = grouped,
                                 leftovers = leftovers,
                                 isLoading = false,
                             )
@@ -217,10 +255,11 @@ class RecipesViewModel(
                             activeHouseholdId = loaded.householdId,
                             currencyCode = loaded.currencyCode,
                             rankedMatches = loaded.matches,
+                            groupedDishes = loaded.groupedDishes,
                             leftovers = loaded.leftovers,
-                            readyCount = loaded.matches.count { m -> m.bucket == RecipeMatchBucket.READY_TO_COOK },
-                            almostReadyCount = loaded.matches.count { m -> m.bucket == RecipeMatchBucket.ALMOST_READY },
-                            needMoreCount = loaded.matches.count { m -> m.bucket == RecipeMatchBucket.NEED_MORE },
+                            readyCount = loaded.groupedDishes.count { d -> d.bestMatch.bucket == RecipeMatchBucket.READY_TO_COOK },
+                            almostReadyCount = loaded.groupedDishes.count { d -> d.bestMatch.bucket == RecipeMatchBucket.ALMOST_READY },
+                            needMoreCount = loaded.groupedDishes.count { d -> d.bestMatch.bucket == RecipeMatchBucket.NEED_MORE },
                             canEdit = loaded.canEdit,
                             isLoading = loaded.isLoading,
                             today = todayProvider(),
@@ -235,6 +274,7 @@ class RecipesViewModel(
         val currencyCode: String,
         val canEdit: Boolean,
         val matches: List<RecipeMatchResult>,
+        val groupedDishes: List<GroupedDishMatch> = emptyList(),
         val leftovers: List<PreparedMeal>,
         val isLoading: Boolean,
     )
@@ -244,6 +284,7 @@ class RecipesViewModel(
         is RecipesIntent.SelectBucket -> state.copy(
             selectedBucket = if (state.selectedBucket == intent.bucket) null else intent.bucket,
         )
+        is RecipesIntent.SelectScope -> state.copy(scopeFilter = intent.scope)
         RecipesIntent.ClearError -> state.copy(errorMessage = null)
         else -> state
     }
@@ -333,6 +374,7 @@ val recipesModule = module {
             inventoryRepository = get(),
             analyticsTracker = get(),
             errorReporter = get(),
+            canonicalIngredientRepository = get(),
         )
     }
 }
@@ -341,12 +383,12 @@ val recipesModule = module {
 @Composable
 fun RecipesScreen(
     onCreateRecipe: () -> Unit = {},
-    onOpenRecipe: (RecipeId) -> Unit = {},
+    onOpenRecipe: (RecipeId, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: RecipesViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val visible = state.visibleMatches
+    val visible = state.visibleDishes
     var discardMealId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(viewModel) {
@@ -410,18 +452,37 @@ fun RecipesScreen(
                 }
             }
 
-            if (state.rankedMatches.isNotEmpty()) {
+            if (state.groupedDishes.isNotEmpty()) {
                 item {
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = { viewModel.onIntent(RecipesIntent.SearchChanged(it)) },
-                        label = { Text("Search recipes") },
+                        label = { Text("Search dishes or aliases") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 item {
-                    CoachMarkEffect(id = CoachMarkId.RECIPES_MATCHER, condition = state.rankedMatches.isNotEmpty())
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.scopeFilter == RecipeScopeFilter.ALL,
+                            onClick = { viewModel.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.ALL)) },
+                            label = { Text("All (${state.groupedDishes.size})") },
+                        )
+                        FilterChip(
+                            selected = state.scopeFilter == RecipeScopeFilter.GLOBAL,
+                            onClick = { viewModel.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.GLOBAL)) },
+                            label = { Text("Global (${state.groupedDishes.count { !it.isPrivate }})") },
+                        )
+                        FilterChip(
+                            selected = state.scopeFilter == RecipeScopeFilter.PRIVATE,
+                            onClick = { viewModel.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.PRIVATE)) },
+                            label = { Text("Private (${state.groupedDishes.count { it.isPrivate }})") },
+                        )
+                    }
+                }
+                item {
+                    CoachMarkEffect(id = CoachMarkId.RECIPES_MATCHER, condition = state.groupedDishes.isNotEmpty())
                     FlowRow(
                         modifier = Modifier.coachMarkTarget(CoachMarkId.RECIPES_MATCHER),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -429,7 +490,7 @@ fun RecipesScreen(
                         FilterChip(
                             selected = state.selectedBucket == null,
                             onClick = { viewModel.onIntent(RecipesIntent.SelectBucket(null)) },
-                            label = { Text("All (${state.rankedMatches.size})") },
+                            label = { Text("Any Status") },
                         )
                         FilterChip(
                             selected = state.selectedBucket == RecipeMatchBucket.READY_TO_COOK,
@@ -451,10 +512,10 @@ fun RecipesScreen(
             }
 
             when {
-                state.rankedMatches.isEmpty() -> item {
+                state.groupedDishes.isEmpty() -> item {
                     EmptyStateView(
                         title = "No recipes saved yet",
-                        subtitle = "Create recipes to match against your fridge, estimate cost & GGL per serving, and save leftovers for tomorrow.",
+                        subtitle = "Create global or private recipes to match against your fridge, estimate cost & GGL per serving, and save leftovers for tomorrow.",
                         actionLabel = if (state.canEdit) "Create First Recipe" else null,
                         onAction = if (state.canEdit) onCreateRecipe else null,
                     )
@@ -462,13 +523,16 @@ fun RecipesScreen(
                 visible.isEmpty() -> item {
                     EmptyStateView(
                         title = "No matching recipes",
-                        subtitle = "Try clearing your search or selecting a different match filter.",
+                        subtitle = "Try clearing your search or selecting a different filter.",
                     )
                 }
-                else -> items(visible, key = { it.recipe.id.value }) { match ->
-                    RecipeMatchCard(
-                        match = match,
-                        onClick = { onOpenRecipe(match.recipe.id) },
+                else -> items(visible, key = { it.group?.id?.value ?: "${it.bestMatch.recipe.scope.name}-${it.bestMatch.recipe.id.value}" }) { dish ->
+                    DishGroupCard(
+                        dish = dish,
+                        onClick = {
+                            val best = dish.bestMatch.recipe
+                            onOpenRecipe(best.id, best.scope == RecipeScope.GLOBAL)
+                        },
                     )
                 }
             }
@@ -509,10 +573,11 @@ fun RecipesScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RecipeMatchCard(
-    match: RecipeMatchResult,
+private fun DishGroupCard(
+    dish: GroupedDishMatch,
     onClick: () -> Unit,
 ) {
+    val match = dish.bestMatch
     val recipe = match.recipe
     val issueCount = match.issueCount
     val totalMinutes = listOfNotNull(recipe.prepMinutes, recipe.cookMinutes).takeIf { it.isNotEmpty() }?.sum()
@@ -539,13 +604,26 @@ private fun RecipeMatchCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = recipe.title,
+                    text = dish.dishTitle,
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
             }
+            if (dish.variants.size > 1 && recipe.title != dish.dishTitle) {
+                Text(
+                    text = "Best match: ${recipe.variantLabel?.ifBlank { null } ?: recipe.title}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ExpiryBadge(label = badgeLabel, status = badgeStatus)
+                if (dish.variants.size > 1) {
+                    ExpiryBadge(label = "${dish.variants.size} variants", status = FreshnessStatus.SAFE)
+                }
+                if (dish.isPrivate) {
+                    ExpiryBadge(label = "Private", status = FreshnessStatus.EAT_TODAY)
+                }
                 if (match.usesExpiringSoonCount > 0) {
                     ExpiryBadge(
                         label = "Uses ${match.usesExpiringSoonCount} expiring",

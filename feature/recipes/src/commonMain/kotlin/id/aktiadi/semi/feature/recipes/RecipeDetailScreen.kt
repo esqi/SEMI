@@ -97,7 +97,9 @@ import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.Recipe
+import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
+import id.aktiadi.semi.core.model.RecipeScope
 import id.aktiadi.semi.core.model.ServingNutritionEstimate
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
@@ -133,16 +135,19 @@ import kotlin.time.ExperimentalTime
 fun RecipeDetailScreen(
     recipeId: RecipeId,
     onBack: () -> Unit,
-    onEdit: (RecipeId) -> Unit,
+    onEdit: (RecipeId, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    isGlobal: Boolean = false,
+    onForkVariant: (RecipeId, RecipeGroupId?) -> Unit = { _, _ -> },
+    onOpenRecipe: (RecipeId, Boolean) -> Unit = { _, _ -> },
     viewModel: RecipeDetailViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showCookSheet by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(recipeId) {
-        viewModel.onIntent(RecipeDetailIntent.Load(recipeId))
+    LaunchedEffect(recipeId, isGlobal) {
+        viewModel.onIntent(RecipeDetailIntent.Load(recipeId, isGlobal = isGlobal))
     }
 
     LaunchedEffect(viewModel) {
@@ -154,6 +159,7 @@ fun RecipeDetailScreen(
                 }
                 is RecipeDetailEffect.Cooked -> showCookSheet = false
                 RecipeDetailEffect.LeftoverSaved -> Unit
+                is RecipeDetailEffect.PublishedGlobal -> onOpenRecipe(effect.recipeId, true)
             }
         }
     }
@@ -170,8 +176,12 @@ fun RecipeDetailScreen(
                     }
                 },
                 actions = {
-                    if (state.canEdit && state.recipe != null) {
-                        IconButton(onClick = { onEdit(recipeId) }, enabled = !state.isBusy) {
+                    val loaded = state.recipe
+                    if (state.canModifyRecipe && loaded != null) {
+                        IconButton(
+                            onClick = { onEdit(loaded.id, loaded.scope == RecipeScope.GLOBAL) },
+                            enabled = !state.isBusy,
+                        ) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit recipe")
                         }
                         IconButton(onClick = { showDeleteDialog = true }, enabled = !state.isBusy) {
@@ -227,6 +237,35 @@ fun RecipeDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(recipe.title, style = MaterialTheme.typography.titleLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ExpiryBadge(
+                                    label = if (recipe.scope == RecipeScope.GLOBAL) "Global" else "Private (Household)",
+                                    status = if (recipe.scope == RecipeScope.GLOBAL) FreshnessStatus.SAFE else FreshnessStatus.EAT_TODAY,
+                                )
+                                recipe.variantLabel?.takeIf { it.isNotBlank() }?.let { vl ->
+                                    ExpiryBadge(label = vl, status = FreshnessStatus.SAFE)
+                                }
+                            }
+                            if (state.groupVariants.size > 1) {
+                                Text("Variants", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    state.groupVariants.forEach { variant ->
+                                        FilterChip(
+                                            selected = variant.id == recipe.id,
+                                            onClick = {
+                                                viewModel.onIntent(RecipeDetailIntent.Load(variant.id, isGlobal = true))
+                                            },
+                                            label = { Text(variant.variantLabel?.ifBlank { null } ?: variant.title) },
+                                        )
+                                    }
+                                }
+                            }
                             val prep = recipe.prepMinutes
                             val cook = recipe.cookMinutes
                             if (prep != null || cook != null) {
@@ -293,6 +332,25 @@ fun RecipeDetailScreen(
                                     Text("Cook This")
                                 }
                             }
+                            if (state.canEdit) {
+                                if (recipe.scope == RecipeScope.GLOBAL) {
+                                    OutlinedButton(
+                                        onClick = { onForkVariant(recipe.id, recipe.groupId) },
+                                        enabled = !state.isBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Fork as Variant")
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { viewModel.onIntent(RecipeDetailIntent.PublishToGlobal()) },
+                                        enabled = !state.isBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Publish to Global")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -309,10 +367,20 @@ fun RecipeDetailScreen(
                 }
 
                 itemsIndexed(recipe.ingredients) { _, req ->
-                    val linked = state.ingredientsById[req.ingredientId]
+                    val linked = when {
+                        req.canonicalIngredientId != null ->
+                            state.ingredientsById.values.firstOrNull { it.canonicalIngredientId == req.canonicalIngredientId }
+                        req.ingredientId.value.isNotBlank() -> state.ingredientsById[req.ingredientId]
+                        else -> null
+                    }
+                    val matchKey = when {
+                        linked != null -> linked.id
+                        req.canonicalIngredientId != null -> IngredientId("canonical:${req.canonicalIngredientId!!.value}")
+                        else -> req.ingredientId
+                    }
                     val scaledQty = req.quantity * state.servingMultiplier
-                    val isIncompatible = match?.incompatibleIngredients?.contains(req.ingredientId) == true
-                    val isMissing = !req.isOptional && (match?.missingDeficits?.containsKey(req.ingredientId) == true || isIncompatible)
+                    val isIncompatible = match?.incompatibleIngredients?.contains(matchKey) == true
+                    val isMissing = !req.isOptional && (match?.missingDeficits?.containsKey(matchKey) == true || isIncompatible)
                     val availText = when {
                         linked == null -> "Not in fridge"
                         linked.trackingMode == TrackingMode.LEVEL -> "Staple: ${linked.stapleLevel?.name?.lowercase() ?: "unknown"}"
@@ -338,7 +406,13 @@ fun RecipeDetailScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                val title = linked?.name ?: req.ingredientName.ifBlank { "Ingredient" }
+                                val recipeName = req.ingredientName.ifBlank { "Ingredient" }
+                                val title = when {
+                                    linked != null && !linked.name.equals(recipeName, ignoreCase = true) && req.ingredientName.isNotBlank() ->
+                                        "${linked.name} ($recipeName)"
+                                    linked != null -> linked.name
+                                    else -> recipeName
+                                }
                                 Text(
                                     text = if (req.isOptional) "$title (optional)" else title,
                                     style = MaterialTheme.typography.bodyLarge,

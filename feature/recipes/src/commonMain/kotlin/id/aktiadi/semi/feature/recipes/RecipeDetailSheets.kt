@@ -143,7 +143,11 @@ internal fun CookConfirmationSheet(
 ) {
     var servings by rememberSaveable(recipe.id.value) { mutableStateOf(initialServings.coerceIn(1, RecipeValidation.MAX_SERVINGS)) }
     val optionalIngredients = remember(recipe.ingredients) {
-        recipe.ingredients.filter { it.isOptional }.distinctBy { it.ingredientId }
+        recipe.ingredients.filter { it.isOptional }.distinctBy { opt ->
+            opt.ingredientId.takeIf { it.value.isNotBlank() }
+                ?: opt.canonicalIngredientId?.let { IngredientId("canonical:${it.value}") }
+                ?: opt.ingredientId
+        }
     }
     var includedOptionalCsv by rememberSaveable(recipe.id.value) { mutableStateOf("") }
     val includedOptionalIds = remember(includedOptionalCsv) {
@@ -194,7 +198,15 @@ internal fun CookConfirmationSheet(
             if (optionalIngredients.isNotEmpty()) {
                 Text("Optional ingredients to deduct", style = MaterialTheme.typography.labelLarge)
                 optionalIngredients.forEach { opt ->
-                    val checked = opt.ingredientId in includedOptionalIds
+                    val optKey = opt.canonicalIngredientId?.let { IngredientId("canonical:${it.value}") }
+                        ?: opt.ingredientId
+                    val linked = when {
+                        opt.canonicalIngredientId != null ->
+                            ingredientsById.values.firstOrNull { it.canonicalIngredientId == opt.canonicalIngredientId }
+                        opt.ingredientId.value.isNotBlank() -> ingredientsById[opt.ingredientId]
+                        else -> null
+                    }
+                    val checked = optKey in includedOptionalIds
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -204,12 +216,12 @@ internal fun CookConfirmationSheet(
                             enabled = !isBusy,
                             onCheckedChange = { next ->
                                 val set = includedOptionalIds.map { it.value }.toMutableSet()
-                                if (next) set.add(opt.ingredientId.value) else set.remove(opt.ingredientId.value)
+                                if (next) set.add(optKey.value) else set.remove(optKey.value)
                                 includedOptionalCsv = set.joinToString("\n")
                             },
                         )
                         Text(
-                            text = ingredientsById[opt.ingredientId]?.name ?: opt.ingredientName.ifBlank { "Optional item" },
+                            text = linked?.name ?: opt.ingredientName.ifBlank { "Optional item" },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

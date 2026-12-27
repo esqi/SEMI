@@ -1,5 +1,6 @@
 package id.aktiadi.semi.core.domain
 
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
@@ -239,22 +240,28 @@ class ShoppingListPlannerUseCase {
         priceMode: PriceMode,
     ): List<ShoppingListItem> {
         val existingByIng = existingItems
-            .filter { it.ingredientId != null }
+            .filter { it.ingredientId?.value?.isNotBlank() == true }
             .associateBy { it.ingredientId!! }
+        val existingByCanonical = existingItems
+            .filter { it.canonicalIngredientId != null }
+            .associateBy { it.canonicalIngredientId!! }
 
         return estimates.map { est ->
-            val ing = ingredientsById[est.ingredientId]
-            val existing = existingByIng[est.ingredientId]
+            val ing = if (est.ingredientId.value.isNotBlank()) ingredientsById[est.ingredientId] else null
+            val existing = (if (est.ingredientId.value.isNotBlank()) existingByIng[est.ingredientId] else null)
+                ?: est.canonicalIngredientId?.let { existingByCanonical[it] }
+            val canonicalId = ing?.canonicalIngredientId ?: est.canonicalIngredientId ?: existing?.canonicalIngredientId
             val baseUnit = when {
                 ing != null && ing.trackingMode != TrackingMode.LEVEL -> ing.baseUnit
                 est.packSuggestion != null -> est.packSuggestion.packUnit.baseUnit
                 ing != null -> ing.baseUnit
                 else -> UnitType.GRAM
             }
+            val existingUnit = existing?.unit
             val existingCompatible = existing != null &&
-                (existing.unit == null || existing.unit!!.family == baseUnit.family)
+                (existingUnit == null || existingUnit.family == baseUnit.family)
             val mergedDeficit = if (existingCompatible) {
-                maxOf(existing?.deficitQty ?: 0.0, est.missingBaseQty)
+                maxOf(existing.deficitQty ?: 0.0, est.missingBaseQty)
             } else {
                 est.missingBaseQty
             }
@@ -281,10 +288,19 @@ class ShoppingListPlannerUseCase {
                 )
             } ?: est.estimatedCostMinor
 
+            val resolvedIngId = when {
+                est.ingredientId.value.isNotBlank() -> est.ingredientId
+                else -> existing?.ingredientId
+            }
+            val resolvedCategoryLabel = ing?.category?.displayLabel
+                ?: canonicalId?.let { CanonicalIngredientCatalog.findById(it)?.category?.displayLabel }
+                ?: existing?.category
+                ?: IngredientCategory.OTHER.displayLabel
+
             ShoppingListItem(
                 id = existing?.id ?: ShoppingItemId(""),
-                ingredientId = est.ingredientId,
-                canonicalIngredientId = ing?.canonicalIngredientId ?: existing?.canonicalIngredientId,
+                ingredientId = resolvedIngId,
+                canonicalIngredientId = canonicalId,
                 label = est.ingredientName,
                 deficitQty = mergedDeficit,
                 suggestedPackCount = pack?.packCount ?: est.packSuggestion?.packCount ?: 1,
@@ -295,7 +311,7 @@ class ShoppingListPlannerUseCase {
                 suggestedStoreName = est.suggestedStoreName ?: existing?.suggestedStoreName,
                 priority = existing?.priority ?: ShoppingPriority.MUST_HAVE,
                 checked = existing?.checked ?: false,
-                category = ing?.category?.displayLabel ?: existing?.category ?: IngredientCategory.OTHER.displayLabel,
+                category = resolvedCategoryLabel,
             )
         }
     }

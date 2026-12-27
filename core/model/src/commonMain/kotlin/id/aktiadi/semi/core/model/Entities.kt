@@ -164,6 +164,17 @@ data class RecipeIngredient(
     val unit: UnitType,
     val isOptional: Boolean = false,
     val ingredientName: String = "",
+    val canonicalIngredientId: CanonicalIngredientId? = null,
+    val form: IngredientForm? = null,
+)
+
+@Serializable
+data class RecipeGroup(
+    val id: RecipeGroupId,
+    val canonicalTitle: String,
+    val aliases: List<String> = emptyList(),
+    val searchTokens: List<String> = emptyList(),
+    val createdBy: UserId? = null,
 )
 
 @Serializable
@@ -176,6 +187,10 @@ data class Recipe(
     val steps: List<String> = emptyList(),
     val prepMinutes: Int? = null,
     val cookMinutes: Int? = null,
+    val scope: RecipeScope = RecipeScope.HOUSEHOLD,
+    val groupId: RecipeGroupId? = null,
+    val variantLabel: String? = null,
+    val createdBy: UserId? = null,
 )
 
 @Serializable

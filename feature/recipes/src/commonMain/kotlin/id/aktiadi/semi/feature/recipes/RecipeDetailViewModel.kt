@@ -97,12 +97,15 @@ import id.aktiadi.semi.core.model.PreparedMeal
 import id.aktiadi.semi.core.model.PreparedMealId
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.Recipe
+import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
+import id.aktiadi.semi.core.model.RecipeScope
 import id.aktiadi.semi.core.model.ServingNutritionEstimate
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
+import id.aktiadi.semi.core.model.UserId
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.model.truncateUtf8
 import id.aktiadi.semi.core.ui.components.EmptyStateView
@@ -130,12 +133,14 @@ import org.koin.compose.viewmodel.koinViewModel
 import kotlin.time.ExperimentalTime
 
 @Serializable
-data class RecipeDetailRoute(val recipeId: String)
+data class RecipeDetailRoute(val recipeId: String, val isGlobal: Boolean = false)
 
 data class RecipeDetailState(
     val activeHouseholdId: HouseholdId? = null,
+    val currentUserId: UserId? = null,
     val currencyCode: String = CurrencySpec.IDR.code,
     val recipe: Recipe? = null,
+    val groupVariants: List<Recipe> = emptyList(),
     val ingredientsById: Map<IngredientId, Ingredient> = emptyMap(),
     val storesById: Map<StoreId, Store> = emptyMap(),
     val previewServings: Int = 1,
@@ -150,6 +155,15 @@ data class RecipeDetailState(
     val errorMessage: String? = null,
     val today: LocalDate = todayLocalDate(),
 ) {
+    val canModifyRecipe: Boolean
+        get() {
+            val r = recipe ?: return false
+            return if (r.scope == RecipeScope.GLOBAL) {
+                currentUserId != null && r.createdBy == currentUserId
+            } else {
+                canEdit
+            }
+        }
     val servingMultiplier: Double
         get() {
             val base = recipe?.servings ?: 1
@@ -162,7 +176,7 @@ data class RecipeDetailState(
 }
 
 sealed interface RecipeDetailIntent {
-    data class Load(val recipeId: RecipeId) : RecipeDetailIntent
+    data class Load(val recipeId: RecipeId, val isGlobal: Boolean = false) : RecipeDetailIntent
     data class SetPreviewServings(val servings: Int) : RecipeDetailIntent
     data class CookRecipe(val servings: Int, val includedOptionalIds: Set<IngredientId>) : RecipeDetailIntent
     data class SaveLeftover(
@@ -174,6 +188,7 @@ sealed interface RecipeDetailIntent {
         val costPerServingMinor: Long,
         val nutritionPerServing: NutritionMetrics?,
     ) : RecipeDetailIntent
+    data class PublishToGlobal(val variantLabel: String? = null) : RecipeDetailIntent
     data object DismissCookResult : RecipeDetailIntent
     data object AddMissingToShopping : RecipeDetailIntent
     data object DeleteRecipe : RecipeDetailIntent
@@ -184,6 +199,7 @@ sealed interface RecipeDetailEffect {
     data object Deleted : RecipeDetailEffect
     data class Cooked(val result: CookRecipeResult) : RecipeDetailEffect
     data object LeftoverSaved : RecipeDetailEffect
+    data class PublishedGlobal(val recipeId: RecipeId) : RecipeDetailEffect
 }
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTime::class)
@@ -205,7 +221,7 @@ class RecipeDetailViewModel(
     RecipeDetailState(today = todayProvider()),
 ) {
 
-    private val recipeIdFlow = MutableStateFlow<RecipeId?>(null)
+    private val recipeTargetFlow = MutableStateFlow<Pair<RecipeId, Boolean>?>(null)
     private var lastLoadedRecipeId: RecipeId? = null
 
     init {
@@ -225,17 +241,33 @@ class RecipeDetailViewModel(
                     uid to active
                 }
 
-            combine(ctxFlow, recipeIdFlow) { (uid, active), rid ->
-                Triple(uid, active, rid)
-            }.flatMapLatest { (uid, active, rid) ->
-                if (uid == null || active == null || rid == null) {
-                    flowOf(LoadedDetail(isLoading = rid == null && uid != null))
+            combine(ctxFlow, recipeTargetFlow) { (uid, active), target ->
+                Triple(uid, active, target)
+            }.flatMapLatest { (uid, active, target) ->
+                if (uid == null || active == null || target == null) {
+                    flowOf(LoadedDetail(currentUserId = uid, isLoading = target == null && uid != null))
                 } else {
-                    val recipeFlow = recipeRepository.observeRecipe(active.id, rid)
-                        .catch { e ->
-                            if (e is CancellationException) throw e
-                            emit(null)
+                    val (rid, isGlobal) = target
+                    val recipeFlow = if (isGlobal) {
+                        recipeRepository.observeGlobalRecipe(rid)
+                    } else {
+                        recipeRepository.observeRecipe(active.id, rid)
+                    }.catch { e ->
+                        if (e is CancellationException) throw e
+                        emit(null)
+                    }
+                    val variantsFlow = recipeFlow.flatMapLatest { r ->
+                        val gid = r?.groupId
+                        if (r?.scope == RecipeScope.GLOBAL && gid != null) {
+                            recipeRepository.observeGroupVariants(gid)
+                                .catch { e ->
+                                    if (e is CancellationException) throw e
+                                    emit(emptyList())
+                                }
+                        } else {
+                            flowOf(emptyList())
                         }
+                    }
                     val ingredientsFlow = inventoryRepository.observeIngredients(active.id)
                         .catch { e ->
                             if (e is CancellationException) throw e
@@ -255,11 +287,14 @@ class RecipeDetailViewModel(
                             val role = members.firstOrNull { it.userId == uid }?.role
                             role == MemberRole.OWNER || role == MemberRole.MEMBER
                         }
-                    combine(recipeFlow, ingredientsFlow, storesFlow, canEditFlow) { recipe, ingredients, stores, canEdit ->
+                    val recipeAndVariants = combine(recipeFlow, variantsFlow) { r, v -> r to v }
+                    combine(recipeAndVariants, ingredientsFlow, storesFlow, canEditFlow) { (recipe, variants), ingredients, stores, canEdit ->
                         LoadedDetail(
                             householdId = active.id,
+                            currentUserId = uid,
                             currencyCode = active.currencyCode,
                             recipe = recipe,
+                            groupVariants = variants,
                             ingredientsById = ingredients.associateBy { it.id },
                             storesById = stores.associateBy { it.id },
                             canEdit = canEdit,
@@ -271,9 +306,13 @@ class RecipeDetailViewModel(
                 updateState { current ->
                     val recipe = loaded.recipe
                     val today = todayProvider()
+                    val recipeSwitched = recipe != null && recipe.id != lastLoadedRecipeId
+                    val householdSwitched = current.activeHouseholdId != null &&
+                        loaded.householdId != null &&
+                        current.activeHouseholdId != loaded.householdId
                     val nextServings = when {
                         recipe == null -> current.previewServings
-                        recipe.id != lastLoadedRecipeId -> {
+                        recipeSwitched -> {
                             lastLoadedRecipeId = recipe.id
                             recipe.servings.coerceIn(1, RecipeValidation.MAX_SERVINGS)
                         }
@@ -300,16 +339,21 @@ class RecipeDetailViewModel(
                     }
                     current.copy(
                         activeHouseholdId = loaded.householdId,
+                        currentUserId = loaded.currentUserId,
                         currencyCode = loaded.currencyCode,
                         recipe = recipe,
+                        groupVariants = loaded.groupVariants,
                         ingredientsById = loaded.ingredientsById,
                         storesById = loaded.storesById,
                         previewServings = nextServings,
                         matchResult = match,
                         deficitEstimates = deficits,
                         nutritionEstimate = nutrition,
+                        lastCookResult = if (recipeSwitched || householdSwitched) null else current.lastCookResult,
                         canEdit = loaded.canEdit,
                         isLoading = loaded.isLoading,
+                        message = if (recipeSwitched || householdSwitched) null else current.message,
+                        errorMessage = if (recipeSwitched || householdSwitched) null else current.errorMessage,
                         today = today,
                     )
                 }
@@ -319,8 +363,10 @@ class RecipeDetailViewModel(
 
     private data class LoadedDetail(
         val householdId: HouseholdId? = null,
+        val currentUserId: UserId? = null,
         val currencyCode: String = CurrencySpec.IDR.code,
         val recipe: Recipe? = null,
+        val groupVariants: List<Recipe> = emptyList(),
         val ingredientsById: Map<IngredientId, Ingredient> = emptyMap(),
         val storesById: Map<StoreId, Store> = emptyMap(),
         val canEdit: Boolean = false,
@@ -364,12 +410,46 @@ class RecipeDetailViewModel(
 
     override fun handleIntent(intent: RecipeDetailIntent) {
         when (intent) {
-            is RecipeDetailIntent.Load -> recipeIdFlow.value = intent.recipeId
+            is RecipeDetailIntent.Load -> recipeTargetFlow.value = intent.recipeId to intent.isGlobal
             is RecipeDetailIntent.CookRecipe -> cookRecipe(intent.servings, intent.includedOptionalIds)
             is RecipeDetailIntent.SaveLeftover -> saveLeftover(intent)
+            is RecipeDetailIntent.PublishToGlobal -> publishToGlobal(intent.variantLabel)
             RecipeDetailIntent.AddMissingToShopping -> addMissingToShopping()
             RecipeDetailIntent.DeleteRecipe -> deleteRecipe()
             else -> Unit
+        }
+    }
+
+    private fun publishToGlobal(variantLabel: String?) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val recipe = current.recipe ?: return
+        if (!current.canEdit || current.isBusy || recipe.scope == RecipeScope.GLOBAL) return
+        val mapping = current.ingredientsById.values
+            .filter { it.canonicalIngredientId != null }
+            .associate { it.id to (it.canonicalIngredientId!! to it.form) }
+        updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
+        viewModelScope.launch {
+            when (
+                val res = recipeRepository.publishHouseholdRecipeToGlobal(
+                    householdId = hid,
+                    recipeId = recipe.id,
+                    targetGroupId = null,
+                    newGroupTitle = recipe.title,
+                    variantLabel = variantLabel,
+                    canonicalMapping = mapping,
+                )
+            ) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("recipe_published_global")
+                    updateState { it.copy(isBusy = false, message = "Published to Global Recipes.") }
+                    emitEffect(RecipeDetailEffect.PublishedGlobal(res.data.id))
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "recipe_detail_publish_global")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
         }
     }
 
@@ -532,14 +612,19 @@ class RecipeDetailViewModel(
     private fun deleteRecipe() {
         val current = state.value
         val hid = current.activeHouseholdId ?: return
-        val rid = current.recipe?.id ?: return
-        if (!current.canEdit || current.isBusy) return
+        val recipe = current.recipe ?: return
+        if (!current.canModifyRecipe || current.isBusy) return
 
         updateState { it.copy(isBusy = true, errorMessage = null) }
         viewModelScope.launch {
-            when (val res = recipeRepository.deleteRecipe(hid, rid)) {
+            val res = if (recipe.scope == RecipeScope.GLOBAL) {
+                recipeRepository.deleteGlobalRecipe(recipe.id)
+            } else {
+                recipeRepository.deleteRecipe(hid, recipe.id)
+            }
+            when (res) {
                 is AppResult.Success -> {
-                    analyticsTracker.logEvent("recipe_deleted")
+                    analyticsTracker.logEvent("recipe_deleted", mapOf("scope" to recipe.scope.name))
                     updateState { it.copy(isBusy = false) }
                     emitEffect(RecipeDetailEffect.Deleted)
                 }

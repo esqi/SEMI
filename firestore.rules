@@ -103,8 +103,32 @@ rules_version = '2';
 //   - searchTokens: list<string> (required, <= 60; non-author updates append-only)
 //   - nutritionPer100Unit: map (optional, nutrition metrics: kcal, sugarGrams, sodiumMg, fatGrams, proteinGrams, carbsGrams)
 //   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
-//   - createdAt: timestamp (required, immutable)
-//   - updatedAt: timestamp (required)
+//   - createdAt: timestamp (required, == request.time on create, immutable)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//
+// Collection: recipeGroups/{groupId} (global dish family / variant grouping; no hard delete)
+//   - canonicalTitle: string (required, 1..160)
+//   - aliases: list<string> (required, <= 30, elem 1..160; non-author updates append-only)
+//   - searchTokens: list<string> (required, <= 60, elem 1..80; non-author updates append-only)
+//   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
+//   - createdAt: timestamp (required, == request.time on create, immutable)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//
+// Collection: globalRecipes/{recipeId} (global shared recipes grouped under recipeGroups; no hard delete, soft-delete via deletedAt)
+//   - groupId: string (required, 1..128, must exist after write in recipeGroups/{groupId})
+//   - variantLabel: string (optional, 1..80)
+//   - title: string (required, 1..160)
+//   - servings: number (required, > 0)
+//   - source: string (optional, 'USER' | 'AI')
+//   - instructions: string (optional, 0..10000)
+//   - steps: list (optional, <= 100)
+//   - ingredients: list (required, <= 100)
+//   - prepMinutes: int (optional, >= 0)
+//   - cookMinutes: int (optional, >= 0)
+//   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
+//   - createdAt: timestamp (required, == request.time on create, immutable)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//   - deletedAt: timestamp (optional)
 //
 // Subcollection: households/{householdId}/ingredients/{ingredientId}
 //   - name: string (required, 1..120)
@@ -821,6 +845,62 @@ service cloud.firestore {
         && isOptionalTimestamp(data, 'deletedAt');
     }
 
+    function isValidRecipeGroup(data) {
+      return hasRequiredFields(data, [
+          'canonicalTitle', 'aliases', 'searchTokens',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'canonicalTitle', 'aliases', 'searchTokens',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.canonicalTitle, 1, 160)
+        && isValidStringListSample(data.aliases, 30, 1, 160)
+        && isValidStringListSample(data.searchTokens, 60, 1, 80)
+        && isValidString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isAppendOnlyRecipeGroupAliases() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'aliases', 'searchTokens', 'updatedAt'
+        ])
+        && request.resource.data.aliases.hasAll(resource.data.aliases)
+        && request.resource.data.aliases.size() >= resource.data.aliases.size()
+        && request.resource.data.searchTokens.hasAll(resource.data.searchTokens)
+        && request.resource.data.searchTokens.size() >= resource.data.searchTokens.size();
+    }
+
+    function isValidGlobalRecipe(data) {
+      return hasRequiredFields(data, [
+          'groupId', 'title', 'servings', 'ingredients',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'groupId', 'variantLabel', 'title', 'servings', 'source',
+          'instructions', 'steps', 'ingredients', 'prepMinutes', 'cookMinutes',
+          'createdBy', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && isValidString(data.groupId, 1, 128)
+        && data.groupId.matches("^[^/]+$")
+        && data.groupId != "."
+        && data.groupId != ".."
+        && isOptionalString(data, 'variantLabel', 1, 80)
+        && isValidString(data.title, 1, 160)
+        && data.servings is number && data.servings > 0
+        && (!('source' in data) || data.source == null || data.source in ['USER', 'AI'])
+        && isOptionalString(data, 'instructions', 0, 10000)
+        && (!('steps' in data) || data.steps == null || isValidList(data.steps, 100))
+        && isValidList(data.ingredients, 100)
+        && isOptionalIntMin(data, 'prepMinutes', 0)
+        && isOptionalIntMin(data, 'cookMinutes', 0)
+        && isValidString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isOptionalTimestamp(data, 'deletedAt');
+    }
+
     function isValidPreparedMeal(data) {
       return hasRequiredFields(data, [
           'title', 'servingsInitial', 'servingsRemaining', 'zone', 'foodCategory',
@@ -1203,6 +1283,60 @@ service cloud.firestore {
         && (
           resource.data.createdBy == request.auth.uid
           || isAppendOnlyGlobalIngredientAliases()
+        );
+
+      allow delete: if false;
+    }
+
+    // ========================================================================
+    // Global Recipe Groups & Dish Family Variant Grouping (Authenticated read;
+    // append-only aliases/searchTokens for non-authors; no hard delete)
+    // ========================================================================
+
+    match /recipeGroups/{groupId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated()
+        && isValidRecipeGroup(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthenticated()
+        && isValidRecipeGroup(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdBy', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && (
+          resource.data.createdBy == request.auth.uid
+          || isAppendOnlyRecipeGroupAliases()
+        );
+
+      allow delete: if false;
+    }
+
+    // ========================================================================
+    // Global Shared Recipes (Authenticated read; author-only edit/soft-delete;
+    // must reference an existing or same-batch recipeGroup; no hard delete)
+    // ========================================================================
+
+    match /globalRecipes/{recipeId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated()
+        && isValidGlobalRecipe(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/recipeGroups/$(request.resource.data.groupId));
+
+      allow update: if isAuthenticated()
+        && resource.data.createdBy == request.auth.uid
+        && isValidGlobalRecipe(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdBy', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && (
+          request.resource.data.groupId == resource.data.groupId
+          || existsAfter(/databases/$(database)/documents/recipeGroups/$(request.resource.data.groupId))
         );
 
       allow delete: if false;

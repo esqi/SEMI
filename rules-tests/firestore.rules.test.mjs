@@ -794,3 +794,283 @@ test("globalIngredients enforce auth, schema, immutability, append-only non-auth
   await assertFails(deleteDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole")));
   await assertFails(deleteDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole")));
 });
+
+test("recipeGroups and globalRecipes enforce auth, existsAfter batching, append-only aliases, author soft-delete, server timestamps, and no hard delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const authorDb = testEnv.authenticatedContext("authorUser").firestore();
+  const otherDb = testEnv.authenticatedContext("otherUser").firestore();
+
+  const validGroup = {
+    canonicalTitle: "Nasi Goreng",
+    aliases: ["Indonesian Fried Rice"],
+    searchTokens: ["nasi", "goreng", "fried", "rice"],
+    createdBy: "authorUser",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const validRecipe = {
+    groupId: "nasi_goreng",
+    variantLabel: "Kampung",
+    title: "Nasi Goreng Kampung",
+    servings: 2,
+    source: "USER",
+    instructions: "Stir fry rice with garlic, chili, and kecap manis.",
+    steps: ["Blend paste", "Stir fry rice"],
+    ingredients: [{ name: "Cooked Rice", qty: 300, unit: "GRAM" }],
+    prepMinutes: 10,
+    cookMinutes: 15,
+    createdBy: "authorUser",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // Unauthenticated read/write denied on both collections
+  await assertFails(getDoc(doc(unauthDb, "recipeGroups/nasi_goreng")));
+  await assertFails(getDocs(collection(unauthDb, "recipeGroups")));
+  await assertFails(setDoc(doc(unauthDb, "recipeGroups/nasi_goreng"), validGroup));
+  await assertFails(getDoc(doc(unauthDb, "globalRecipes/r1")));
+  await assertFails(getDocs(collection(unauthDb, "globalRecipes")));
+  await assertFails(setDoc(doc(unauthDb, "globalRecipes/r1"), validRecipe));
+
+  // Client-spoofed future timestamps denied on create for both collections
+  await assertFails(
+    setDoc(doc(authorDb, "recipeGroups/future_group"), {
+      ...validGroup,
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "recipeGroups/future_group_c"), {
+      ...validGroup,
+      createdAt: futureTs(),
+    }),
+  );
+
+  // Creating globalRecipes pointing to a non-existent groupId is rejected
+  await assertFails(setDoc(doc(authorDb, "globalRecipes/orphan"), validRecipe));
+
+  // Atomic WriteBatch creating recipeGroups/{groupId} + first globalRecipes/{recipeId} succeeds (existsAfter)
+  const batch = writeBatch(authorDb);
+  batch.set(doc(authorDb, "recipeGroups/nasi_goreng"), validGroup);
+  batch.set(doc(authorDb, "globalRecipes/r1"), validRecipe);
+  await assertSucceeds(batch.commit());
+
+  // Authenticated read (get & list) succeeds for other users
+  await assertSucceeds(getDoc(doc(otherDb, "recipeGroups/nasi_goreng")));
+  await assertSucceeds(getDocs(collection(otherDb, "recipeGroups")));
+  await assertSucceeds(getDoc(doc(otherDb, "globalRecipes/r1")));
+  await assertSucceeds(getDocs(collection(otherDb, "globalRecipes")));
+
+  // Client-spoofed future updatedAt rejected on create for globalRecipes (even with existing group)
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/r_future"), {
+      ...validRecipe,
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/r_future_c"), {
+      ...validRecipe,
+      createdAt: futureTs(),
+    }),
+  );
+
+  // Schema / bounds checks on recipeGroups and globalRecipes
+  await assertFails(
+    setDoc(doc(authorDb, "recipeGroups/bad_aliases"), {
+      ...validGroup,
+      aliases: Array.from({ length: 31 }, (_, i) => `a_${i}`),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "recipeGroups/bad_tokens"), {
+      ...validGroup,
+      searchTokens: Array.from({ length: 61 }, (_, i) => `t_${i}`),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "recipeGroups/extra"), {
+      ...validGroup,
+      extraField: true,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/bad_servings"), {
+      ...validRecipe,
+      servings: 0,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/bad_source"), {
+      ...validRecipe,
+      source: "BLOG",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/bad_variant"), {
+      ...validRecipe,
+      variantLabel: "v".repeat(81),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/bad_steps"), {
+      ...validRecipe,
+      steps: Array.from({ length: 101 }, (_, i) => `step ${i}`),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/bad_ingredients"), {
+      ...validRecipe,
+      ingredients: Array.from({ length: 101 }, (_, i) => ({ name: `ing ${i}` })),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/bad_extra"), {
+      ...validRecipe,
+      extraField: "nope",
+    }),
+  );
+
+  // Another user can create a variant recipe pointing to the existing groupId
+  await assertSucceeds(
+    setDoc(doc(otherDb, "globalRecipes/r2"), {
+      ...validRecipe,
+      variantLabel: "Seafood",
+      title: "Nasi Goreng Seafood",
+      createdBy: "otherUser",
+    }),
+  );
+
+  // Spoofed createdBy denied on both collections
+  await assertFails(
+    setDoc(doc(otherDb, "recipeGroups/spoofed"), validGroup),
+  );
+  await assertFails(
+    setDoc(doc(otherDb, "globalRecipes/r_spoofed"), validRecipe),
+  );
+
+  // Non-author append-only alias + searchTokens update on recipeGroups allowed
+  await assertSucceeds(
+    updateDoc(doc(otherDb, "recipeGroups/nasi_goreng"), {
+      aliases: ["Indonesian Fried Rice", "ナシゴレン"],
+      searchTokens: ["nasi", "goreng", "fried", "rice", "ナシゴレン"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author removing an alias, shrinking searchTokens, or editing canonicalTitle denied
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/nasi_goreng"), {
+      aliases: ["Indonesian Fried Rice"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/nasi_goreng"), {
+      searchTokens: ["nasi", "goreng", "fried", "rice"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/nasi_goreng"), {
+      canonicalTitle: "Hijacked Dish",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Client-spoofed future updatedAt rejected on update for both collections (author and non-author)
+  await assertFails(
+    updateDoc(doc(authorDb, "recipeGroups/nasi_goreng"), {
+      canonicalTitle: "Nasi Goreng Classic",
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/nasi_goreng"), {
+      aliases: ["Indonesian Fried Rice", "ナシゴレン", "Nasi Goreng Jawa"],
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalRecipes/r1"), {
+      title: "Pinned Recipe",
+      updatedAt: futureTs(),
+    }),
+  );
+
+  // Author can update canonicalTitle on recipeGroups, cannot mutate createdBy/createdAt
+  await assertSucceeds(
+    updateDoc(doc(authorDb, "recipeGroups/nasi_goreng"), {
+      canonicalTitle: "Nasi Goreng (Indonesian Fried Rice)",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "recipeGroups/nasi_goreng"), {
+      createdBy: "otherUser",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "recipeGroups/nasi_goreng"), {
+      createdAt: futureTs(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Author edit + regroup to missing group rejected + soft-delete (deletedAt) on globalRecipes allowed
+  await assertSucceeds(
+    updateDoc(doc(authorDb, "globalRecipes/r1"), {
+      title: "Nasi Goreng Kampung (Spicy)",
+      prepMinutes: 12,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalRecipes/r1"), {
+      groupId: "missing_group",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalRecipes/r1"), {
+      createdBy: "otherUser",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalRecipes/r1"), {
+      createdAt: futureTs(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author edit and soft-delete on globalRecipes denied
+  await assertFails(
+    updateDoc(doc(otherDb, "globalRecipes/r1"), {
+      title: "Hijacked Recipe",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "globalRecipes/r1"), {
+      deletedAt: nowTs(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Author soft-delete succeeds
+  await assertSucceeds(
+    updateDoc(doc(authorDb, "globalRecipes/r1"), {
+      deletedAt: nowTs(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Hard delete denied for both author and non-author on both collections
+  await assertFails(deleteDoc(doc(authorDb, "recipeGroups/nasi_goreng")));
+  await assertFails(deleteDoc(doc(otherDb, "recipeGroups/nasi_goreng")));
+  await assertFails(deleteDoc(doc(authorDb, "globalRecipes/r1")));
+  await assertFails(deleteDoc(doc(otherDb, "globalRecipes/r1")));
+});

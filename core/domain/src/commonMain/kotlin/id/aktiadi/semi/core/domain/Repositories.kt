@@ -20,6 +20,8 @@ import id.aktiadi.semi.core.model.PriceHistoryEntry
 import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.Recipe
+import id.aktiadi.semi.core.model.RecipeGroup
+import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.ShoppingItemId
 import id.aktiadi.semi.core.model.ShoppingListConfig
@@ -327,6 +329,27 @@ interface RecipeRepository {
     fun observeRecipe(householdId: HouseholdId, recipeId: RecipeId): Flow<Recipe?>
     suspend fun upsertRecipe(householdId: HouseholdId, recipe: Recipe): AppResult<Recipe>
     suspend fun deleteRecipe(householdId: HouseholdId, recipeId: RecipeId): AppResult<Unit>
+
+    fun observeGlobalRecipes(): Flow<List<Recipe>> = flowOf(emptyList())
+    fun observeRecipeGroups(): Flow<List<RecipeGroup>> = flowOf(emptyList())
+    fun observeGlobalRecipe(recipeId: RecipeId): Flow<Recipe?> = flowOf(null)
+    fun observeGroupVariants(groupId: RecipeGroupId): Flow<List<Recipe>> = flowOf(emptyList())
+    suspend fun upsertGlobalRecipe(
+        recipe: Recipe,
+        targetGroupId: RecipeGroupId?,
+        newGroupTitle: String?,
+        newGroupAliases: List<String> = emptyList(),
+    ): AppResult<Recipe> = AppResult.Failure(AppError.Unknown("Global recipes not configured"))
+    suspend fun deleteGlobalRecipe(recipeId: RecipeId): AppResult<Unit> = AppResult.Success(Unit)
+    suspend fun publishHouseholdRecipeToGlobal(
+        householdId: HouseholdId,
+        recipeId: RecipeId,
+        targetGroupId: RecipeGroupId?,
+        newGroupTitle: String?,
+        variantLabel: String?,
+        canonicalMapping: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>> = emptyMap(),
+    ): AppResult<Recipe> = AppResult.Failure(AppError.Unknown("Global recipes not configured"))
+    suspend fun appendGroupAlias(groupId: RecipeGroupId, alias: String): AppResult<Unit> = AppResult.Success(Unit)
 }
 
 object NoOpRecipeRepository : RecipeRepository {
