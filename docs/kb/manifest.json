@@ -712,6 +712,18 @@
       "files": [
         "androidApp/proguard-rules.pro"
       ]
+    },
+    {
+      "id": "KB-019",
+      "category": "android",
+      "symptom": "Android Glance Quick-Subtract widget displays 'Can't show content' (glance_error_layout_text_v2) with no Crashlytics report.",
+      "rootCause": "Raw signed 64-bit FNV-1a itemIds hit Glance 1.2.0's reserved range (<= -4611686018427387904L, ~25% per item) and throw IllegalArgumentException caught by AppWidgetSession.onCompositionError without reporting to Crashlytics.",
+      "fix": "Mask itemIds to non-negative 63-bit values (hash and Long.MAX_VALUE) in WidgetStockSelector.stableWidgetItemId, collect WidgetStockActions.observeSnapshot() reactively inside provideContent, use fillMaxWidth().defaultWeight() on LazyColumn, and forward onCompositionError to ErrorReporter.",
+      "files": [
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/WidgetModels.kt",
+        "androidApp/src/main/kotlin/id/aktiadi/semi/widget/QuickSubtractWidget.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/WidgetStockBridge.kt"
+      ]
     }
   ]
 }
