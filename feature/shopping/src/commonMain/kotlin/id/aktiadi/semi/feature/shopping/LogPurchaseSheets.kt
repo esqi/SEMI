@@ -84,6 +84,8 @@ import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
 import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
@@ -154,6 +156,7 @@ internal fun AddPurchaseItemSheet(
     editingLine: LogPurchaseLineInput? = null,
     initialBarcodeBytes: ByteArray? = null,
     initialExpiryBytes: ByteArray? = null,
+    canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
 ) {
     val isEditing = editingLine != null
     val spec = CurrencySpec.fromCode(currencyCode)
@@ -308,6 +311,7 @@ internal fun AddPurchaseItemSheet(
                     onValuesChange = { newIngForm = it },
                     enabled = !isBusy,
                     moreDetailsInitiallyExpanded = false,
+                    canonicalCatalog = canonicalCatalog,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
@@ -337,6 +341,8 @@ internal fun AddPurchaseItemSheet(
                                     fatText = newIngForm.fatText,
                                     proteinText = newIngForm.proteinText,
                                     carbsText = newIngForm.carbsText,
+                                    form = newIngForm.form,
+                                    canonicalIngredientId = newIngForm.canonicalIngredientId,
                                 ),
                             )
                         },

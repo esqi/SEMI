@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-26",
+  "updatedAt": "2026-12-27",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
@@ -374,9 +374,14 @@
       "notes": "6-char code, deepLinkUrl, role (MEMBER|VIEWER), expiresAt (7d)."
     },
     {
+      "path": "globalIngredients/{canonicalId}",
+      "scope": "auth-read-append-aliases",
+      "notes": "Shared EN/ID/JP canonical ingredient catalog (baseConcept + 12-value IngredientForm immutable; author update; non-author append-only aliases/searchTokens; delete forbidden). Overlaid on bundled offline CanonicalIngredientCatalog."
+    },
+    {
       "path": "households/{householdId}/ingredients/{ingredientId}",
       "scope": "member-rw",
-      "notes": "Canonical item with denormalized summaries, usualPackQty/Unit, optional nutritionPer100Unit, needsReconciliation."
+      "notes": "Canonical-linked item with denormalized summaries, optional canonicalIngredientId/form/category, usualPackQty/Unit, optional nutritionPer100Unit, needsReconciliation."
     },
     {
       "path": "households/{householdId}/stockBatches/{batchId}",
@@ -673,6 +678,18 @@
       "fix": "Decode nested Firestore arrays/maps using @Serializable DTOs with explicit typed fields (e.g. FirestorePurchaseLineItem) instead of Map<String, Any?>.",
       "files": [
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt"
+      ]
+    },
+    {
+      "id": "KB-017",
+      "category": "firebase",
+      "symptom": "Global catalog queries waste reads, concurrent alias appends lose data, spoofed future updatedAt pins docs, non-ASCII custom ingredients collide on 'item__*', or Java regex escapes fail on iOS.",
+      "rootCause": "Missing query limit, unlocked initial fetch race, non-transactional alias merges, timestamp type-only checks in rules, ASCII-only fallback slug, and \\p{IsHan} regex escapes on Kotlin/Native.",
+      "fix": "Bound global queries with .limit(...), wrap initial fetch in a single-flight Mutex, use runTransaction for concurrent append-only writes, enforce == request.time in firestore.rules, commit local household writes before global catalog mutations, use explicit Unicode char ranges, and hash non-ASCII slugs deterministically (FNV-1a hex).",
+      "files": [
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/CanonicalIngredientCatalog.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreCanonicalIngredientRepository.kt",
+        "firestore.rules"
       ]
     }
   ]

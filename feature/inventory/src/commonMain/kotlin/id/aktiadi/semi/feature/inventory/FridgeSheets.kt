@@ -78,6 +78,8 @@ import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.ExpiryState
 import id.aktiadi.semi.core.model.FreshnessStatus
@@ -127,6 +129,7 @@ import org.koin.dsl.module
 internal fun AddIngredientSheet(
     isBusy: Boolean,
     errorMessage: String?,
+    canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     onDismiss: () -> Unit,
     onSubmit: (FridgeIntent.CreateIngredient) -> Unit,
 ) {
@@ -175,6 +178,7 @@ internal fun AddIngredientSheet(
                 enabled = !isBusy,
                 moreDetailsInitiallyExpanded = false,
                 onBaseUnitSelected = { initialUnit = it },
+                canonicalCatalog = canonicalCatalog,
             )
 
             if (form.trackingMode == TrackingMode.EXACT) {
@@ -301,6 +305,8 @@ internal fun AddIngredientSheet(
                             proteinText = form.proteinText,
                             carbsText = form.carbsText,
                             category = form.category,
+                            form = form.form,
+                            canonicalIngredientId = form.canonicalIngredientId,
                         ),
                     )
                 },

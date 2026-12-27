@@ -36,6 +36,10 @@ Pick whichever way is easiest for you:
 | **Trip Budget Meter** | Set how much money you want to spend on a grocery run and mark items **Must-Have** vs. **Nice-to-Have** to stay on budget. | Shipped (Phase 1) |
 | **Leftovers & Next-Day Menu Ideas** | After cooking, save any unfinished food to the fridge or freezer—the next day it pops up at the top of **Home** & **Recipes** with safe fridge storage guidelines (seafood 1–2 days, rice/egg/santan 2–3 days, meat/general dishes 3–4 days, freezer 2–3 months) and quick **Mark Eaten / Discard** buttons. | Shipped (Phase 1) |
 | **Nutrition & GGL Estimate (Simple)** | Optionally record calories, sugar, and salt/sodium per ingredient; SEMI estimates nutrition per serving with a simple **Green / Yellow / Red** badge based on Kemenkes GGL & WHO daily limits. | Shipped (Phase 1) |
+| **Ingredient Categories & Unified Form** | Categorize ingredients across 12 types (Vegetables, Fruits, Meat, Seafood, etc.) with one-tap expiry suggestions and one shared New-Ingredient form across Fridge & Log Purchase. | Shipped (`#7`, `#8`) |
+| **Global Canonical Ingredients** | Shared EN/ID/JP ingredient identity (`Garlic` = `Bawang putih` = `にんにく`) with 12-form distinction (`fresh` vs `powder` vs `fried`), offline starter catalog, and one-tap Auto-Link in Fridge. | In PR (`SEMI-20`) |
+| **Global Recipes & Dish Variants** | Share recipes globally across languages, group variants under one Dish card showing your best-matching version, plus an optional Private (Household only) toggle. | Planned Next (`SEMI-21`) |
+| **Quick-Subtract Home Screen Widgets** | One-tap `-` / `Full → Low → Out` Home Screen widgets for Android (Glance) and iOS (App Intents / WidgetKit; App Groups requires paid Apple Developer Program). | Backlog (`SEMI-22`) |
 
 ### Later Ideas (Phases 2–4)
 

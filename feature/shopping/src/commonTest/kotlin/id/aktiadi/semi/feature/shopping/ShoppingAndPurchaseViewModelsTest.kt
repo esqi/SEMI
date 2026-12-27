@@ -3,7 +3,9 @@ package id.aktiadi.semi.feature.shopping
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.CreateIngredientInput
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.CreateStoreInput
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
@@ -192,6 +194,8 @@ class ShoppingAndPurchaseViewModelsTest {
                 trackingMode = input.trackingMode,
                 baseUnit = input.baseUnit,
                 category = input.category,
+                canonicalIngredientId = input.canonicalIngredientId,
+                form = input.form,
                 lowStockThreshold = input.lowStockThreshold,
                 usualPackQty = input.usualPackQty,
                 usualPackUnit = input.usualPackUnit,
@@ -1054,6 +1058,7 @@ class ShoppingAndPurchaseViewModelsTest {
                     single<InventoryRepository> { FakeInventoryRepo() }
                     single<PurchaseRepository> { FakePurchaseRepo() }
                     single<ShoppingListRepository> { FakeShoppingListRepo() }
+                    single<CanonicalIngredientRepository> { NoOpCanonicalIngredientRepository }
                     factory { ShoppingListPlannerUseCase() }
                     single<PhotoStorage> { FakePhotoStorage() }
                     single<AnalyticsTracker> { FakeAnalytics() }
@@ -1069,5 +1074,52 @@ class ShoppingAndPurchaseViewModelsTest {
         } finally {
             koinApp.close()
         }
+    }
+
+    @Test
+    fun logPurchaseMatchesCheckedShoppingItemByCanonicalId() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo()
+        val inventory = FakeInventoryRepo()
+        val purchases = FakePurchaseRepo()
+        val shopping = FakeShoppingListRepo()
+        val garlicCid = id.aktiadi.semi.core.model.CanonicalIngredientId("garlic__fresh_whole")
+        inventory.ingredientsFlow.value = listOf(
+            Ingredient(
+                id = IngredientId("ing-bw"),
+                name = "Bawang putih",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                canonicalIngredientId = garlicCid,
+                form = id.aktiadi.semi.core.model.IngredientForm.FRESH_WHOLE,
+            ),
+        )
+        shopping.itemsFlow.value = listOf(
+            ShoppingListItem(
+                id = ShoppingItemId("si-1"),
+                ingredientId = null,
+                canonicalIngredientId = garlicCid,
+                label = "Garlic",
+                suggestedPackCount = 1,
+                suggestedPackQty = 200.0,
+                unit = UnitType.GRAM,
+                checked = true,
+            ),
+        )
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = households,
+            inventoryRepository = inventory,
+            purchaseRepository = purchases,
+            photoStorage = FakePhotoStorage(),
+            shoppingListRepository = shopping,
+        )
+        advanceUntilIdle()
+        vm.onIntent(LogPurchaseIntent.LoadFromShoppingTrip)
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.draftLines.size)
+        assertEquals(IngredientId("ing-bw"), vm.state.value.draftLines.first().ingredientId)
+        assertEquals("Bawang putih", vm.state.value.draftLines.first().ingredientName)
     }
 }

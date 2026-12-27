@@ -50,3 +50,11 @@ value class ShoppingItemId(val value: String)
 @Serializable
 @JvmInline
 value class PriceHistoryId(val value: String)
+
+@Serializable
+@JvmInline
+value class CanonicalIngredientId(val value: String)
+
+@Serializable
+@JvmInline
+value class RecipeGroupId(val value: String)

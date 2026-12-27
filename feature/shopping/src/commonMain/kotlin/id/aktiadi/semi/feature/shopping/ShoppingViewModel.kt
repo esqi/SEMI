@@ -612,6 +612,7 @@ val shoppingModule = module {
             analyticsTracker = get(),
             errorReporter = get(),
             shoppingListRepository = get(),
+            canonicalIngredientRepository = get(),
         )
     }
     viewModel {

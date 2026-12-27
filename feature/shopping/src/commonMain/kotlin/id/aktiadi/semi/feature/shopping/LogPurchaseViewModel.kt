@@ -65,6 +65,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
+import id.aktiadi.semi.core.domain.CreateCanonicalIngredientInput
 import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.CreateStoreInput
 import id.aktiadi.semi.core.domain.ErrorReporter
@@ -74,6 +76,7 @@ import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.LogPurchaseInput
 import id.aktiadi.semi.core.domain.LogPurchaseLineInput
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpShoppingListRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
@@ -83,10 +86,14 @@ import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.ShoppingListPlannerUseCase
 import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -175,6 +182,7 @@ data class LogPurchaseState(
     val canEdit: Boolean = false,
     val stores: List<Store> = emptyList(),
     val ingredients: List<Ingredient> = emptyList(),
+    val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     val selectedStore: Store? = null,
     val customStoreName: String = "",
     val purchaseDateText: String = todayLocalDate().toString(),
@@ -223,6 +231,8 @@ sealed interface LogPurchaseIntent {
         val fatText: String = "",
         val proteinText: String = "",
         val carbsText: String = "",
+        val form: IngredientForm = IngredientForm.OTHER,
+        val canonicalIngredientId: CanonicalIngredientId? = null,
     ) : LogPurchaseIntent
     data class AddLineItem(
         val line: LogPurchaseLineInput,
@@ -265,6 +275,7 @@ class LogPurchaseViewModel(
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val shoppingListRepository: ShoppingListRepository = NoOpShoppingListRepository,
+    private val canonicalIngredientRepository: CanonicalIngredientRepository = NoOpCanonicalIngredientRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<LogPurchaseState, LogPurchaseIntent, LogPurchaseEffect>(
     LogPurchaseState(purchaseDateText = todayProvider().toString()),
@@ -276,6 +287,16 @@ class LogPurchaseViewModel(
     private var loadingEditKey: Pair<HouseholdId, PurchaseId>? = null
 
     init {
+        viewModelScope.launch {
+            canonicalIngredientRepository.observeCatalog()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS)
+                }
+                .collect { catalog ->
+                    updateState { it.copy(canonicalCatalog = catalog) }
+                }
+        }
         viewModelScope.launch {
             val contextFlow = sessionManager.currentUserId
                 .flatMapLatest { uid ->
@@ -588,13 +609,17 @@ class LogPurchaseViewModel(
             if (checked.isEmpty()) return@launch
 
             val ingById = ingList.associateBy { it.id }
+            val ingByCanonical = ingList.mapNotNull { ing ->
+                ing.canonicalIngredientId?.let { cid -> cid to ing }
+            }.toMap()
             val storeById = storeList.associateBy { it.id }
             val resolved = ShoppingListPlannerUseCase().resolveItems(checked, ingById, storeById, config.priceMode)
 
             val lines = resolved.mapNotNull { entry ->
                 val item = entry.item
-                val ingId = item.ingredientId ?: return@mapNotNull null
-                val ing = ingById[ingId]
+                val ing = item.ingredientId?.let { ingById[it] }
+                    ?: item.canonicalIngredientId?.let { ingByCanonical[it] }
+                val ingId = ing?.id ?: item.ingredientId ?: return@mapNotNull null
                 val unit = item.unit ?: ing?.baseUnit ?: return@mapNotNull null
                 LogPurchaseLineInput(
                     ingredientId = ingId,
@@ -748,6 +773,36 @@ class LogPurchaseViewModel(
         }
         updateState { it.copy(isBusy = true, errorMessage = null) }
         viewModelScope.launch {
+            var resolvedCanonicalId = intent.canonicalIngredientId
+            var resolvedForm = intent.form
+            if (resolvedCanonicalId == null && intent.name.isNotBlank()) {
+                val autoMatch = CanonicalIngredientCatalog.findBestAutoLink(
+                    name = intent.name,
+                    category = intent.category,
+                    form = resolvedForm,
+                    overlay = current.canonicalCatalog,
+                )
+                if (autoMatch != null) {
+                    resolvedCanonicalId = autoMatch.id
+                    if (resolvedForm == IngredientForm.OTHER) {
+                        resolvedForm = autoMatch.form
+                    }
+                }
+            }
+
+            resolvedCanonicalId?.let { cid ->
+                val conflict = current.ingredients.firstOrNull { it.canonicalIngredientId == cid }
+                if (conflict != null) {
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = "Already linked to \"${conflict.name}\" in your fridge.",
+                        )
+                    }
+                    return@launch
+                }
+            }
+
             val input = CreateIngredientInput(
                 name = intent.name.trim(),
                 defaultZone = intent.defaultZone,
@@ -759,14 +814,43 @@ class LogPurchaseViewModel(
                 usualPackUnit = packUnit,
                 nutritionPer100Unit = nutrition,
                 category = intent.category,
+                canonicalIngredientId = resolvedCanonicalId,
+                form = resolvedForm,
             )
             when (val res = inventoryRepository.createIngredient(hid, input)) {
                 is AppResult.Success -> {
+                    val createdName = intent.name.trim()
+                    if (createdName.isNotEmpty()) {
+                        if (resolvedCanonicalId != null) {
+                            canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
+                        } else {
+                            val canonicalRes = canonicalIngredientRepository.createOrReuse(
+                                CreateCanonicalIngredientInput(
+                                    canonicalName = createdName,
+                                    baseConcept = CanonicalIngredientCatalog.slugifyConcept(createdName),
+                                    form = resolvedForm,
+                                    category = intent.category,
+                                    defaultZone = intent.defaultZone,
+                                    baseUnit = baseUnit,
+                                    nutritionPer100Unit = nutrition,
+                                ),
+                            )
+                            if (canonicalRes is AppResult.Success) {
+                                resolvedCanonicalId = canonicalRes.data.id
+                                inventoryRepository.bulkLinkCanonicalIngredients(
+                                    hid,
+                                    mapOf(res.data.id to (canonicalRes.data.id to canonicalRes.data.form)),
+                                )
+                            }
+                        }
+                    }
                     analyticsTracker.logEvent(
                         "ingredient_created",
                         mapOf(
                             "source" to "purchase_logger",
                             "category" to intent.category.name,
+                            "form" to resolvedForm.name,
+                            "canonical_linked" to (resolvedCanonicalId != null),
                             "mode" to intent.trackingMode.name,
                             "zone" to intent.defaultZone.name,
                         ),

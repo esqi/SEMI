@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -15,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,10 +25,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientShelfLifeGuidelines
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.TrackingMode
@@ -37,6 +44,9 @@ import kotlinx.datetime.LocalDate
 data class IngredientFormValues(
     val name: String = "",
     val category: IngredientCategory = IngredientCategory.OTHER,
+    val form: IngredientForm = IngredientForm.OTHER,
+    val canonicalIngredientId: CanonicalIngredientId? = null,
+    val canonicalLabel: String? = null,
     val defaultZone: StorageZone = StorageZone.FRIDGE,
     val trackingMode: TrackingMode = TrackingMode.EXACT,
     val baseUnit: UnitType = UnitType.GRAM,
@@ -50,20 +60,65 @@ data class IngredientFormValues(
     val proteinText: String = "",
     val carbsText: String = "",
     val userPickedCategory: Boolean = false,
+    val userPickedForm: Boolean = false,
     val userPickedZone: Boolean = false,
     val userPickedMode: Boolean = false,
     val userPickedUnit: Boolean = false,
     val userPickedPackUnit: Boolean = false,
 ) {
     fun withName(newName: String): IngredientFormValues {
-        if (userPickedCategory) return copy(name = newName)
-        val suggested = IngredientShelfLifeGuidelines.suggestCategoryFromName(newName)
-            ?: return copy(name = newName)
-        return applyCategoryDefaults(category = suggested, markUserPicked = false).copy(name = newName)
+        val nameChangedFromLinked = canonicalIngredientId != null &&
+            CanonicalIngredientCatalog.normalizeText(newName) != CanonicalIngredientCatalog.normalizeText(name)
+        var next = copy(
+            name = newName,
+            canonicalIngredientId = if (newName.isBlank() || nameChangedFromLinked) null else canonicalIngredientId,
+            canonicalLabel = if (newName.isBlank() || nameChangedFromLinked) null else canonicalLabel,
+        )
+        if (!userPickedForm) {
+            val detectedForm = CanonicalIngredientCatalog.detectFormFromName(newName)
+            next = next.copy(form = detectedForm ?: IngredientForm.OTHER)
+        }
+        if (!userPickedCategory) {
+            val suggested = IngredientShelfLifeGuidelines.suggestCategoryFromName(newName)
+            if (suggested != null) {
+                next = next.applyCategoryDefaults(category = suggested, markUserPicked = false).copy(name = newName)
+            }
+        }
+        return next
     }
 
     fun withCategory(newCategory: IngredientCategory): IngredientFormValues =
         applyCategoryDefaults(category = newCategory, markUserPicked = true)
+
+    fun withForm(newForm: IngredientForm): IngredientFormValues {
+        val keepCanonical = canonicalIngredientId != null && form == newForm
+        return copy(
+            form = newForm,
+            userPickedForm = true,
+            canonicalIngredientId = if (keepCanonical) canonicalIngredientId else null,
+            canonicalLabel = if (keepCanonical) canonicalLabel else null,
+        )
+    }
+
+    fun withCanonical(canonical: CanonicalIngredient): IngredientFormValues {
+        val nextName = name.ifBlank { canonical.canonicalName }
+        val nextBaseUnit = if (userPickedUnit) baseUnit else canonical.baseUnit
+        val nextPackUnit = if (userPickedPackUnit || userPickedUnit) usualPackUnit else canonical.baseUnit
+        return copy(
+            name = nextName,
+            canonicalIngredientId = canonical.id,
+            canonicalLabel = "${canonical.canonicalName} (${canonical.form.displayLabel})",
+            form = canonical.form,
+            userPickedForm = true,
+            category = if (userPickedCategory) category else canonical.category,
+            defaultZone = if (userPickedZone) defaultZone else canonical.defaultZone,
+            baseUnit = nextBaseUnit,
+            usualPackUnit = nextPackUnit,
+        )
+    }
+
+    fun clearCanonical(): IngredientFormValues =
+        copy(canonicalIngredientId = null, canonicalLabel = null)
 
     fun withZone(newZone: StorageZone): IngredientFormValues =
         copy(defaultZone = newZone, userPickedZone = true)
@@ -92,6 +147,104 @@ data class IngredientFormValues(
             usualPackUnit = nextPackUnit,
             userPickedCategory = markUserPicked || userPickedCategory,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun IngredientFormPicker(
+    selected: IngredientForm,
+    onSelect: (IngredientForm) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Form", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IngredientForm.entries.forEach { form ->
+                FilterChip(
+                    selected = selected == form,
+                    onClick = { onSelect(form) },
+                    label = { Text(form.displayLabel) },
+                    enabled = enabled,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CanonicalMatchSuggestions(
+    query: String,
+    selectedForm: IngredientForm,
+    linkedLabel: String?,
+    catalog: List<CanonicalIngredient>,
+    enabled: Boolean,
+    onLink: (CanonicalIngredient) -> Unit,
+    onUnlink: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (linkedLabel != null) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Global: $linkedLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onUnlink, enabled = enabled) {
+                    Text("Unlink")
+                }
+            }
+        }
+        return
+    }
+
+    val matches = remember(query, selectedForm, catalog) {
+        CanonicalIngredientCatalog.findMatches(
+            query = query,
+            preferredForm = selectedForm.takeIf { it != IngredientForm.OTHER },
+            overlay = catalog,
+            catalogAlreadyMerged = true,
+            limit = 3,
+        )
+    }
+    if (matches.isEmpty()) return
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "Global catalog matches",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            matches.forEach { match ->
+                val item = match.canonical
+                val label = if (match.formMatches) {
+                    "Link: ${item.canonicalName} (${item.form.displayLabel})"
+                } else {
+                    "Switch form: ${item.canonicalName} (${item.form.displayLabel})"
+                }
+                AssistChip(
+                    onClick = { onLink(item) },
+                    enabled = enabled,
+                    label = { Text(label) },
+                )
+            }
+        }
     }
 }
 
@@ -148,6 +301,7 @@ fun IngredientFormFields(
     enabled: Boolean,
     moreDetailsInitiallyExpanded: Boolean = false,
     onBaseUnitSelected: ((UnitType) -> Unit)? = null,
+    canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     modifier: Modifier = Modifier,
 ) {
     var showMoreDetails by rememberSaveable { mutableStateOf(moreDetailsInitiallyExpanded) }
@@ -164,15 +318,37 @@ fun IngredientFormFields(
         OutlinedTextField(
             value = values.name,
             onValueChange = { onValuesChange(values.withName(it)) },
-            label = { Text("Ingredient name (e.g. Milk, Salt)") },
+            label = { Text("Ingredient name (e.g. Milk, Bawang putih)") },
             singleLine = true,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
         )
 
+        CanonicalMatchSuggestions(
+            query = values.name,
+            selectedForm = values.form,
+            linkedLabel = values.canonicalLabel,
+            catalog = canonicalCatalog,
+            enabled = enabled,
+            onLink = { canonical ->
+                val next = values.withCanonical(canonical)
+                onValuesChange(next)
+                if (next.baseUnit != values.baseUnit) {
+                    onBaseUnitSelected?.invoke(next.baseUnit)
+                }
+            },
+            onUnlink = { onValuesChange(values.clearCanonical()) },
+        )
+
         IngredientCategoryPicker(
             selected = values.category,
             onSelect = { onValuesChange(values.withCategory(it)) },
+            enabled = enabled,
+        )
+
+        IngredientFormPicker(
+            selected = values.form,
+            onSelect = { onValuesChange(values.withForm(it)) },
             enabled = enabled,
         )
 

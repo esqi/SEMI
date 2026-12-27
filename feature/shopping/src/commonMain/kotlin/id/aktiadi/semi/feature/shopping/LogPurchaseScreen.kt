@@ -701,6 +701,7 @@ fun LogPurchaseScreen(
         AddPurchaseItemSheet(
             currencyCode = state.currencyCode,
             ingredients = state.ingredients,
+            canonicalCatalog = state.canonicalCatalog,
             selectedCreatedId = pendingCreatedIngredientId,
             onConsumeCreatedId = { pendingCreatedIngredientId = null },
             isBusy = state.isBusy,

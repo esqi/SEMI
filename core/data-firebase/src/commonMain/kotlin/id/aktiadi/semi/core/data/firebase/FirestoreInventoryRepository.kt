@@ -19,9 +19,11 @@ import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.RecipeValidation
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PurchaseId
@@ -112,6 +114,17 @@ class FirestoreInventoryRepository(
             InventoryValidation.validateIngredientName(cleanName, activeIngredients.map { it.name }.toSet())?.let {
                 throw InventoryValidationException(it)
             }
+            input.canonicalIngredientId?.let { cid ->
+                val conflict = activeIngredients.firstOrNull { it.canonicalIngredientId == cid }
+                if (conflict != null) {
+                    throw InventoryValidationException(
+                        AppError.Validation(
+                            "Already linked to \"${conflict.name}\" in your fridge.",
+                            field = "canonicalIngredientId",
+                        ),
+                    )
+                }
+            }
 
             val ingRef = ingredientsRef(householdId).document
             val ingId = IngredientId(ingRef.id)
@@ -122,6 +135,7 @@ class FirestoreInventoryRepository(
             val ingData = mutableMapOf<String, Any>(
                 "name" to cleanName,
                 "category" to input.category.name,
+                "form" to input.form.name,
                 "trackingMode" to input.trackingMode.name,
                 "baseUnit" to baseUnit.name,
                 "unitFamily" to baseUnit.family.name,
@@ -131,6 +145,7 @@ class FirestoreInventoryRepository(
                 "createdAt" to FieldValue.serverTimestamp,
                 "updatedAt" to FieldValue.serverTimestamp,
             )
+            input.canonicalIngredientId?.let { ingData["canonicalIngredientId"] = it.value }
             if (initialStaple != null) ingData["stapleLevel"] = initialStaple.name
             if (lowStockThreshold != null) ingData["lowStockThreshold"] = lowStockThreshold
             if (usualPackQty != null && usualPackUnit != null) {
@@ -173,6 +188,8 @@ class FirestoreInventoryRepository(
                 trackingMode = input.trackingMode,
                 baseUnit = baseUnit,
                 category = input.category,
+                canonicalIngredientId = input.canonicalIngredientId,
+                form = input.form,
                 cachedTotalQty = initialBaseQty,
                 stapleLevel = initialStaple,
                 lowStockThreshold = input.lowStockThreshold,
@@ -205,18 +222,33 @@ class FirestoreInventoryRepository(
             InventoryValidation.validateUsualPack(input.usualPackQty, input.usualPackUnit, existing.baseUnit)?.let {
                 throw InventoryValidationException(it)
             }
-            val activeNames = fetchActiveIngredients(householdId).map { it.name }.toSet()
+            val activeIngredients = fetchActiveIngredients(householdId)
             InventoryValidation.validateIngredientName(
                 name = cleanName,
-                existingActiveNames = activeNames,
+                existingActiveNames = activeIngredients.map { it.name }.toSet(),
                 excludeNormalized = InventoryValidation.normalizeName(existing.name),
             )?.let {
                 throw InventoryValidationException(it)
+            }
+            input.canonicalIngredientId?.let { cid ->
+                val conflict = activeIngredients.firstOrNull {
+                    it.id != ingredientId && it.canonicalIngredientId == cid
+                }
+                if (conflict != null) {
+                    throw InventoryValidationException(
+                        AppError.Validation(
+                            "Already linked to \"${conflict.name}\" in your fridge.",
+                            field = "canonicalIngredientId",
+                        ),
+                    )
+                }
             }
 
             val updates = mutableMapOf<String, Any?>(
                 "name" to cleanName,
                 "category" to input.category.name,
+                "form" to input.form.name,
+                "canonicalIngredientId" to (input.canonicalIngredientId?.value ?: FieldValue.delete),
                 "defaultZone" to input.defaultZone.name,
                 "lowStockThreshold" to (input.lowStockThreshold ?: FieldValue.delete),
                 "usualPackQty" to (input.usualPackQty ?: FieldValue.delete),
@@ -1030,6 +1062,39 @@ class FirestoreInventoryRepository(
             .mapNotNull { it.expiryDate }
             .minOrNull()
 
+    override suspend fun bulkLinkCanonicalIngredients(
+        householdId: HouseholdId,
+        links: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>>,
+    ): AppResult<Int> {
+        if (auth.currentUser == null) {
+            return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        }
+        if (links.isEmpty()) return AppResult.Success(0)
+        return runFirebaseCall {
+            val active = fetchActiveIngredients(householdId)
+            val activeById = active.associateBy { it.id }
+            val claimedCanonicalIds = active.mapNotNull { it.canonicalIngredientId }.toMutableSet()
+            val ops = mutableListOf<Pair<dev.gitlive.firebase.firestore.DocumentReference, Map<String, Any?>?>>()
+            for ((ingId, target) in links) {
+                val (cid, form) = target
+                val ing = activeById[ingId] ?: continue
+                if (ing.canonicalIngredientId != null) continue
+                if (!claimedCanonicalIds.add(cid)) continue
+                ops.add(
+                    ingredientsRef(householdId).document(ingId.value) to mapOf(
+                        "canonicalIngredientId" to cid.value,
+                        "form" to form.name,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+            }
+            if (ops.isNotEmpty()) {
+                commitChunked(ops)
+            }
+            ops.size
+        }
+    }
+
     private fun DocumentSnapshot.toActiveIngredientOrNull(): Ingredient? {
         if (!exists) return null
         if (getOrNull<Timestamp>("deletedAt") != null) return null
@@ -1040,6 +1105,12 @@ class FirestoreInventoryRepository(
         val category = getOrNull<String>("category")
             ?.let { raw -> IngredientCategory.entries.firstOrNull { it.name == raw } }
             ?: IngredientCategory.OTHER
+        val canonicalId = getOrNull<String>("canonicalIngredientId")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::CanonicalIngredientId)
+        val form = getOrNull<String>("form")
+            ?.let { raw -> IngredientForm.entries.firstOrNull { it.name == raw } }
+            ?: IngredientForm.OTHER
         val mode = getOrNull<String>("trackingMode")
             ?.let { raw -> TrackingMode.entries.firstOrNull { it.name == raw } }
             ?: TrackingMode.EXACT
@@ -1071,6 +1142,8 @@ class FirestoreInventoryRepository(
             trackingMode = mode,
             baseUnit = baseUnit.baseUnit,
             category = category,
+            canonicalIngredientId = canonicalId,
+            form = form,
             cachedTotalQty = cachedTotal,
             stapleLevel = stapleLevel,
             lowStockThreshold = lowThreshold,

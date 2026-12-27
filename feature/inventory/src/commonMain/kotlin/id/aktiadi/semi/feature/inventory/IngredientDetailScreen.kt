@@ -76,11 +76,13 @@ import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -253,9 +255,24 @@ fun IngredientDetailScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Default zone: ${ingredient.defaultZone.displayLabel()} • Category: ${ingredient.category.displayLabel}",
+                            text = buildString {
+                                append("Default zone: ${ingredient.defaultZone.displayLabel()} • Category: ${ingredient.category.displayLabel}")
+                                if (ingredient.form != IngredientForm.OTHER) {
+                                    append(" • Form: ${ingredient.form.displayLabel}")
+                                }
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        ingredient.canonicalIngredientId?.let { cid ->
+                            val canonical = remember(cid, state.canonicalCatalog) {
+                                CanonicalIngredientCatalog.findById(cid, state.canonicalCatalog)
+                            }
+                            Text(
+                                text = "Global link: ${canonical?.canonicalName ?: cid.value} (${(canonical?.form ?: ingredient.form).displayLabel})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         if (ingredient.trackingMode == TrackingMode.EXACT) {
                             Text(
                                 text = "Total: ${QuantityFormatter.formatPretty(ingredient.cachedTotalQty, ingredient.baseUnit)}",
@@ -411,6 +428,7 @@ fun IngredientDetailScreen(
     if (showEditIngredient && ingredient != null) {
         EditIngredientDialog(
             ingredient = ingredient,
+            canonicalCatalog = state.canonicalCatalog,
             isBusy = state.isBusy,
             errorMessage = state.errorMessage,
             onDismiss = { if (!state.isBusy) showEditIngredient = false },

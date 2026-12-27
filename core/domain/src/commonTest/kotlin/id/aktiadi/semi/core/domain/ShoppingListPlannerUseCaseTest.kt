@@ -165,7 +165,10 @@ class ShoppingListPlannerUseCaseTest {
         assertEquals(200L, milkUpsert.estCostMinor)
         assertEquals("Other", milkUpsert.category)
 
-        val dairyMilk = milk.copy(category = id.aktiadi.semi.core.model.IngredientCategory.DAIRY_EGGS)
+        val dairyMilk = milk.copy(
+            category = id.aktiadi.semi.core.model.IngredientCategory.DAIRY_EGGS,
+            canonicalIngredientId = id.aktiadi.semi.core.model.CanonicalIngredientId("milk__liquid"),
+        )
         val dairyUpserts = planner.buildLowStockUpserts(
             ingredients = listOf(dairyMilk),
             existingItems = emptyList(),
@@ -173,6 +176,7 @@ class ShoppingListPlannerUseCaseTest {
             priceMode = PriceMode.LOWEST,
         )
         assertEquals("Dairy & Eggs", dairyUpserts.single().category)
+        assertEquals(id.aktiadi.semi.core.model.CanonicalIngredientId("milk__liquid"), dairyUpserts.single().canonicalIngredientId)
         val resolvedDairy = planner.resolveItems(
             items = dairyUpserts,
             ingredientsById = mapOf(dairyMilk.id to dairyMilk),

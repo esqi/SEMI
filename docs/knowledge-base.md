@@ -199,6 +199,9 @@ npx -y firebase-tools@latest deploy --only firestore --non-interactive
 - **Enforced baseline:** `koverVerify` enforces a minimum **`86%`** overall line-coverage threshold (measured baseline **`88.9%`** line / **`53.9%`** branch across all 13 ViewModels incl. `MviViewModel`, 5 UseCases, 6 Validations, and `:core:model` incl. `DateAndTextHelpersKt`; raise this floor as test coverage grows).
 - **Reports:** `build/reports/kover/html/index.html` and `build/reports/kover/report.xml` (published to GitHub Actions Step Summary and uploaded as `kover-coverage-report` for 14 days).
 
+- **Machine-Readable Knowledge Base:** Updated for `SEMI-20` (`globalIngredients`, `CanonicalIngredientCatalog`, `CanonicalIngredientValidation`, `FirestoreCanonicalIngredientRepository`, `IngredientForm`).
+- **Jira + Multi-Surface Docs Process:** Standard workflow documented in `AGENTS.md` §6 and `.agents/skills/semi-release-pr/SKILL.md`: create `SEMI-XX` ticket with Specs & Implementation Plan before coding, update repo + Confluence docs, post Walkthrough & PR link on merge, transition to `Done`.
+
 ### CI & Distribution Pipelines
 - **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):**
   - `android-and-common-tests` (`ubuntu-latest`) runs on pushes/PRs to `main` using JDK 25 and a placeholder `androidApp/google-services.json`, running Detekt and generating Kover HTML/XML reports via `./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug`, enforcing the baseline via `./gradlew koverVerify`, posting a Markdown coverage table to `$GITHUB_STEP_SUMMARY`, and uploading `kover-coverage-report` for 14 days (even if `koverVerify` fails).
