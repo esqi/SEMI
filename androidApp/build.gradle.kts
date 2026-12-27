@@ -74,6 +74,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.glance.appwidget)
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)
 }

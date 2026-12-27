@@ -12,6 +12,9 @@ import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
+import id.aktiadi.semi.core.domain.NoOpWidgetSnapshotStore
+import id.aktiadi.semi.core.domain.WidgetSnapshotStore
+import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
@@ -388,6 +391,7 @@ class InventoryViewModelsTest {
                     single<InventoryRepository> { FakeInventoryRepo() }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<CanonicalIngredientRepository> { NoOpCanonicalIngredientRepository }
+                    single<WidgetSnapshotStore> { NoOpWidgetSnapshotStore }
                     single<PhotoStorage> { FakePhotoStorage() }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { FakeErrors() }
@@ -688,6 +692,45 @@ class InventoryViewModelsTest {
         )
         advanceUntilIdle()
         assertEquals(id.aktiadi.semi.core.model.IngredientCategory.FRUITS, inventory.lastUpdatedIngredient?.category)
+    }
+
+    @Test
+    fun fridgeTogglesWidgetPinAndFiltersPinnedItemsWithoutPii() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.OWNER)
+        val inventory = FakeInventoryRepo()
+        val analytics = FakeAnalytics()
+        val pinnedVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val pinnedMap = mutableMapOf<HouseholdId, Set<IngredientId>>()
+        val widgetStore = object : WidgetSnapshotStore {
+            override val pinnedVersion: kotlinx.coroutines.flow.StateFlow<Long> = pinnedVersion
+            override fun getPinnedIds(householdId: HouseholdId): Set<IngredientId> = pinnedMap[householdId].orEmpty()
+            override fun togglePin(householdId: HouseholdId, ingredientId: IngredientId): Set<IngredientId> {
+                val next = pinnedMap[householdId].orEmpty().toMutableSet()
+                if (!next.add(ingredientId)) next.remove(ingredientId)
+                pinnedMap[householdId] = next
+                pinnedVersion.value++
+                return next
+            }
+            override fun loadSnapshot(): WidgetStockSnapshot? = null
+            override fun saveSnapshot(snapshot: WidgetStockSnapshot?) = Unit
+            override fun clearOnSignOut() = Unit
+        }
+        inventory.ingredientsFlow.value = listOf(
+            Ingredient(IngredientId("egg"), "Eggs", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.PIECE, cachedTotalQty = 6.0),
+            Ingredient(IngredientId("milk"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 500.0),
+        )
+        val vm = FridgeViewModel(session, households, inventory, FakePhotoStorage(), analytics, widgetSnapshotStore = widgetStore)
+        advanceUntilIdle()
+
+        vm.onIntent(FridgeIntent.ToggleWidgetPin(IngredientId("milk")))
+        advanceUntilIdle()
+        assertEquals(setOf(IngredientId("milk")), vm.state.value.pinnedIngredientIds)
+
+        vm.onIntent(FridgeIntent.ToggleStatusFilter(FridgeStatusFilter.PINNED))
+        assertEquals(listOf(IngredientId("milk")), vm.state.value.visibleIngredients.map { it.id })
+        assertTrue(analytics.events.any { it.first == "widget_pin_toggled" && it.second["pinned"] == "true" })
+        assertTrue(analytics.events.none { (_, p) -> p.values.any { it.toString().contains("Milk") } })
     }
 
     @Test

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -300,6 +301,13 @@ fun FridgeScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (state.pinnedIngredientIds.isNotEmpty() || state.statusFilter == FridgeStatusFilter.PINNED) {
+                    FilterChip(
+                        selected = state.statusFilter == FridgeStatusFilter.PINNED,
+                        onClick = { viewModel.onIntent(FridgeIntent.ToggleStatusFilter(FridgeStatusFilter.PINNED)) },
+                        label = { Text("Pinned") },
+                    )
+                }
                 FilterChip(
                     selected = state.statusFilter == FridgeStatusFilter.EXPIRING_SOON,
                     onClick = { viewModel.onIntent(FridgeIntent.ToggleStatusFilter(FridgeStatusFilter.EXPIRING_SOON)) },
@@ -351,10 +359,12 @@ fun FridgeScreen(
                         IngredientCard(
                             ingredient = ingredient,
                             today = state.today,
+                            isPinned = ingredient.id in state.pinnedIngredientIds,
                             canEdit = state.canEdit,
                             isBusy = state.isBusy,
                             adjustModifier = if (idx == 0) Modifier.coachMarkTarget(CoachMarkId.FRIDGE_QUICK_ADJUST) else Modifier,
                             onClick = { onOpenIngredient(ingredient.id) },
+                            onTogglePin = { viewModel.onIntent(FridgeIntent.ToggleWidgetPin(ingredient.id)) },
                             onQuickAdjust = { up -> viewModel.onIntent(FridgeIntent.QuickAdjust(ingredient, up)) },
                             onSetLevel = { lvl -> viewModel.onIntent(FridgeIntent.SetStapleLevel(ingredient, lvl)) },
                         )
@@ -386,10 +396,12 @@ fun FridgeScreen(
 private fun IngredientCard(
     ingredient: Ingredient,
     today: LocalDate,
+    isPinned: Boolean,
     canEdit: Boolean,
     isBusy: Boolean,
     adjustModifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onTogglePin: () -> Unit,
     onQuickAdjust: (Boolean) -> Unit,
     onSetLevel: (StapleLevel) -> Unit,
 ) {
@@ -434,6 +446,17 @@ private fun IngredientCard(
                         text = QuantityFormatter.formatPretty(ingredient.cachedTotalQty, ingredient.baseUnit),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(onClick = onTogglePin) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = if (isPinned) "Unpin from widget" else "Pin to widget",
+                        tint = if (isPinned) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        },
                     )
                 }
             }

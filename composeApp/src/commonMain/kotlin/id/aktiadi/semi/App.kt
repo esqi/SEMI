@@ -49,16 +49,23 @@ import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AuthRepository
 import id.aktiadi.semi.core.domain.AuthState
 import id.aktiadi.semi.core.domain.HouseholdRepository
+import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
+import id.aktiadi.semi.core.model.WidgetStockSelector
+import id.aktiadi.semi.core.model.WidgetStockSnapshot
+import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.AppLockOverlay
 import id.aktiadi.semi.core.ui.components.CoachMarkHost
 import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
 import id.aktiadi.semi.feature.household.HomeRoute
@@ -87,15 +94,25 @@ import id.aktiadi.semi.feature.shopping.ShoppingRoute
 import id.aktiadi.semi.feature.shopping.ShoppingScreen
 import id.aktiadi.semi.feature.shopping.shoppingModule
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.core.module.Module
+import org.koin.dsl.module
+
+private val widgetModule = module {
+    single<WidgetSnapshotStore> { WidgetStockBridge }
+}
 
 fun semiKoinModules(): List<Module> = listOf(
     domainModule,
     firebaseModule,
+    widgetModule,
     householdModule,
     inventoryModule,
     recipesModule,
@@ -126,10 +143,17 @@ fun SemiApp() {
             val authRepository: AuthRepository = koinInject()
             val householdRepository: HouseholdRepository = koinInject()
             val analyticsTracker: AnalyticsTracker = koinInject()
+            val widgetSnapshotStore: WidgetSnapshotStore = koinInject()
             val scope = rememberCoroutineScope()
             val authState by sessionManager.authState.collectAsStateWithLifecycle()
             val appLockState by AppLockController.state.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(authState) {
+                if (authState is AuthState.Unauthenticated) {
+                    widgetSnapshotStore.clearOnSignOut()
+                }
+            }
 
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -255,10 +279,68 @@ fun SemiApp() {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
     val navController = rememberNavController()
     val pendingInvite by DeepLinkHandler.pendingInvite.collectAsStateWithLifecycle()
+    val sessionManager: SessionManager = koinInject()
+    val householdRepository: HouseholdRepository = koinInject()
+    val inventoryRepository: InventoryRepository = koinInject()
+    val widgetSnapshotStore: WidgetSnapshotStore = koinInject()
+
+    LaunchedEffect(Unit) {
+        combine(
+            sessionManager.currentUserId,
+            sessionManager.activeHouseholdId,
+            widgetSnapshotStore.pinnedVersion,
+        ) { uid, hid, _ -> uid to hid }
+            .flatMapLatest { (uid, hid) ->
+                if (uid == null || hid == null) {
+                    flowOf(null)
+                } else {
+                    val homesFlow = householdRepository.observeHouseholds(uid)
+                        .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(null)
+                        }
+                    val membersFlow = householdRepository.observeMembers(hid)
+                        .map<_, List<id.aktiadi.semi.core.model.HouseholdMember>?> { it }
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(null)
+                        }
+                    val ingredientsFlow = inventoryRepository.observeIngredients(hid)
+                        .map<_, List<id.aktiadi.semi.core.model.Ingredient>?> { it }
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(null)
+                        }
+                    combine(homesFlow, membersFlow, ingredientsFlow) { homes, members, ingredients ->
+                        if (homes == null || members == null || ingredients == null) return@combine null
+                        val active = homes.firstOrNull { it.id == hid } ?: return@combine null
+                        val role = members.firstOrNull { it.userId == uid }?.role
+                        val canEdit = role == MemberRole.OWNER || role == MemberRole.MEMBER
+                        val pinnedIds = widgetSnapshotStore.getPinnedIds(active.id)
+                        val items = WidgetStockSelector.selectItems(ingredients, pinnedIds, todayLocalDate())
+                        val prev = widgetSnapshotStore.loadSnapshot()
+                        WidgetStockSnapshot(
+                            householdId = active.id.value,
+                            householdName = active.name,
+                            canEdit = canEdit,
+                            items = items,
+                            lastAction = prev?.lastAction?.takeIf { it.householdId == active.id.value },
+                        )
+                    }
+                }
+            }
+            .collect { snapshot ->
+                if (snapshot != null) {
+                    widgetSnapshotStore.saveSnapshot(snapshot)
+                }
+            }
+    }
 
     LaunchedEffect(pendingInvite) {
         if (pendingInvite != null) {

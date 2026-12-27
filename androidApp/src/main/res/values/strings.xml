@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_quick_subtract_label">SEMI Quick Stock</string>
+    <string name="widget_quick_subtract_description">Subtract fridge stock or step down pantry staples in one tap.</string>
+</resources>

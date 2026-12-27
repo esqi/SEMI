@@ -5,6 +5,7 @@ import id.aktiadi.semi.core.data.firebase.FirebaseEnvironment
 import id.aktiadi.semi.core.data.firebase.FirebaseInitializer
 import id.aktiadi.semi.core.ui.platform.AppLockPreferences
 import id.aktiadi.semi.core.ui.platform.FtuePreferences
+import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
 
 /**
  * Thin Android bootstrap hook so `:androidApp` does not depend on `:core:data-firebase` directly.
@@ -12,6 +13,7 @@ import id.aktiadi.semi.core.ui.platform.FtuePreferences
 fun configureSemiAndroid(application: Application) {
     AppLockPreferences.init(application)
     FtuePreferences.init(application)
+    WidgetStockBridge.init(application)
     FirebaseEnvironment.configure(application.applicationInfo)
     FirebaseInitializer.configureIfNeeded()
 }

@@ -17,6 +17,7 @@ androidx-lifecycle = "2.11.0"
 androidx-navigation = "2.10.0"
 androidx-credentials = "1.5.0"
 androidx-biometric = "1.4.0"
+androidx-glance = "1.2.0"
 googleid = "1.2.1"
 
 kotlinx-coroutines = "1.11.0"
@@ -61,6 +62,7 @@ androidx-navigation-compose = { module = "org.jetbrains.androidx.navigation:navi
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidx-credentials" }
 androidx-credentials-play-services-auth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "androidx-credentials" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }
+androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "androidx-glance" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 
 # Koin DI
