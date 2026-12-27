@@ -676,4 +676,37 @@ class HouseholdViewModelsTest {
         assertTrue(vm.state.value.hasSavedRecipe)
         assertTrue(vm.state.value.hasMultipleMembers)
     }
+
+    @Test
+    fun manageHomeThemeModeChangedUpdatesControllerAndLogsZeroPii() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val auth = FakeAuthRepo()
+        val households = FakeHouseholdRepo()
+        val analytics = FakeAnalyticsTracker()
+        val vm = ManageHomeViewModel(
+            authRepository = auth,
+            householdRepository = households,
+            sessionManager = session,
+            deleteAccountUseCase = DeleteAccountUseCase(auth, households),
+            analyticsTracker = analytics,
+        )
+        advanceUntilIdle()
+
+        try {
+            vm.onIntent(ManageHomeIntent.ThemeModeChanged(id.aktiadi.semi.core.model.ThemeMode.DARK))
+            assertEquals(id.aktiadi.semi.core.model.ThemeMode.DARK, id.aktiadi.semi.core.ui.platform.ThemeController.themeMode.value)
+            assertTrue(analytics.events.any { it.first == "theme_mode_changed" && it.second["mode"] == "DARK" })
+
+            val countAfterDark = analytics.events.size
+            vm.onIntent(ManageHomeIntent.ThemeModeChanged(id.aktiadi.semi.core.model.ThemeMode.DARK))
+            assertEquals(countAfterDark, analytics.events.size)
+
+            vm.onIntent(ManageHomeIntent.ThemeModeChanged(id.aktiadi.semi.core.model.ThemeMode.LIGHT))
+            assertEquals(id.aktiadi.semi.core.model.ThemeMode.LIGHT, id.aktiadi.semi.core.ui.platform.ThemeController.themeMode.value)
+            assertTrue(analytics.events.any { it.first == "theme_mode_changed" && it.second["mode"] == "LIGHT" })
+        } finally {
+            vm.onIntent(ManageHomeIntent.ThemeModeChanged(id.aktiadi.semi.core.model.ThemeMode.AUTO))
+            assertEquals(id.aktiadi.semi.core.model.ThemeMode.AUTO, id.aktiadi.semi.core.ui.platform.ThemeController.themeMode.value)
+        }
+    }
 }

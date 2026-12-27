@@ -414,6 +414,11 @@ Optional enhancements to pull into Phases 2–4 once the MVP loop is proven in d
 - **Pinned-First Device-Local Snapshot:** Added `WidgetStockItem`, `WidgetLastAction`, `WidgetStockSnapshot`, and `WidgetStockSelector` (`:core:model`) plus `WidgetSnapshotStore` / `WidgetStockActionRunner` (`:core:domain`) and `expect/actual WidgetStockBridge` (`:core:ui`, `SharedPreferences` on Android / `NSUserDefaults` on iOS; zero Firestore schema or rules changes). Shows pinned items first (Star button + `Pinned` chip in Fridge & Ingredient Detail), auto-falling back to active in-stock / expiring-soon items (max 6).
 - **Optimistic Updates, Undo & Lock Policy:** One-tap `−` (`EXACT` items via `quickAdjustStepBaseQty`) or `→ Low` / `→ Out` (`LEVEL` staples), 1-tap **Undo** bar with rollback on failure, read-only rendering for `VIEWER`, sign-out cache clear, and direct updates even when Biometric App Lock is enabled. Zero-PII telemetry (`widget_quick_subtract`, `widget_quick_undo`, `widget_pin_toggled`).
 
+**Resolved in v1.4 (`SEMI-23` — App Theme Selector: Auto / Light / Dark):**
+- **Theme Modes & Persistence:** Added `ThemeMode` (`AUTO`, `LIGHT`, `DARK`) in `:core:model` and `expect/actual ThemePreferences` + reactive `ThemeController` in `:core:ui` (`SharedPreferences` on Android / `NSUserDefaults` on iOS, defaulting to `AUTO`).
+- **System Bar Contrast:** `MainActivity` dynamically re-applies `enableEdgeToEdge` `SystemBarStyle` on `ThemeMode` changes and `onConfigurationChanged`; iOS updates connected `UIWindow.overrideUserInterfaceStyle` on the main thread so status bars and native sheets stay legible.
+- **UI & Telemetry:** Added **Appearance** card (`SingleChoiceSegmentedButtonRow`: `Auto | Light | Dark`) inside `ManageHomeScreen` logging zero-PII `theme_mode_changed`.
+
 **Remaining Next Steps:**
 1. **Phase 1 Dogfooding & App Links:** Run real household loops on the latest Firebase App Distribution release APK and host `/.well-known/assetlinks.json` (with release signing SHA-256) on `semi.aktiadi.id` / `aktiadi.id` for direct Android App Link handling.
 2. **Phase 2 Planning:** Scope and `/plan` on-device barcode scanning + Open Food Facts auto-fill, on-device receipt/expiry OCR, offline TKPI/USDA nutrition search, local expiry/leftover reminders, store coordinates (*Nearest* vs. *Cheapest*), and custom unit density overrides.

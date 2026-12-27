@@ -82,3 +82,22 @@ enum class IngredientForm {
     FERMENTED,
     OTHER,
 }
+
+@Serializable
+enum class ThemeMode(val displayLabel: String) {
+    AUTO("Auto"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    ;
+
+    fun resolveDarkTheme(systemInDarkTheme: Boolean): Boolean = when (this) {
+        AUTO -> systemInDarkTheme
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun fromStoredName(raw: String?): ThemeMode =
+            entries.firstOrNull { it.name == raw } ?: AUTO
+    }
+}
