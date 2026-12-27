@@ -814,27 +814,39 @@ class FirestoreInventoryRepository(
         return runInventoryCall {
             val baseServings = input.recipe.servings.coerceAtLeast(1)
             val scale = input.servings.toDouble() / baseServings.toDouble()
-            val activeReqs = input.recipe.ingredients.filter { !it.isOptional || it.ingredientId in input.includedOptionalIds }
-            val distinctIngIds = activeReqs.map { it.ingredientId }.distinct()
+            val activeReqs = input.recipe.ingredients.filter { req ->
+                !req.isOptional ||
+                    (req.ingredientId.value.isNotBlank() && req.ingredientId in input.includedOptionalIds) ||
+                    req.canonicalIngredientId?.let { IngredientId("canonical:${it.value}") in input.includedOptionalIds } == true
+            }
+            val householdIngredients = fetchActiveIngredients(householdId)
+            val householdById = householdIngredients.associateBy { it.id }
+            val householdByCanonical = householdIngredients
+                .filter { it.canonicalIngredientId != null }
+                .groupBy { it.canonicalIngredientId!! }
 
             val ingMap = mutableMapOf<IngredientId, Ingredient>()
+            val resolvedReqTargets = mutableListOf<Pair<id.aktiadi.semi.core.model.RecipeIngredient, Ingredient>>()
             val reconciledNames = mutableListOf<String>()
             val mismatchedIngIds = mutableSetOf<IngredientId>()
-            for (ingId in distinctIngIds) {
-                val found = ingredientsRef(householdId).document(ingId.value).get().toActiveIngredientOrNull()
-                if (found != null) {
-                    ingMap[ingId] = found
+            for (req in activeReqs) {
+                val matched = when {
+                    req.canonicalIngredientId != null -> householdByCanonical[req.canonicalIngredientId]?.firstOrNull()
+                    req.ingredientId.value.isNotBlank() -> householdById[req.ingredientId]
+                    else -> null
+                }
+                if (matched != null) {
+                    ingMap[matched.id] = matched
+                    resolvedReqTargets.add(req to matched)
                 } else {
-                    val missingLabel = activeReqs.firstOrNull { it.ingredientId == ingId }?.ingredientName?.ifBlank { null }
-                        ?: "Deleted ingredient"
+                    val missingLabel = req.ingredientName.ifBlank { "Deleted ingredient" }
                     if (missingLabel !in reconciledNames) reconciledNames.add(missingLabel)
                 }
             }
 
             // Aggregate required base qty per EXACT-tracked ingredient; flag unit-mismatched ones
             val requiredBaseByIng = mutableMapOf<IngredientId, Double>()
-            for (req in activeReqs) {
-                val ing = ingMap[req.ingredientId] ?: continue
+            for ((req, ing) in resolvedReqTargets) {
                 if (ing.trackingMode != TrackingMode.EXACT) continue
                 val reqBase = UnitConverter.convertOrNull(req.quantity * scale, req.unit, ing.baseUnit)
                 if (reqBase == null) {

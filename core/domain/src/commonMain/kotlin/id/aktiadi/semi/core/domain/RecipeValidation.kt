@@ -8,10 +8,57 @@ import id.aktiadi.semi.core.model.UnitConverter
 
 object RecipeValidation {
     const val MAX_TITLE_BYTES = 160
+    const val MAX_VARIANT_LABEL_BYTES = 80
+    const val MAX_GROUP_ALIASES = 30
     const val MAX_SERVINGS = 100
     const val MAX_INGREDIENTS = 100
     const val MAX_STEPS = 100
     const val MAX_STEP_BYTES = 500
+
+    fun validateVariantLabel(label: String?): AppError.Validation? {
+        val trimmed = label?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.encodeToByteArray().size > MAX_VARIANT_LABEL_BYTES) {
+            return AppError.Validation(
+                "Variant label is too long (max $MAX_VARIANT_LABEL_BYTES UTF-8 bytes).",
+                field = "variantLabel",
+            )
+        }
+        return null
+    }
+
+    fun validateGroupTitle(title: String): AppError.Validation? {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) {
+            return AppError.Validation("Dish group title is required.", field = "groupTitle")
+        }
+        if (trimmed.encodeToByteArray().size > MAX_TITLE_BYTES) {
+            return AppError.Validation(
+                "Dish group title is too long (max $MAX_TITLE_BYTES UTF-8 bytes).",
+                field = "groupTitle",
+            )
+        }
+        return null
+    }
+
+    fun validateGroupAliases(aliases: List<String>): AppError.Validation? {
+        if (aliases.size > MAX_GROUP_ALIASES) {
+            return AppError.Validation(
+                "Too many dish aliases (max $MAX_GROUP_ALIASES).",
+                field = "aliases",
+            )
+        }
+        for (alias in aliases) {
+            val trimmed = alias.trim()
+            if (trimmed.isEmpty() || trimmed.encodeToByteArray().size > MAX_TITLE_BYTES) {
+                return AppError.Validation(
+                    "Dish alias must be 1..$MAX_TITLE_BYTES UTF-8 bytes.",
+                    field = "aliases",
+                )
+            }
+        }
+        return null
+    }
 
     fun validateTitle(title: String): AppError.Validation? {
         val trimmed = title.trim()
@@ -53,13 +100,15 @@ object RecipeValidation {
         }
         for ((index, item) in ingredients.withIndex()) {
             val label = item.ingredientName.ifBlank { "Ingredient ${index + 1}" }
-            if (item.ingredientId.value.isBlank()) {
+            val hasLocalId = item.ingredientId.value.isNotBlank()
+            val hasCanonicalId = item.canonicalIngredientId?.value?.isNotBlank() == true
+            if (!hasLocalId && !hasCanonicalId) {
                 return AppError.Validation("Select an ingredient for $label.", field = "ingredients")
             }
             if (!item.quantity.isFinite() || item.quantity <= 0.0) {
                 return AppError.Validation("Quantity for $label must be greater than 0.", field = "ingredients")
             }
-            val linked = ingredientsById[item.ingredientId]
+            val linked = if (hasLocalId) ingredientsById[item.ingredientId] else null
             if (linked != null && linked.trackingMode == TrackingMode.EXACT &&
                 !UnitConverter.areCompatible(item.unit, linked.baseUnit)
             ) {

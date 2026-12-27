@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP complete (Epics SEMI-1..5: SEMI-6..19)",
+    "status": "Phase 1 MVP complete + Global Catalog & Recipes (SEMI-6..21)",
     "platforms": [
       "android",
       "ios"
@@ -377,6 +377,16 @@
       "path": "globalIngredients/{canonicalId}",
       "scope": "auth-read-append-aliases",
       "notes": "Shared EN/ID/JP canonical ingredient catalog (baseConcept + 12-value IngredientForm immutable; author update; non-author append-only aliases/searchTokens; delete forbidden). Overlaid on bundled offline CanonicalIngredientCatalog."
+    },
+    {
+      "path": "recipeGroups/{groupId}",
+      "scope": "auth-read-append-aliases",
+      "notes": "Shared dish families grouping global recipe variants with EN/ID/JP aliases (request.time timestamps, author update, non-author append-only aliases, delete forbidden)."
+    },
+    {
+      "path": "globalRecipes/{recipeId}",
+      "scope": "auth-read-author-write",
+      "notes": "Shared cross-language recipe variants linked to recipeGroups via groupId with canonicalIngredientId + form references (existsAfter batch guard, author-only update/soft-delete, delete forbidden; composite index groupId ASC, updatedAt DESC)."
     },
     {
       "path": "households/{householdId}/ingredients/{ingredientId}",

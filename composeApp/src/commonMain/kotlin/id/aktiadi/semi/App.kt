@@ -53,6 +53,7 @@ import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.ui.components.AppLockOverlay
 import id.aktiadi.semi.core.ui.components.CoachMarkHost
@@ -362,24 +363,45 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
             composable<RecipesRoute> {
                 RecipesScreen(
                     onCreateRecipe = { navController.navigate(RecipeEditorRoute(null)) },
-                    onOpenRecipe = { id -> navController.navigate(RecipeDetailRoute(id.value)) },
+                    onOpenRecipe = { id, isGlobal -> navController.navigate(RecipeDetailRoute(id.value, isGlobal = isGlobal)) },
                 )
             }
             composable<RecipeDetailRoute> { entry ->
                 val route = entry.toRoute<RecipeDetailRoute>()
                 RecipeDetailScreen(
                     recipeId = RecipeId(route.recipeId),
+                    isGlobal = route.isGlobal,
                     onBack = { navController.popBackStack<RecipeDetailRoute>(inclusive = true) },
-                    onEdit = { id -> navController.navigate(RecipeEditorRoute(id.value)) },
+                    onEdit = { id, isGlobal ->
+                        navController.navigate(RecipeEditorRoute(recipeId = id.value, isGlobal = isGlobal))
+                    },
+                    onForkVariant = { forkId, groupId ->
+                        navController.navigate(
+                            RecipeEditorRoute(
+                                recipeId = null,
+                                isGlobal = true,
+                                forkFromRecipeId = forkId.value,
+                                targetGroupId = groupId?.value,
+                            ),
+                        )
+                    },
+                    onOpenRecipe = { id, isGlobal ->
+                        navController.navigate(RecipeDetailRoute(id.value, isGlobal = isGlobal)) {
+                            popUpTo<RecipeDetailRoute> { inclusive = true }
+                        }
+                    },
                 )
             }
             composable<RecipeEditorRoute> { entry ->
                 val route = entry.toRoute<RecipeEditorRoute>()
                 RecipeEditorScreen(
                     recipeId = route.recipeId?.let(::RecipeId),
+                    initialIsGlobal = route.isGlobal,
+                    forkFromRecipeId = route.forkFromRecipeId?.let(::RecipeId),
+                    initialTargetGroupId = route.targetGroupId?.let(::RecipeGroupId),
                     onBack = { navController.popBackStack<RecipeEditorRoute>(inclusive = true) },
-                    onSaved = { id ->
-                        navController.navigate(RecipeDetailRoute(id.value)) {
+                    onSaved = { id, isGlobal ->
+                        navController.navigate(RecipeDetailRoute(id.value, isGlobal = isGlobal)) {
                             popUpTo<RecipeEditorRoute> { inclusive = true }
                         }
                     },

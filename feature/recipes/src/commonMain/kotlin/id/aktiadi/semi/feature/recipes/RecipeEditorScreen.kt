@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,6 +45,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,31 +67,48 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
+import id.aktiadi.semi.core.domain.CreateCanonicalIngredientInput
 import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.RecipeRepository
 import id.aktiadi.semi.core.domain.RecipeValidation
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
+import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
+import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.Recipe
+import id.aktiadi.semi.core.model.RecipeGroup
+import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.RecipeIngredient
+import id.aktiadi.semi.core.model.RecipeScope
+import id.aktiadi.semi.core.model.RecipeSimilarityMatcher
 import id.aktiadi.semi.core.model.RecipeSource
+import id.aktiadi.semi.core.model.SimilarDishCandidate
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.displayLabel
 import id.aktiadi.semi.core.ui.components.ErrorBanner
+import id.aktiadi.semi.core.ui.components.IngredientFormFields
+import id.aktiadi.semi.core.ui.components.IngredientFormValues
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -102,11 +123,20 @@ import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
 
 @Serializable
-data class RecipeEditorRoute(val recipeId: String? = null)
+data class RecipeEditorRoute(
+    val recipeId: String? = null,
+    val isGlobal: Boolean = true,
+    val forkFromRecipeId: String? = null,
+    val targetGroupId: String? = null,
+)
 
 data class RecipeEditorState(
     val activeHouseholdId: HouseholdId? = null,
     val editingRecipeId: RecipeId? = null,
+    val isGlobal: Boolean = true,
+    val isScopeLocked: Boolean = false,
+    val selectedGroupId: RecipeGroupId? = null,
+    val variantLabel: String = "",
     val recipeSource: RecipeSource = RecipeSource.USER,
     val title: String = "",
     val servingsText: String = "2",
@@ -115,15 +145,42 @@ data class RecipeEditorState(
     val recipeIngredients: List<RecipeIngredient> = emptyList(),
     val steps: List<String> = emptyList(),
     val catalogIngredients: List<Ingredient> = emptyList(),
+    val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
+    val recipeGroups: List<RecipeGroup> = emptyList(),
+    val globalRecipes: List<Recipe> = emptyList(),
+    val dismissedSimilarPrompt: Boolean = false,
     val canEdit: Boolean = false,
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
 ) {
     val isEditMode: Boolean get() = editingRecipeId != null
+    val selectedGroup: RecipeGroup? get() = selectedGroupId?.let { gid -> recipeGroups.firstOrNull { it.id == gid } }
+    val similarDishCandidates: List<SimilarDishCandidate>
+        get() {
+            if (!isGlobal || selectedGroupId != null || dismissedSimilarPrompt || isEditMode) return emptyList()
+            val cids = recipeIngredients.mapNotNull { it.canonicalIngredientId }.toSet()
+            val byGroup = globalRecipes.filter { it.groupId != null }.groupBy { it.groupId!! }
+            return RecipeSimilarityMatcher.findSimilarGroups(
+                title = title,
+                canonicalIngredientIds = cids,
+                groups = recipeGroups,
+                recipesByGroupId = byGroup,
+                limit = 3,
+            )
+        }
 }
 
 sealed interface RecipeEditorIntent {
-    data class Init(val recipeId: RecipeId?) : RecipeEditorIntent
+    data class Init(
+        val recipeId: RecipeId?,
+        val isGlobal: Boolean = true,
+        val forkFromRecipeId: RecipeId? = null,
+        val targetGroupId: RecipeGroupId? = null,
+    ) : RecipeEditorIntent
+    data class SetGlobal(val isGlobal: Boolean) : RecipeEditorIntent
+    data class VariantLabelChanged(val value: String) : RecipeEditorIntent
+    data class SelectGroup(val groupId: RecipeGroupId?) : RecipeEditorIntent
+    data object DismissSimilarPrompt : RecipeEditorIntent
     data class TitleChanged(val value: String) : RecipeEditorIntent
     data class ServingsChanged(val value: String) : RecipeEditorIntent
     data class PrepMinutesChanged(val value: String) : RecipeEditorIntent
@@ -135,6 +192,18 @@ sealed interface RecipeEditorIntent {
         val defaultZone: StorageZone,
         val baseUnit: UnitType,
         val trackingMode: TrackingMode,
+        val category: IngredientCategory = IngredientCategory.OTHER,
+        val form: IngredientForm = IngredientForm.OTHER,
+        val canonicalIngredientId: CanonicalIngredientId? = null,
+        val lowStockThresholdText: String = "",
+        val usualPackQtyText: String = "",
+        val usualPackUnit: UnitType? = null,
+        val kcalText: String = "",
+        val sugarText: String = "",
+        val sodiumText: String = "",
+        val fatText: String = "",
+        val proteinText: String = "",
+        val carbsText: String = "",
     ) : RecipeEditorIntent
     data class AddStep(val text: String) : RecipeEditorIntent
     data class RemoveStep(val index: Int) : RecipeEditorIntent
@@ -144,9 +213,16 @@ sealed interface RecipeEditorIntent {
 }
 
 sealed interface RecipeEditorEffect {
-    data class Saved(val recipeId: RecipeId) : RecipeEditorEffect
+    data class Saved(val recipeId: RecipeId, val isGlobal: Boolean) : RecipeEditorEffect
     data class IngredientCreated(val ingredient: Ingredient) : RecipeEditorEffect
 }
+
+private data class EditorInitTarget(
+    val recipeId: RecipeId?,
+    val isGlobal: Boolean,
+    val forkFromRecipeId: RecipeId?,
+    val targetGroupId: RecipeGroupId?,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecipeEditorViewModel(
@@ -156,12 +232,23 @@ class RecipeEditorViewModel(
     private val inventoryRepository: InventoryRepository,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
+    private val canonicalIngredientRepository: CanonicalIngredientRepository = NoOpCanonicalIngredientRepository,
 ) : MviViewModel<RecipeEditorState, RecipeEditorIntent, RecipeEditorEffect>(RecipeEditorState()) {
 
-    private val editingIdFlow = MutableStateFlow<RecipeId?>(null)
-    private var populatedRecipeId: RecipeId? = null
+    private val initTargetFlow = MutableStateFlow<EditorInitTarget?>(null)
+    private var populatedKey: String? = null
 
     init {
+        viewModelScope.launch {
+            canonicalIngredientRepository.observeCatalog()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS)
+                }
+                .collect { catalog ->
+                    updateState { it.copy(canonicalCatalog = catalog) }
+                }
+        }
         viewModelScope.launch {
             val ctxFlow = sessionManager.currentUserId
                 .flatMapLatest { uid ->
@@ -178,9 +265,9 @@ class RecipeEditorViewModel(
                     uid to active
                 }
 
-            combine(ctxFlow, editingIdFlow) { (uid, active), rid ->
-                Triple(uid, active, rid)
-            }.flatMapLatest { (uid, active, rid) ->
+            combine(ctxFlow, initTargetFlow) { (uid, active), target ->
+                Triple(uid, active, target)
+            }.flatMapLatest { (uid, active, target) ->
                 if (uid == null || active == null) {
                     flowOf(LoadedEditor())
                 } else {
@@ -189,14 +276,27 @@ class RecipeEditorViewModel(
                             if (e is CancellationException) throw e
                             emit(emptyList())
                         }
-                    val recipeFlow = if (rid == null) {
-                        flowOf(null as Recipe?)
-                    } else {
-                        recipeRepository.observeRecipe(active.id, rid)
-                            .catch { e ->
-                                if (e is CancellationException) throw e
-                                emit(null)
-                            }
+                    val groupsFlow = recipeRepository.observeRecipeGroups()
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(emptyList())
+                        }
+                    val globalRecipesFlow = recipeRepository.observeGlobalRecipes()
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(emptyList())
+                        }
+                    val existingFlow = when {
+                        target?.recipeId != null -> if (target.isGlobal) {
+                            recipeRepository.observeGlobalRecipe(target.recipeId)
+                        } else {
+                            recipeRepository.observeRecipe(active.id, target.recipeId)
+                        }
+                        target?.forkFromRecipeId != null -> recipeRepository.observeGlobalRecipe(target.forkFromRecipeId)
+                        else -> flowOf(null as Recipe?)
+                    }.catch { e ->
+                        if (e is CancellationException) throw e
+                        emit(null)
                     }
                     val canEditFlow = householdRepository.observeMembers(active.id)
                         .catch { e ->
@@ -207,12 +307,16 @@ class RecipeEditorViewModel(
                             val role = members.firstOrNull { it.userId == uid }?.role
                             role == MemberRole.OWNER || role == MemberRole.MEMBER
                         }
-                    combine(catalogFlow, recipeFlow, canEditFlow) { catalog, recipe, canEdit ->
+                    val metaFlow = combine(groupsFlow, globalRecipesFlow, canEditFlow) { g, r, c -> Triple(g, r, c) }
+                    combine(catalogFlow, existingFlow, metaFlow) { catalog, recipe, (groups, globals, canEdit) ->
                         LoadedEditor(
                             householdId = active.id,
                             catalog = catalog.sortedBy { it.name.lowercase() },
                             existingRecipe = recipe,
+                            recipeGroups = groups,
+                            globalRecipes = globals,
                             canEdit = canEdit,
+                            initTarget = target,
                         )
                     }
                 }
@@ -222,15 +326,23 @@ class RecipeEditorViewModel(
                         loaded.householdId != null &&
                         current.activeHouseholdId != loaded.householdId
                     if (householdSwitched) {
-                        populatedRecipeId = null
-                        editingIdFlow.value = null
+                        populatedKey = null
+                        initTargetFlow.value = null
                     }
+                    val target = if (householdSwitched) null else loaded.initTarget
                     val existing = if (householdSwitched) null else loaded.existingRecipe
-                    if (existing != null && existing.id != populatedRecipeId) {
-                        populatedRecipeId = existing.id
+                    val popKey = target?.let { "${it.recipeId?.value}:${it.forkFromRecipeId?.value}:${it.isGlobal}" }
+
+                    if (existing != null && popKey != null && popKey != populatedKey) {
+                        populatedKey = popKey
+                        val isFork = target.recipeId == null && target.forkFromRecipeId != null
                         current.copy(
                             activeHouseholdId = loaded.householdId,
-                            editingRecipeId = existing.id,
+                            editingRecipeId = if (isFork) null else existing.id,
+                            isGlobal = if (isFork) true else existing.scope == RecipeScope.GLOBAL,
+                            isScopeLocked = true,
+                            selectedGroupId = target.targetGroupId ?: existing.groupId,
+                            variantLabel = if (isFork) "" else existing.variantLabel.orEmpty(),
                             recipeSource = existing.source,
                             title = existing.title,
                             servingsText = existing.servings.toString(),
@@ -239,14 +351,23 @@ class RecipeEditorViewModel(
                             recipeIngredients = existing.ingredients,
                             steps = existing.steps,
                             catalogIngredients = loaded.catalog,
+                            recipeGroups = loaded.recipeGroups,
+                            globalRecipes = loaded.globalRecipes,
                             canEdit = loaded.canEdit,
                         )
                     } else {
                         current.copy(
                             activeHouseholdId = loaded.householdId,
                             editingRecipeId = if (householdSwitched) null else current.editingRecipeId,
+                            isGlobal = if (householdSwitched) true else current.isGlobal,
+                            isScopeLocked = if (householdSwitched) false else current.isScopeLocked,
+                            selectedGroupId = if (householdSwitched) null else current.selectedGroupId,
+                            variantLabel = if (householdSwitched) "" else current.variantLabel,
+                            dismissedSimilarPrompt = if (householdSwitched) false else current.dismissedSimilarPrompt,
                             recipeSource = if (householdSwitched) RecipeSource.USER else current.recipeSource,
                             catalogIngredients = loaded.catalog,
+                            recipeGroups = loaded.recipeGroups,
+                            globalRecipes = loaded.globalRecipes,
                             canEdit = loaded.canEdit,
                             title = if (householdSwitched) "" else current.title,
                             servingsText = if (householdSwitched) "2" else current.servingsText,
@@ -266,16 +387,24 @@ class RecipeEditorViewModel(
         val householdId: HouseholdId? = null,
         val catalog: List<Ingredient> = emptyList(),
         val existingRecipe: Recipe? = null,
+        val recipeGroups: List<RecipeGroup> = emptyList(),
+        val globalRecipes: List<Recipe> = emptyList(),
         val canEdit: Boolean = false,
+        val initTarget: EditorInitTarget? = null,
     )
 
     override fun reduce(state: RecipeEditorState, intent: RecipeEditorIntent): RecipeEditorState = when (intent) {
-        is RecipeEditorIntent.TitleChanged -> state.copy(title = intent.value, errorMessage = null)
+        is RecipeEditorIntent.SetGlobal -> if (state.isScopeLocked) state else state.copy(isGlobal = intent.isGlobal, errorMessage = null)
+        is RecipeEditorIntent.VariantLabelChanged -> state.copy(variantLabel = intent.value, errorMessage = null)
+        is RecipeEditorIntent.SelectGroup -> state.copy(selectedGroupId = intent.groupId, errorMessage = null)
+        RecipeEditorIntent.DismissSimilarPrompt -> state.copy(dismissedSimilarPrompt = true)
+        is RecipeEditorIntent.TitleChanged -> state.copy(title = intent.value, dismissedSimilarPrompt = false, errorMessage = null)
         is RecipeEditorIntent.ServingsChanged -> state.copy(servingsText = intent.value.filter(Char::isDigit).take(3), errorMessage = null)
         is RecipeEditorIntent.PrepMinutesChanged -> state.copy(prepMinutesText = intent.value.filter(Char::isDigit).take(4), errorMessage = null)
         is RecipeEditorIntent.CookMinutesChanged -> state.copy(cookMinutesText = intent.value.filter(Char::isDigit).take(4), errorMessage = null)
         is RecipeEditorIntent.AddIngredient -> state.copy(
             recipeIngredients = state.recipeIngredients + intent.item,
+            dismissedSimilarPrompt = false,
             errorMessage = null,
         )
         is RecipeEditorIntent.RemoveIngredient -> state.copy(
@@ -306,8 +435,23 @@ class RecipeEditorViewModel(
     override fun handleIntent(intent: RecipeEditorIntent) {
         when (intent) {
             is RecipeEditorIntent.Init -> {
-                editingIdFlow.value = intent.recipeId
-                updateState { it.copy(editingRecipeId = intent.recipeId) }
+                val target = EditorInitTarget(
+                    recipeId = intent.recipeId,
+                    isGlobal = intent.isGlobal,
+                    forkFromRecipeId = intent.forkFromRecipeId,
+                    targetGroupId = intent.targetGroupId,
+                )
+                initTargetFlow.value = target
+                val lock = intent.recipeId != null || intent.forkFromRecipeId != null
+                updateState {
+                    it.copy(
+                        editingRecipeId = intent.recipeId,
+                        isGlobal = intent.isGlobal || intent.forkFromRecipeId != null,
+                        isScopeLocked = lock,
+                        selectedGroupId = intent.targetGroupId,
+                        dismissedSimilarPrompt = false,
+                    )
+                }
             }
             is RecipeEditorIntent.CreateIngredientInline -> createIngredientInline(intent)
             RecipeEditorIntent.Save -> save()
@@ -323,18 +467,109 @@ class RecipeEditorViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
+        val baseUnit = intent.baseUnit.baseUnit
+        val threshold = when (val p = InventoryValidation.parseOptionalPositiveDouble(intent.lowStockThresholdText, "lowStockThreshold")) {
+            is AppResult.Success -> p.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = p.error.message) }
+                return
+            }
+        }
+        val packQty = when (val p = InventoryValidation.parseOptionalPositiveDouble(intent.usualPackQtyText, "usualPack")) {
+            is AppResult.Success -> p.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = p.error.message) }
+                return
+            }
+        }
+        val packUnit = if (packQty != null) (intent.usualPackUnit ?: baseUnit) else null
+        InventoryValidation.validateUsualPack(packQty, packUnit, baseUnit)?.let {
+            updateState { s -> s.copy(errorMessage = it.message) }
+            return
+        }
+        val nutrition = when (
+            val p = InventoryValidation.parseOptionalNutrition(
+                kcalText = intent.kcalText,
+                sugarText = intent.sugarText,
+                sodiumText = intent.sodiumText,
+                fatText = intent.fatText,
+                proteinText = intent.proteinText,
+                carbsText = intent.carbsText,
+            )
+        ) {
+            is AppResult.Success -> p.data
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = p.error.message) }
+                return
+            }
+        }
         updateState { it.copy(isBusy = true, errorMessage = null) }
         viewModelScope.launch {
+            var resolvedCanonicalId = intent.canonicalIngredientId
+            var resolvedForm = intent.form
+            if (resolvedCanonicalId == null && intent.name.isNotBlank()) {
+                val auto = CanonicalIngredientCatalog.findBestAutoLink(
+                    name = intent.name,
+                    category = intent.category,
+                    form = resolvedForm,
+                    overlay = current.canonicalCatalog,
+                )
+                if (auto != null) {
+                    resolvedCanonicalId = auto.id
+                    if (resolvedForm == IngredientForm.OTHER) resolvedForm = auto.form
+                }
+            }
+            resolvedCanonicalId?.let { cid ->
+                val conflict = current.catalogIngredients.firstOrNull { it.canonicalIngredientId == cid }
+                if (conflict != null) {
+                    updateState { it.copy(isBusy = false, errorMessage = "Already linked to \"${conflict.name}\" in your fridge.") }
+                    return@launch
+                }
+            }
             val input = CreateIngredientInput(
                 name = intent.name.trim(),
                 defaultZone = intent.defaultZone,
                 trackingMode = intent.trackingMode,
-                baseUnit = intent.baseUnit.baseUnit,
+                baseUnit = baseUnit,
                 stapleLevel = if (intent.trackingMode == TrackingMode.LEVEL) StapleLevel.FULL else null,
+                lowStockThreshold = threshold,
+                usualPackQty = packQty,
+                usualPackUnit = packUnit,
+                nutritionPer100Unit = nutrition,
+                category = intent.category,
+                canonicalIngredientId = resolvedCanonicalId,
+                form = resolvedForm,
             )
             when (val res = inventoryRepository.createIngredient(hid, input)) {
                 is AppResult.Success -> {
-                    analyticsTracker.logEvent("ingredient_created", mapOf("source" to "recipe_editor"))
+                    val createdName = intent.name.trim()
+                    if (createdName.isNotEmpty()) {
+                        if (resolvedCanonicalId != null) {
+                            canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
+                        } else {
+                            val canon = canonicalIngredientRepository.createOrReuse(
+                                CreateCanonicalIngredientInput(
+                                    canonicalName = createdName,
+                                    baseConcept = CanonicalIngredientCatalog.slugifyConcept(createdName),
+                                    form = resolvedForm,
+                                    category = intent.category,
+                                    defaultZone = intent.defaultZone,
+                                    baseUnit = baseUnit,
+                                    nutritionPer100Unit = nutrition,
+                                ),
+                            )
+                            if (canon is AppResult.Success) {
+                                inventoryRepository.bulkLinkCanonicalIngredients(
+                                    hid,
+                                    mapOf(res.data.id to (canon.data.id to canon.data.form)),
+                                )
+                            }
+                        }
+                    }
+                    analyticsTracker.logEvent(
+                        "ingredient_created",
+                        mapOf("source" to "recipe_editor", "category" to intent.category.name, "form" to resolvedForm.name),
+                    )
                     updateState {
                         it.copy(
                             isBusy = false,
@@ -365,6 +600,12 @@ class RecipeEditorViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
+        if (current.isGlobal) {
+            RecipeValidation.validateVariantLabel(current.variantLabel)?.let {
+                updateState { s -> s.copy(errorMessage = it.message) }
+                return
+            }
+        }
         RecipeValidation.validateServings(servings)?.let {
             updateState { s -> s.copy(errorMessage = it.message) }
             return
@@ -387,31 +628,60 @@ class RecipeEditorViewModel(
         }
 
         val isEdit = current.editingRecipeId != null
+        val normalizedIngredients = current.recipeIngredients.map { req ->
+            val withCanonical = if (req.canonicalIngredientId != null) {
+                req
+            } else {
+                val local = byId[req.ingredientId]
+                req.copy(
+                    canonicalIngredientId = local?.canonicalIngredientId,
+                    form = local?.form,
+                )
+            }
+            if (current.isGlobal && withCanonical.canonicalIngredientId != null) {
+                withCanonical.copy(ingredientId = IngredientId(""))
+            } else {
+                withCanonical
+            }
+        }
         val recipe = Recipe(
             id = current.editingRecipeId ?: RecipeId(""),
             title = current.title.trim(),
             servings = servings,
             source = current.recipeSource,
-            ingredients = current.recipeIngredients,
+            ingredients = normalizedIngredients,
             steps = current.steps.map { it.trim() }.filter { it.isNotEmpty() },
             prepMinutes = prep,
             cookMinutes = cook,
+            scope = if (current.isGlobal) RecipeScope.GLOBAL else RecipeScope.HOUSEHOLD,
+            groupId = if (current.isGlobal) current.selectedGroupId else null,
+            variantLabel = if (current.isGlobal) current.variantLabel.trim().ifEmpty { null } else null,
         )
 
         updateState { it.copy(isBusy = true, errorMessage = null) }
         viewModelScope.launch {
-            when (val res = recipeRepository.upsertRecipe(hid, recipe)) {
+            val res = if (current.isGlobal) {
+                recipeRepository.upsertGlobalRecipe(
+                    recipe = recipe,
+                    targetGroupId = current.selectedGroupId,
+                    newGroupTitle = current.title.trim(),
+                )
+            } else {
+                recipeRepository.upsertRecipe(hid, recipe)
+            }
+            when (res) {
                 is AppResult.Success -> {
                     analyticsTracker.logEvent(
                         "recipe_saved",
                         mapOf(
                             "is_edit" to isEdit.toString(),
+                            "scope" to recipe.scope.name,
                             "ingredient_count" to recipe.ingredients.size.toString(),
                             "step_count" to recipe.steps.size.toString(),
                         ),
                     )
                     updateState { it.copy(isBusy = false, errorMessage = null) }
-                    emitEffect(RecipeEditorEffect.Saved(res.data.id))
+                    emitEffect(RecipeEditorEffect.Saved(res.data.id, current.isGlobal))
                 }
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "recipe_editor_save")
@@ -422,13 +692,16 @@ class RecipeEditorViewModel(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RecipeEditorScreen(
     recipeId: RecipeId?,
     onBack: () -> Unit,
-    onSaved: (RecipeId) -> Unit,
+    onSaved: (RecipeId, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    initialIsGlobal: Boolean = true,
+    forkFromRecipeId: RecipeId? = null,
+    initialTargetGroupId: RecipeGroupId? = null,
     viewModel: RecipeEditorViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -436,14 +709,21 @@ fun RecipeEditorScreen(
     var pendingCreatedIngredientId by rememberSaveable { mutableStateOf<String?>(null) }
     var draftStepText by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(recipeId) {
-        viewModel.onIntent(RecipeEditorIntent.Init(recipeId))
+    LaunchedEffect(recipeId, initialIsGlobal, forkFromRecipeId, initialTargetGroupId) {
+        viewModel.onIntent(
+            RecipeEditorIntent.Init(
+                recipeId = recipeId,
+                isGlobal = initialIsGlobal,
+                forkFromRecipeId = forkFromRecipeId,
+                targetGroupId = initialTargetGroupId,
+            ),
+        )
     }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is RecipeEditorEffect.Saved -> onSaved(effect.recipeId)
+                is RecipeEditorEffect.Saved -> onSaved(effect.recipeId, effect.isGlobal)
                 is RecipeEditorEffect.IngredientCreated -> {
                     pendingCreatedIngredientId = effect.ingredient.id.value
                 }
@@ -456,7 +736,15 @@ fun RecipeEditorScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text(if (state.isEditMode) "Edit Recipe" else "New Recipe") },
+                title = {
+                    Text(
+                        when {
+                            state.isEditMode -> "Edit Recipe"
+                            forkFromRecipeId != null -> "Fork as Variant"
+                            else -> "New Recipe"
+                        },
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -485,7 +773,7 @@ fun RecipeEditorScreen(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
-                        Text(if (state.isEditMode) "Save Changes" else "Create Recipe")
+                        Text(if (state.isEditMode) "Save Changes" else if (state.isGlobal) "Publish Recipe" else "Save Private Recipe")
                     }
                 }
             }
@@ -506,6 +794,25 @@ fun RecipeEditorScreen(
                 }
             }
 
+            if (!state.isScopeLocked) {
+                item {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                            selected = state.isGlobal,
+                            enabled = state.canEdit && !state.isBusy,
+                            onClick = { viewModel.onIntent(RecipeEditorIntent.SetGlobal(true)) },
+                        ) { Text("Global (Shared)") }
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                            selected = !state.isGlobal,
+                            enabled = state.canEdit && !state.isBusy,
+                            onClick = { viewModel.onIntent(RecipeEditorIntent.SetGlobal(false)) },
+                        ) { Text("Private (Household)") }
+                    }
+                }
+            }
+
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -523,6 +830,35 @@ fun RecipeEditorScreen(
                             enabled = state.canEdit && !state.isBusy,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (state.isGlobal) {
+                            OutlinedTextField(
+                                value = state.variantLabel,
+                                onValueChange = { viewModel.onIntent(RecipeEditorIntent.VariantLabelChanged(it)) },
+                                label = { Text("Variant label (optional, e.g. Spicy, Low Sodium)") },
+                                singleLine = true,
+                                enabled = state.canEdit && !state.isBusy,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            state.selectedGroup?.let { grp ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Variant of: ${grp.canonicalTitle}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!state.isEditMode && forkFromRecipeId == null) {
+                                        TextButton(onClick = { viewModel.onIntent(RecipeEditorIntent.SelectGroup(null)) }) {
+                                            Text("Detach")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = state.servingsText,
@@ -551,6 +887,43 @@ fun RecipeEditorScreen(
                                 enabled = state.canEdit && !state.isBusy,
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    }
+                }
+            }
+
+            if (state.similarDishCandidates.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Similar dish found — add as a variant?",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                TextButton(onClick = { viewModel.onIntent(RecipeEditorIntent.DismissSimilarPrompt) }) {
+                                    Text("Keep Separate")
+                                }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.similarDishCandidates.forEach { candidate ->
+                                    AssistChip(
+                                        onClick = { viewModel.onIntent(RecipeEditorIntent.SelectGroup(candidate.group.id)) },
+                                        label = { Text("Attach: ${candidate.group.canonicalTitle}") },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -594,7 +967,10 @@ fun RecipeEditorScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                             Text(
-                                text = "${QuantityFormatter.formatCompactNumber(item.quantity)} ${item.unit.label}",
+                                text = buildString {
+                                    append("${QuantityFormatter.formatCompactNumber(item.quantity)} ${item.unit.label}")
+                                    item.form?.takeIf { it != IngredientForm.OTHER }?.let { append(" • ${it.displayLabel}") }
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -682,14 +1058,13 @@ fun RecipeEditorScreen(
     if (showAddIngredientSheet) {
         AddRecipeIngredientSheet(
             catalogIngredients = state.catalogIngredients,
+            canonicalCatalog = state.canonicalCatalog,
             selectedCreatedId = pendingCreatedIngredientId,
             onConsumeCreatedId = { pendingCreatedIngredientId = null },
             isBusy = state.isBusy,
             errorMessage = state.errorMessage,
             onClearError = { viewModel.onIntent(RecipeEditorIntent.ClearError) },
-            onCreateIngredient = { name, zone, unit, mode ->
-                viewModel.onIntent(RecipeEditorIntent.CreateIngredientInline(name, zone, unit, mode))
-            },
+            onCreateIngredient = { viewModel.onIntent(it) },
             onAddIngredient = { item ->
                 viewModel.onIntent(RecipeEditorIntent.AddIngredient(item))
                 showAddIngredientSheet = false
@@ -707,35 +1082,42 @@ fun RecipeEditorScreen(
 @Composable
 private fun AddRecipeIngredientSheet(
     catalogIngredients: List<Ingredient>,
+    canonicalCatalog: List<CanonicalIngredient>,
     selectedCreatedId: String?,
     onConsumeCreatedId: () -> Unit,
     isBusy: Boolean,
     errorMessage: String?,
     onClearError: () -> Unit,
-    onCreateIngredient: (String, StorageZone, UnitType, TrackingMode) -> Unit,
+    onCreateIngredient: (RecipeEditorIntent.CreateIngredientInline) -> Unit,
     onAddIngredient: (RecipeIngredient) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedLocalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedCanonicalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedDisplayName by rememberSaveable { mutableStateOf("") }
+    var selectedBaseUnitName by rememberSaveable { mutableStateOf(UnitType.GRAM.name) }
+    var selectedFormName by rememberSaveable { mutableStateOf<String?>(null) }
     var showInlineCreate by rememberSaveable { mutableStateOf(false) }
-
-    var newIngName by rememberSaveable { mutableStateOf("") }
-    var newIngZoneName by rememberSaveable { mutableStateOf(StorageZone.FRIDGE.name) }
-    var newIngUnitName by rememberSaveable { mutableStateOf(UnitType.GRAM.name) }
-    var newIngModeName by rememberSaveable { mutableStateOf(TrackingMode.EXACT.name) }
+    var newIngForm by remember { mutableStateOf(IngredientFormValues()) }
 
     var qtyText by rememberSaveable { mutableStateOf("") }
     var unitName by rememberSaveable { mutableStateOf(UnitType.GRAM.name) }
     var isOptional by rememberSaveable { mutableStateOf(false) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val selectedIngredient = catalogIngredients.firstOrNull { it.id.value == selectedId }
+    val hasSelection = selectedLocalId != null || selectedCanonicalId != null
+    val selectedBaseUnit = UnitType.entries.firstOrNull { it.name == selectedBaseUnitName } ?: UnitType.GRAM
+    val selectedLocal = catalogIngredients.firstOrNull { it.id.value == selectedLocalId }
 
     LaunchedEffect(selectedCreatedId, catalogIngredients) {
         if (selectedCreatedId != null && catalogIngredients.any { it.id.value == selectedCreatedId }) {
             val ing = catalogIngredients.first { it.id.value == selectedCreatedId }
-            selectedId = ing.id.value
+            selectedLocalId = ing.id.value
+            selectedCanonicalId = ing.canonicalIngredientId?.value
+            selectedDisplayName = ing.name
+            selectedBaseUnitName = ing.baseUnit.name
+            selectedFormName = ing.form.name
             showInlineCreate = false
             unitName = ing.baseUnit.name
             qtyText = ""
@@ -746,12 +1128,11 @@ private fun AddRecipeIngredientSheet(
         }
     }
 
-    val compatibleUnits = remember(selectedIngredient?.baseUnit, selectedIngredient?.trackingMode) {
-        val ing = selectedIngredient
-        if (ing == null || ing.trackingMode == TrackingMode.LEVEL) {
+    val compatibleUnits = remember(selectedBaseUnit, selectedLocal?.trackingMode) {
+        if (selectedLocal?.trackingMode == TrackingMode.LEVEL) {
             UnitType.entries
         } else {
-            UnitType.entries.filter { it.family == ing.baseUnit.family }
+            UnitType.entries.filter { it.family == selectedBaseUnit.family }
         }
     }
 
@@ -771,46 +1152,13 @@ private fun AddRecipeIngredientSheet(
             (localError ?: errorMessage)?.let { ErrorBanner(it) }
 
             if (showInlineCreate) {
-                OutlinedTextField(
-                    value = newIngName,
-                    onValueChange = { newIngName = it },
-                    label = { Text("Ingredient name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                IngredientFormFields(
+                    values = newIngForm,
+                    onValuesChange = { newIngForm = it },
+                    enabled = !isBusy,
+                    moreDetailsInitiallyExpanded = false,
+                    canonicalCatalog = canonicalCatalog,
                 )
-                Text("Default zone", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StorageZone.entries.forEach { z ->
-                        FilterChip(
-                            selected = newIngZoneName == z.name,
-                            onClick = { newIngZoneName = z.name },
-                            label = { Text(z.name.lowercase().replaceFirstChar(Char::uppercase)) },
-                        )
-                    }
-                }
-                Text("Base unit", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(UnitType.GRAM, UnitType.MILLILITER, UnitType.PIECE).forEach { u ->
-                        FilterChip(
-                            selected = newIngUnitName == u.name,
-                            onClick = { newIngUnitName = u.name },
-                            label = { Text(u.label) },
-                        )
-                    }
-                }
-                Text("Tracking mode", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = newIngModeName == TrackingMode.EXACT.name,
-                        onClick = { newIngModeName = TrackingMode.EXACT.name },
-                        label = { Text("Exact Qty") },
-                    )
-                    FilterChip(
-                        selected = newIngModeName == TrackingMode.LEVEL.name,
-                        onClick = { newIngModeName = TrackingMode.LEVEL.name },
-                        label = { Text("Staple Level") },
-                    )
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         localError = null
@@ -820,46 +1168,117 @@ private fun AddRecipeIngredientSheet(
                     Button(
                         enabled = !isBusy,
                         onClick = {
-                            val zone = StorageZone.entries.firstOrNull { it.name == newIngZoneName } ?: StorageZone.FRIDGE
-                            val unit = UnitType.entries.firstOrNull { it.name == newIngUnitName } ?: UnitType.GRAM
-                            val mode = TrackingMode.entries.firstOrNull { it.name == newIngModeName } ?: TrackingMode.EXACT
-                            onCreateIngredient(newIngName, zone, unit, mode)
+                            onCreateIngredient(
+                                RecipeEditorIntent.CreateIngredientInline(
+                                    name = newIngForm.name,
+                                    defaultZone = newIngForm.defaultZone,
+                                    baseUnit = newIngForm.baseUnit,
+                                    trackingMode = newIngForm.trackingMode,
+                                    category = newIngForm.category,
+                                    form = newIngForm.form,
+                                    canonicalIngredientId = newIngForm.canonicalIngredientId,
+                                    lowStockThresholdText = newIngForm.lowStockThresholdText,
+                                    usualPackQtyText = newIngForm.usualPackQtyText,
+                                    usualPackUnit = newIngForm.usualPackUnit,
+                                    kcalText = newIngForm.kcalText,
+                                    sugarText = newIngForm.sugarText,
+                                    sodiumText = newIngForm.sodiumText,
+                                    fatText = newIngForm.fatText,
+                                    proteinText = newIngForm.proteinText,
+                                    carbsText = newIngForm.carbsText,
+                                ),
+                            )
                         },
                     ) { Text("Create & Select") }
                 }
-            } else if (selectedIngredient == null) {
+            } else if (!hasSelection) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    label = { Text("Search ingredients") },
+                    label = { Text("Search fridge or global catalog") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                catalogIngredients.filter {
-                    search.isBlank() || it.name.contains(search.trim(), ignoreCase = true)
-                }.take(12).forEach { ing ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                selectedId = ing.id.value
-                                unitName = ing.baseUnit.name
-                                qtyText = ""
-                                isOptional = false
-                                localError = null
-                                onClearError()
-                            }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(ing.name, style = MaterialTheme.typography.bodyLarge)
-                        Text(ing.baseUnit.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val q = search.trim()
+                val localHits = catalogIngredients.filter {
+                    q.isBlank() || it.name.contains(q, ignoreCase = true)
+                }.take(8)
+                val localCanonicalIds = localHits.mapNotNull { it.canonicalIngredientId }.toSet()
+                val globalHits = if (q.length >= 2) {
+                    CanonicalIngredientCatalog.findMatches(
+                        query = q,
+                        overlay = canonicalCatalog,
+                        catalogAlreadyMerged = true,
+                        limit = 8,
+                    ).map { it.canonical }.filterNot { it.id in localCanonicalIds }
+                } else {
+                    emptyList()
+                }
+                if (localHits.isNotEmpty()) {
+                    Text("In Your Fridge", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    localHits.forEach { ing ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedLocalId = ing.id.value
+                                    selectedCanonicalId = ing.canonicalIngredientId?.value
+                                    selectedDisplayName = ing.name
+                                    selectedBaseUnitName = ing.baseUnit.name
+                                    selectedFormName = ing.form.name
+                                    unitName = ing.baseUnit.name
+                                    qtyText = ""
+                                    isOptional = false
+                                    localError = null
+                                    onClearError()
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(ing.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Text(ing.baseUnit.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider()
                     }
-                    HorizontalDivider()
+                }
+                if (globalHits.isNotEmpty()) {
+                    Text("Global Catalog", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    globalHits.forEach { canon ->
+                        val matchingFridge = catalogIngredients.firstOrNull { it.canonicalIngredientId == canon.id }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedLocalId = matchingFridge?.id?.value
+                                    selectedCanonicalId = canon.id.value
+                                    selectedDisplayName = matchingFridge?.name ?: canon.canonicalName
+                                    selectedBaseUnitName = (matchingFridge?.baseUnit ?: canon.baseUnit).name
+                                    selectedFormName = canon.form.name
+                                    unitName = (matchingFridge?.baseUnit ?: canon.baseUnit).name
+                                    qtyText = ""
+                                    isOptional = false
+                                    localError = null
+                                    onClearError()
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(canon.canonicalName, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = "${canon.form.displayLabel}${if (matchingFridge != null) " • In fridge" else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(canon.baseUnit.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider()
+                    }
                 }
                 TextButton(
                     onClick = {
-                        newIngName = search.trim()
+                        newIngForm = IngredientFormValues().withName(q)
                         showInlineCreate = true
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -873,11 +1292,12 @@ private fun AddRecipeIngredientSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(selectedIngredient.name, style = MaterialTheme.typography.titleMedium)
+                    Text(selectedDisplayName, style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = {
                         localError = null
                         onClearError()
-                        selectedId = null
+                        selectedLocalId = null
+                        selectedCanonicalId = null
                     }) { Text("Change") }
                 }
                 OutlinedTextField(
@@ -913,14 +1333,19 @@ private fun AddRecipeIngredientSheet(
                             localError = "Enter a quantity greater than 0."
                             return@Button
                         }
-                        val unit = UnitType.entries.firstOrNull { it.name == unitName } ?: selectedIngredient.baseUnit
+                        val unit = UnitType.entries.firstOrNull { it.name == unitName } ?: selectedBaseUnit
+                        val parsedForm = selectedFormName?.let { raw ->
+                            IngredientForm.entries.firstOrNull { it.name == raw }
+                        }
                         onAddIngredient(
                             RecipeIngredient(
-                                ingredientId = selectedIngredient.id,
+                                ingredientId = IngredientId(selectedLocalId.orEmpty()),
                                 quantity = qty,
                                 unit = unit,
                                 isOptional = isOptional,
-                                ingredientName = selectedIngredient.name,
+                                ingredientName = selectedDisplayName,
+                                canonicalIngredientId = selectedCanonicalId?.let(::CanonicalIngredientId),
+                                form = parsedForm,
                             ),
                         )
                     },

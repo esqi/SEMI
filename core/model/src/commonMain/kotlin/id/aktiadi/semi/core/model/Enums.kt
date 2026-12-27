@@ -30,6 +30,9 @@ enum class StockEventType { BUY, COOK, WASTE, ADJUST }
 enum class RecipeSource { USER, AI }
 
 @Serializable
+enum class RecipeScope { GLOBAL, HOUSEHOLD }
+
+@Serializable
 enum class FoodCategory {
     GENERAL,
     MEAT_POULTRY,

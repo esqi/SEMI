@@ -23,6 +23,14 @@
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "recommendedEatBy", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "globalRecipes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "groupId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
