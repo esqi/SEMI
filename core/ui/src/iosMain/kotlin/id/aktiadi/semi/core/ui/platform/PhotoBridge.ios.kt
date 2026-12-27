@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.interpretObjCPointerOrNull
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
@@ -16,9 +17,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
+import platform.CoreFoundation.CFDataRef
+import platform.CoreFoundation.CFDictionaryGetValue
+import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
+import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
+import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
+import platform.ImageIO.CGImageSourceCreateWithData
+import platform.ImageIO.kCGImagePropertyPixelHeight
+import platform.ImageIO.kCGImagePropertyPixelWidth
+import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
+import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
+import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
+import platform.Foundation.CFBridgingRelease
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
+import platform.Foundation.NSNumber
 import platform.Foundation.dataWithBytes
 import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerFilter
@@ -40,6 +57,10 @@ import platform.UIKit.UIWindowScene
 import platform.darwin.NSObject
 import platform.posix.memcpy
 import kotlin.math.max
+
+private const val MAX_RAW_IMAGE_BYTES = 20L * 1024L * 1024L
+private const val MAX_SOURCE_DIMENSION_PX = 12_000
+private const val MAX_DISPLAY_DIMENSION_PX = 2_048
 
 private val activePickerDelegates = mutableSetOf<NSObject>()
 
@@ -183,28 +204,35 @@ actual suspend fun compressToJpeg(
     maxDimensionPx: Int,
 ): ByteArray = withContext(Dispatchers.Default) {
     require(bytes.isNotEmpty()) { "Image bytes must not be empty" }
+    require(bytes.size.toLong() <= MAX_RAW_IMAGE_BYTES) { "Selected image exceeds maximum allowed size" }
     require(maxBytes > 0) { "maxBytes must be positive" }
     require(maxDimensionPx > 0) { "maxDimensionPx must be positive" }
 
     val nsData = bytes.usePinned { pinned ->
         NSData.dataWithBytes(pinned.addressOf(0), bytes.size.toULong())
     }
-    val original = UIImage.imageWithData(nsData)
-        ?: throw IllegalArgumentException("Unable to decode image data")
-
-    val (origW, origH) = original.size.useContents { width to height }
-    val largestSide = max(origW, origH)
-    val resized = if (largestSide > maxDimensionPx && largestSide > 0.0) {
-        val scale = maxDimensionPx.toDouble() / largestSide
-        val targetW = (origW * scale).coerceAtLeast(1.0)
-        val targetH = (origH * scale).coerceAtLeast(1.0)
-        val renderer = UIGraphicsImageRenderer(size = CGSizeMake(targetW, targetH))
-        renderer.imageWithActions {
-            original.drawInRect(CGRectMake(0.0, 0.0, targetW, targetH))
-        }
-    } else {
-        original
+    val dims = readImagePixelDimensions(nsData)
+        ?: throw IllegalArgumentException("Unable to decode image dimensions")
+    if (dims.first > MAX_SOURCE_DIMENSION_PX || dims.second > MAX_SOURCE_DIMENSION_PX) {
+        throw IllegalArgumentException("Image dimensions are too large to process safely")
     }
+    val resized = createDownsampledUiImage(nsData, maxDimensionPx)
+        ?: UIImage.imageWithData(nsData)?.let { original ->
+            val (origW, origH) = original.size.useContents { width to height }
+            val largestSide = max(origW, origH)
+            if (largestSide > maxDimensionPx && largestSide > 0.0) {
+                val scale = maxDimensionPx.toDouble() / largestSide
+                val targetW = (origW * scale).coerceAtLeast(1.0)
+                val targetH = (origH * scale).coerceAtLeast(1.0)
+                val renderer = UIGraphicsImageRenderer(size = CGSizeMake(targetW, targetH))
+                renderer.imageWithActions {
+                    original.drawInRect(CGRectMake(0.0, 0.0, targetW, targetH))
+                }
+            } else {
+                original
+            }
+        }
+        ?: throw IllegalArgumentException("Unable to decode image data")
 
     var lastSize = 0
     for (qualityPercent in 85 downTo 25 step 10) {
@@ -221,18 +249,90 @@ actual suspend fun compressToJpeg(
     )
 }
 
+@OptIn(ExperimentalForeignApi::class)
 actual fun decodeImageBitmap(bytes: ByteArray): ImageBitmap? {
-    if (bytes.isEmpty()) return null
+    if (bytes.isEmpty() || bytes.size.toLong() > MAX_RAW_IMAGE_BYTES) return null
     return try {
-        SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+        val nsData = bytes.usePinned { pinned ->
+            NSData.dataWithBytes(pinned.addressOf(0), bytes.size.toULong())
+        }
+        val dims = readImagePixelDimensions(nsData) ?: return null
+        if (dims.first > MAX_SOURCE_DIMENSION_PX || dims.second > MAX_SOURCE_DIMENSION_PX) return null
+        val displayBytes = if (max(dims.first, dims.second) > MAX_DISPLAY_DIMENSION_PX) {
+            val downsampled = createDownsampledUiImage(nsData, MAX_DISPLAY_DIMENSION_PX) ?: return null
+            UIImageJPEGRepresentation(downsampled, 0.9)?.toByteArray() ?: return null
+        } else {
+            bytes
+        }
+        SkiaImage.makeFromEncoded(displayBytes).toComposeImageBitmap()
     } catch (_: Exception) {
         null
     }
 }
 
 @OptIn(ExperimentalForeignApi::class)
+private fun readImagePixelDimensions(nsData: NSData): Pair<Int, Int>? {
+    val cfData = CFBridgingRetain(nsData) ?: return null
+    val source = try {
+        CGImageSourceCreateWithData(cfData as CFDataRef, null)
+    } finally {
+        CFRelease(cfData)
+    } ?: return null
+    try {
+        val propsRef = CGImageSourceCopyPropertiesAtIndex(source, 0u, null) ?: return null
+        try {
+            val wPtr = CFDictionaryGetValue(propsRef, kCGImagePropertyPixelWidth) ?: return null
+            val hPtr = CFDictionaryGetValue(propsRef, kCGImagePropertyPixelHeight) ?: return null
+            val w = interpretObjCPointerOrNull<NSNumber>(wPtr.rawValue)?.intValue ?: return null
+            val h = interpretObjCPointerOrNull<NSNumber>(hPtr.rawValue)?.intValue ?: return null
+            if (w <= 0 || h <= 0) return null
+            return w to h
+        } finally {
+            CFRelease(propsRef)
+        }
+    } finally {
+        CFRelease(source)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun createDownsampledUiImage(nsData: NSData, maxDimensionPx: Int): UIImage? {
+    val cfData = CFBridgingRetain(nsData) ?: return null
+    val source = try {
+        CGImageSourceCreateWithData(cfData as CFDataRef, null)
+    } finally {
+        CFRelease(cfData)
+    } ?: return null
+    try {
+        val alwaysKey = CFBridgingRelease(CFRetain(kCGImageSourceCreateThumbnailFromImageAlways))
+        val transformKey = CFBridgingRelease(CFRetain(kCGImageSourceCreateThumbnailWithTransform))
+        val maxSizeKey = CFBridgingRelease(CFRetain(kCGImageSourceThumbnailMaxPixelSize))
+        val opts = mapOf<Any?, Any?>(
+            alwaysKey to true,
+            transformKey to true,
+            maxSizeKey to maxDimensionPx,
+        )
+        val cfOpts = CFBridgingRetain(opts) ?: return null
+        val cgImage = try {
+            CGImageSourceCreateThumbnailAtIndex(source, 0u, cfOpts as CFDictionaryRef)
+        } finally {
+            CFRelease(cfOpts)
+        } ?: return null
+        return try {
+            UIImage.imageWithCGImage(cgImage)
+        } finally {
+            CFRelease(cgImage)
+        }
+    } finally {
+        CFRelease(source)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
 private fun NSData.toByteArray(): ByteArray {
-    val size = length.toInt()
+    val sizeLong = length.toLong()
+    require(sizeLong in 0L..MAX_RAW_IMAGE_BYTES) { "Selected image exceeds maximum allowed size" }
+    val size = sizeLong.toInt()
     val out = ByteArray(size)
     if (out.isNotEmpty()) {
         out.usePinned { pinned ->

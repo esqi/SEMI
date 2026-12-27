@@ -3,7 +3,7 @@ package id.aktiadi.semi.core.ui.platform
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.time.Clock
+import kotlin.time.TimeSource
 
 /**
  * Platform-backed preference persistence for the opt-in Biometric App Lock toggle.
@@ -22,10 +22,12 @@ data class AppLockState(
  * Pure, unit-testable state machine controlling cold-launch and 60-second background relock.
  * Uses idempotent per-flow tokens so double-taps never leave background relock permanently suppressed.
  */
+private val monotonicOrigin = TimeSource.Monotonic.markNow()
+
 class AppLockStateMachine(
     initialEnabled: Boolean,
     private val gracePeriodMs: Long = DEFAULT_GRACE_PERIOD_MS,
-    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val nowMillis: () -> Long = { monotonicOrigin.elapsedNow().inWholeMilliseconds },
 ) {
     private var enabled: Boolean = initialEnabled
     private var locked: Boolean = initialEnabled

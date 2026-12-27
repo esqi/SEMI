@@ -17,3 +17,12 @@ updates:
       gradle-dependencies:
         patterns:
           - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/rules-tests"
+    schedule:
+      interval: "weekly"
+    groups:
+      rules-tests-npm:
+        patterns:
+          - "*"

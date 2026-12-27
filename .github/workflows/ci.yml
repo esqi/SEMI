@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   # Required so actions/checkout matches this repository's SHA-256 Git object format.
   GIT_DEFAULT_HASH: sha256
@@ -20,29 +23,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Public-repo hygiene check
         run: |
           set -euo pipefail
-          if git ls-files | grep -E '(^|/)(\.firebaserc|google-services\.json|GoogleService-Info\.plist|local\.properties|\.env(\..*)?)$|^\.agents/rules/local-anchors\.md$'; then
+          if git ls-files | grep -E '(^|/)(\.firebaserc|google-services\.json|GoogleService-Info\.plist|local\.properties|\.env(\..*)?|.*service[-_]?account.*\.json)$|\.(jks|keystore|p12|pfx|pem|key|p8|mobileprovision)$|^\.agents/rules/local-anchors\.md$'; then
             echo "::error::Secret/local file is tracked in git."
             exit 1
           fi
-          if git grep -niIE '[a-z0-9-]+\.atlassian\.net'; then
+          if git grep -qlIE -e '[a-z0-9-]+\.atlassian\.net'; then
             echo "::error::Private Atlassian URL found in tracked files."
+            exit 1
+          fi
+          if git grep -qlE -e '-----BEGIN([[:space:]]+[A-Z0-9]+)*[[:space:]]+PRIVATE KEY-----|"type"[[:space:]]*:[[:space:]]*"service_account"|AIza[0-9A-Za-z_-]{35}'; then
+            echo "::error::Credential pattern found in tracked files."
             exit 1
           fi
           echo "Hygiene check passed."
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Create non-secret placeholder google-services.json
         run: |
@@ -118,7 +125,7 @@ jobs:
 
       - name: Upload Kover coverage report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: kover-coverage-report
           path: |
@@ -132,16 +139,16 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Compile iOS Simulator Arm64 Kotlin/Native target
         run: ./gradlew :composeApp:compileKotlinIosSimulatorArm64
@@ -151,16 +158,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
           cache: npm
@@ -170,4 +177,4 @@ jobs:
         run: npm --prefix rules-tests ci
 
       - name: Run Firestore Security Rules unit tests
-        run: npx -y firebase-tools@latest emulators:exec --project demo-semi-rules-test --only firestore "npm --prefix rules-tests test"
+        run: npx -y firebase-tools@16.0.1 emulators:exec --project demo-semi-rules-test --only firestore "npm --prefix rules-tests test"

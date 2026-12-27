@@ -49,8 +49,8 @@ fun quickSubtractFromIosIntent(
     }
     try {
         initSemiIos()
-    } catch (e: Exception) {
-        finish(false, e.message ?: "Failed to initialize SEMI.")
+    } catch (_: Exception) {
+        finish(false, "Failed to initialize SEMI.")
         return
     }
     intentScope.launch {
@@ -59,8 +59,8 @@ fun quickSubtractFromIosIntent(
             finish(outcome.success, outcome.message)
         } catch (_: CancellationException) {
             finish(false, "Stock update was cancelled.")
-        } catch (e: Exception) {
-            finish(false, e.message ?: "Failed to update stock.")
+        } catch (_: Exception) {
+            finish(false, "Failed to update stock.")
         }
     }
 }
@@ -77,8 +77,8 @@ fun undoWidgetSubtractFromIosIntent(
     }
     try {
         initSemiIos()
-    } catch (e: Exception) {
-        finish(false, e.message ?: "Failed to initialize SEMI.")
+    } catch (_: Exception) {
+        finish(false, "Failed to initialize SEMI.")
         return
     }
     intentScope.launch {
@@ -87,8 +87,8 @@ fun undoWidgetSubtractFromIosIntent(
             finish(outcome.success, outcome.message)
         } catch (_: CancellationException) {
             finish(false, "Undo was cancelled.")
-        } catch (e: Exception) {
-            finish(false, e.message ?: "Failed to undo stock update.")
+        } catch (_: Exception) {
+            finish(false, "Failed to undo stock update.")
         }
     }
 }

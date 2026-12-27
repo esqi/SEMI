@@ -54,6 +54,16 @@ xcuserdata/
 local.properties
 google-services.json
 GoogleService-Info.plist
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.p8
+*.mobileprovision
+*service-account*.json
+*serviceAccount*.json
 
 # Node rules tests
 rules-tests/node_modules/

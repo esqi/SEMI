@@ -10,6 +10,8 @@ import {
 import {
   Bytes,
   Timestamp,
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -213,6 +215,19 @@ test("photoBlobs enforce native bytes, MIME types, 160 KB cap, and immutability"
       ...validDoc,
       data: Bytes.fromUint8Array(oversizedBytes),
       byteSize: oversizedBytes.length,
+    }),
+  );
+  // Mismatched byteSize != data.size() denied
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/photoBlobs/p4"), {
+      ...validDoc,
+      byteSize: validBytes.length + 1,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/photoBlobs/p5"), {
+      ...validDoc,
+      byteSize: validBytes.length - 1,
     }),
   );
 });
@@ -817,7 +832,17 @@ test("recipeGroups and globalRecipes enforce auth, existsAfter batching, append-
     source: "USER",
     instructions: "Stir fry rice with garlic, chili, and kecap manis.",
     steps: ["Blend paste", "Stir fry rice"],
-    ingredients: [{ name: "Cooked Rice", qty: 300, unit: "GRAM" }],
+    ingredients: [
+      {
+        ingredientId: "",
+        ingredientName: "Cooked Rice",
+        quantity: 300,
+        unit: "GRAM",
+        isOptional: false,
+        canonicalIngredientId: "cooked_rice__cooked_fried",
+        form: "COOKED_FRIED",
+      },
+    ],
     prepMinutes: 10,
     cookMinutes: 15,
     createdBy: "authorUser",
@@ -922,7 +947,13 @@ test("recipeGroups and globalRecipes enforce auth, existsAfter batching, append-
   await assertFails(
     setDoc(doc(authorDb, "globalRecipes/bad_ingredients"), {
       ...validRecipe,
-      ingredients: Array.from({ length: 101 }, (_, i) => ({ name: `ing ${i}` })),
+      ingredients: Array.from({ length: 101 }, (_, i) => ({
+        ingredientId: `ing_${i}`,
+        ingredientName: `ing ${i}`,
+        quantity: 1,
+        unit: "GRAM",
+        isOptional: false,
+      })),
     }),
   );
   await assertFails(
@@ -1073,4 +1104,549 @@ test("recipeGroups and globalRecipes enforce auth, existsAfter batching, append-
   await assertFails(deleteDoc(doc(otherDb, "recipeGroups/nasi_goreng")));
   await assertFails(deleteDoc(doc(authorDb, "globalRecipes/r1")));
   await assertFails(deleteDoc(doc(otherDb, "globalRecipes/r1")));
+});
+
+test("S-01: non-author append-only updates block multi-element and middle-element poisoning", async () => {
+  const authorDb = testEnv.authenticatedContext("authorUser").firestore();
+  const otherDb = testEnv.authenticatedContext("otherUser").firestore();
+
+  await assertSucceeds(
+    setDoc(doc(authorDb, "globalIngredients/onion__fresh_whole"), {
+      canonicalName: "Onion",
+      baseConcept: "onion",
+      form: "FRESH_WHOLE",
+      category: "VEGETABLES",
+      defaultZone: "PANTRY",
+      baseUnit: "GRAM",
+      unitFamily: "MASS",
+      aliases: ["Bawang Merah", "Shallot"],
+      searchTokens: ["onion", "bawang", "merah", "shallot"],
+      createdBy: "authorUser",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Multi-element alias append rejected
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/onion__fresh_whole"), {
+      aliases: ["Bawang Merah", "Shallot", "Tamanegi", "Red Onion"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Middle-element poison in aliases rejected even with +1 size and valid first/last
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/onion__fresh_whole"), {
+      aliases: ["Bawang Merah", 999, "Shallot"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Middle-element poison in searchTokens rejected
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/onion__fresh_whole"), {
+      searchTokens: ["onion", 999, "bawang", "merah", "shallot"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Single-element poison appended at end rejected
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/onion__fresh_whole"), {
+      aliases: ["Bawang Merah", "Shallot", 123],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Valid single-alias append + multiple searchTokens accepted
+  await assertSucceeds(
+    updateDoc(doc(otherDb, "globalIngredients/onion__fresh_whole"), {
+      aliases: ["Bawang Merah", "Shallot", "Tamanegi Red"],
+      searchTokens: ["onion", "bawang", "merah", "shallot", "tamanegi", "red"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Same checks on recipeGroups (including starting from empty aliases/searchTokens)
+  await assertSucceeds(
+    setDoc(doc(authorDb, "recipeGroups/empty_group"), {
+      canonicalTitle: "Empty Dish",
+      aliases: [],
+      searchTokens: [],
+      createdBy: "authorUser",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(otherDb, "recipeGroups/empty_group"), {
+      aliases: ["First Alias"],
+      searchTokens: ["first", "alias"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(otherDb, "recipeGroups/empty_group"), {
+      aliases: ["First Alias", "Second Alias"],
+      searchTokens: ["first", "alias", "second"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  // Multi-element append on recipeGroups rejected
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/empty_group"), {
+      aliases: ["First Alias", "Second Alias", "Third", "Fourth"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  // Middle-element poison in recipeGroups aliases & searchTokens rejected
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/empty_group"), {
+      aliases: ["First Alias", 42, "Second Alias"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "recipeGroups/empty_group"), {
+      searchTokens: ["first", 42, "alias", "second"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
+test("M-01: array element validation on recipes, globalRecipes, and purchases", async () => {
+  const authorDb = testEnv.authenticatedContext("authorUser").firestore();
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+
+  await assertSucceeds(
+    setDoc(doc(authorDb, "recipeGroups/soto_ayam"), {
+      canonicalTitle: "Soto Ayam",
+      aliases: ["Chicken Soup"],
+      searchTokens: ["soto", "ayam"],
+      createdBy: "authorUser",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  const baseGlobalRecipe = {
+    groupId: "soto_ayam",
+    title: "Soto Ayam Lamongan",
+    servings: 4,
+    ingredients: [
+      {
+        ingredientId: "",
+        ingredientName: "Chicken",
+        quantity: 500,
+        unit: "GRAM",
+        isOptional: false,
+        canonicalIngredientId: "chicken__fresh_cut",
+        form: "FRESH_CUT",
+      },
+    ],
+    createdBy: "authorUser",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // Empty steps list allowed
+  await assertSucceeds(
+    setDoc(doc(authorDb, "globalRecipes/gr_empty_steps"), {
+      ...baseGlobalRecipe,
+      steps: [],
+    }),
+  );
+  // Non-string, empty, and >500-char steps rejected on globalRecipes
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_non_str_step"), {
+      ...baseGlobalRecipe,
+      steps: [123],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_empty_step"), {
+      ...baseGlobalRecipe,
+      steps: [""],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_long_step"), {
+      ...baseGlobalRecipe,
+      steps: ["s".repeat(501)],
+    }),
+  );
+  // Invalid ingredient entry rejected on globalRecipes
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_bad_ing_type"), {
+      ...baseGlobalRecipe,
+      ingredients: ["not a map"],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_bad_ing_extra"), {
+      ...baseGlobalRecipe,
+      ingredients: [{ ingredientId: "x", unexpected: true }],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_bad_ing_form"), {
+      ...baseGlobalRecipe,
+      ingredients: [{ ingredientId: "x", form: "RAW_MEAT" }],
+    }),
+  );
+
+  // Pre-setting deletedAt on globalRecipes create rejected; null accepted
+  await assertFails(
+    setDoc(doc(authorDb, "globalRecipes/gr_predeleted"), {
+      ...baseGlobalRecipe,
+      deletedAt: nowTs(),
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(authorDb, "globalRecipes/gr_null_deleted"), {
+      ...baseGlobalRecipe,
+      deletedAt: null,
+    }),
+  );
+
+  // Invalid steps rejected on household recipes
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/recipes/r_bad_step"), {
+      title: "Home Soup",
+      servings: 2,
+      steps: ["Valid", 42],
+      ingredients: [{ ingredientId: "milk", quantity: 100, unit: "ML", isOptional: false }],
+    }),
+  );
+
+  // Invalid receiptPhotoIds rejected on purchases; valid strings accepted
+  const basePurchase = {
+    purchasedAt: nowTs(),
+    totalMinor: 500,
+    lineItems: [],
+    createdBy: "memberA",
+  };
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/purchases/p_good_photos"), {
+      ...basePurchase,
+      receiptPhotoIds: ["photo_abc123", "photo_def456"],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/purchases/p_non_str_photo"), {
+      ...basePurchase,
+      receiptPhotoIds: [12345],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/purchases/p_empty_photo"), {
+      ...basePurchase,
+      receiptPhotoIds: [""],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/purchases/p_long_photo"), {
+      ...basePurchase,
+      receiptPhotoIds: ["p".repeat(129)],
+    }),
+  );
+});
+
+test("M-02: createdBy pinned to request.auth.uid on purchases and financeTransactions create", async () => {
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+
+  const basePurchase = {
+    purchasedAt: nowTs(),
+    totalMinor: 1200,
+    lineItems: [],
+  };
+  // Forged createdBy rejected
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/purchases/p_forged"), {
+      ...basePurchase,
+      createdBy: "ownerA",
+    }),
+  );
+  // Matching uid, omitted, and null accepted
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/purchases/p_own"), {
+      ...basePurchase,
+      createdBy: "memberA",
+    }),
+  );
+  await assertSucceeds(setDoc(doc(memberDb, "households/hA/purchases/p_omitted"), basePurchase));
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/purchases/p_null"), {
+      ...basePurchase,
+      createdBy: null,
+    }),
+  );
+  // Updating createdBy denied
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/purchases/p_own"), {
+      createdBy: "ownerA",
+    }),
+  );
+
+  const baseTx = {
+    type: "EXPENSE",
+    amountMinor: 500,
+    currencyCode: "JPY",
+    category: "GROCERIES",
+    occurredAt: nowTs(),
+  };
+  // Forged createdBy rejected
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/financeTransactions/tx_forged"), {
+      ...baseTx,
+      createdBy: "ownerA",
+    }),
+  );
+  // Matching uid accepted
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/financeTransactions/tx_own"), {
+      ...baseTx,
+      createdBy: "memberA",
+    }),
+  );
+  // Updating createdBy denied
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/financeTransactions/tx_own"), {
+      createdBy: "ownerA",
+    }),
+  );
+});
+
+test("M-04: finite numeric bounds reject NaN, Infinity, and extreme values", async () => {
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  const baseEvent = {
+    ingredientId: "milk",
+    type: "ADJUST",
+    createdBy: "memberA",
+    createdAt: nowTs(),
+  };
+
+  for (const badDelta of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1_000_000_001, -1_000_000_001]) {
+    await assertFails(
+      setDoc(doc(memberDb, "households/hA/stockEvents/bad_" + Math.random().toString(36).slice(2)), {
+        ...baseEvent,
+        deltaQty: badDelta,
+      }),
+    );
+  }
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/stockEvents/ok_bound"), {
+      ...baseEvent,
+      deltaQty: -500,
+    }),
+  );
+
+  // cachedTotalQty on ingredients
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/nan_qty"), {
+      name: "Bad",
+      cachedTotalQty: Number.NaN,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/huge_qty"), {
+      name: "Bad",
+      cachedTotalQty: 1_000_000_001,
+    }),
+  );
+
+  // remainingQty on stockBatches
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/stockBatches/inf_batch"), {
+      ingredientId: "milk",
+      zone: "FRIDGE",
+      remainingQty: Number.POSITIVE_INFINITY,
+    }),
+  );
+
+  // deficitQty on shoppingListItems
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/shoppingListItems/nan_deficit"), {
+      label: "Milk",
+      deficitQty: Number.NaN,
+      priority: "MUST_HAVE",
+      checked: false,
+    }),
+  );
+
+  // servings / prepMinutes / cookMinutes on household recipes
+  const baseRecipe = {
+    title: "Pasta",
+    servings: 2,
+    ingredients: [{ ingredientId: "milk", quantity: 100, unit: "ML", isOptional: false }],
+  };
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/recipes/r_servings_over"), { ...baseRecipe, servings: 101 }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/recipes/r_prep_over"), { ...baseRecipe, prepMinutes: 1441 }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/recipes/r_cook_over"), { ...baseRecipe, cookMinutes: 1441 }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/recipes/r_max_valid"), {
+      ...baseRecipe,
+      servings: 100,
+      prepMinutes: 1440,
+      cookMinutes: 1440,
+    }),
+  );
+});
+
+test("recipeGroups rejects oversized and invalid-character document IDs on create", async () => {
+  const authorDb = testEnv.authenticatedContext("authorUser").firestore();
+  const validGroup = {
+    canonicalTitle: "Ramen",
+    aliases: ["Ramen"],
+    searchTokens: ["ramen"],
+    createdBy: "authorUser",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await assertFails(setDoc(doc(authorDb, "recipeGroups/" + "g".repeat(129)), validGroup));
+  await assertFails(setDoc(doc(authorDb, "recipeGroups/bad slug!"), validGroup));
+  await assertFails(setDoc(doc(authorDb, "recipeGroups/ramen.v1"), validGroup));
+  await assertSucceeds(setDoc(doc(authorDb, "recipeGroups/" + "g".repeat(128)), validGroup));
+});
+
+test("household creation blocks plan PRO spoof and self-leave requires deleting own member doc", async () => {
+  const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+  // PRO plan spoof denied
+  await assertFails(
+    setDoc(doc(aliceDb, "households/hNewPro"), {
+      name: "Alice Home",
+      currencyCode: "USD",
+      budgetCycleStartDay: 1,
+      plan: "PRO",
+      memberIds: ["alice"],
+    }),
+  );
+  // Extra memberIds on create denied
+  await assertFails(
+    setDoc(doc(aliceDb, "households/hNewMulti"), {
+      name: "Alice Home",
+      currencyCode: "USD",
+      budgetCycleStartDay: 1,
+      plan: "FREE",
+      memberIds: ["alice", "bob"],
+    }),
+  );
+  // Valid FREE household + OWNER member batch succeeds
+  const createBatch = writeBatch(aliceDb);
+  createBatch.set(doc(aliceDb, "households/hNewFree"), {
+    name: "Alice Home",
+    currencyCode: "USD",
+    budgetCycleStartDay: 1,
+    plan: "FREE",
+    memberIds: ["alice"],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  createBatch.set(doc(aliceDb, "households/hNewFree/members/alice"), {
+    role: "OWNER",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(createBatch.commit());
+
+  // Non-owner cannot remove themselves from memberIds without deleting members/{uid}
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA"), {
+      memberIds: arrayRemove("memberA"),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // OWNER cannot self-leave via member doc delete + household update
+  const ownerDb = testEnv.authenticatedContext("ownerA").firestore();
+  const ownerLeave = writeBatch(ownerDb);
+  ownerLeave.delete(doc(ownerDb, "households/hA/members/ownerA"));
+  ownerLeave.update(doc(ownerDb, "households/hA"), {
+    memberIds: arrayRemove("ownerA"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(ownerLeave.commit());
+
+  // Non-owner atomic self-leave succeeds
+  const leaveBatch = writeBatch(memberDb);
+  leaveBatch.delete(doc(memberDb, "households/hA/members/memberA"));
+  leaveBatch.update(doc(memberDb, "households/hA"), {
+    memberIds: arrayRemove("memberA"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(leaveBatch.commit());
+});
+
+test("invite redemption batch flow allows valid invite, rejects expired invite and OWNER escalation", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "households/hA/invites/VALID1"), {
+      code: "VALID1",
+      role: "MEMBER",
+      expiresAt: futureTs(),
+      createdBy: "ownerA",
+      createdAt: nowTs(),
+    });
+    await setDoc(doc(db, "households/hA/invites/EXPIR1"), {
+      code: "EXPIR1",
+      role: "MEMBER",
+      expiresAt: Timestamp.fromMillis(Date.now() - 60_000),
+      createdBy: "ownerA",
+      createdAt: nowTs(),
+    });
+  });
+
+  const joinerDb = testEnv.authenticatedContext("joiner").firestore();
+
+  // Expired invite denied
+  const expiredBatch = writeBatch(joinerDb);
+  expiredBatch.set(doc(joinerDb, "households/hA/members/joiner"), {
+    role: "MEMBER",
+    inviteCode: "EXPIR1",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  expiredBatch.update(doc(joinerDb, "households/hA"), {
+    memberIds: arrayUnion("joiner"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(expiredBatch.commit());
+
+  // OWNER role escalation via valid invite denied
+  const escalateBatch = writeBatch(joinerDb);
+  escalateBatch.set(doc(joinerDb, "households/hA/members/joiner"), {
+    role: "OWNER",
+    inviteCode: "VALID1",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  escalateBatch.update(doc(joinerDb, "households/hA"), {
+    memberIds: arrayUnion("joiner"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(escalateBatch.commit());
+
+  // Valid invite batch succeeds
+  const validBatch = writeBatch(joinerDb);
+  validBatch.set(doc(joinerDb, "households/hA/members/joiner"), {
+    role: "MEMBER",
+    inviteCode: "VALID1",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  validBatch.update(doc(joinerDb, "households/hA"), {
+    memberIds: arrayUnion("joiner"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(validBatch.commit());
 });

@@ -126,7 +126,7 @@ class AuthViewModel(
                 is AppResult.Success -> {
                     val event = if (current.mode == AuthMode.SIGN_IN) "auth_sign_in" else "auth_sign_up"
                     analyticsTracker.logEvent(event, mapOf("method" to "email"))
-                    updateState { it.copy(isLoading = false, errorMessage = null) }
+                    updateState { it.copy(password = "", isLoading = false, errorMessage = null) }
                 }
                 is AppResult.Failure -> {
                     val errorType = result.error.analyticsType()
@@ -152,7 +152,7 @@ class AuthViewModel(
                     when (val authResult = authRepository.signInWithGoogleIdToken(result.data)) {
                         is AppResult.Success -> {
                             analyticsTracker.logEvent("auth_sign_in", mapOf("method" to "google"))
-                            updateState { it.copy(isLoading = false, errorMessage = null) }
+                            updateState { it.copy(password = "", isLoading = false, errorMessage = null) }
                         }
                         is AppResult.Failure -> {
                             val errorType = authResult.error.analyticsType()

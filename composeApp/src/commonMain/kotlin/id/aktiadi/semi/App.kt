@@ -160,6 +160,7 @@ fun SemiApp() {
             LaunchedEffect(authState) {
                 if (authState is AuthState.Unauthenticated) {
                     widgetSnapshotStore.clearOnSignOut()
+                    AppLockController.resetOnSignOut()
                 }
             }
 
