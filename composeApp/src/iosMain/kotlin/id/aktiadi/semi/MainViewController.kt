@@ -3,6 +3,7 @@ package id.aktiadi.semi
 import androidx.compose.ui.window.ComposeUIViewController
 import id.aktiadi.semi.core.data.firebase.FirebaseInitializer
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.platform.ThemeController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
 }
 
 fun initSemiIos() {
+    ThemeController.refreshFromStorage()
     FirebaseInitializer.configureIfNeeded()
     if (KoinPlatformTools.defaultContext().getOrNull() == null) {
         startKoin {

@@ -28,6 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +73,7 @@ import id.aktiadi.semi.core.model.HouseholdInvite
 import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.InviteCodeGenerator
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.ThemeMode
 import id.aktiadi.semi.core.model.UserId
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.AppLockController
@@ -77,6 +81,7 @@ import id.aktiadi.semi.core.ui.platform.BiometricAuthResult
 import id.aktiadi.semi.core.ui.platform.BiometricAvailability
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.platform.FtueController
+import id.aktiadi.semi.core.ui.platform.ThemeController
 import id.aktiadi.semi.core.ui.platform.rememberBiometricAuthenticator
 import id.aktiadi.semi.core.ui.platform.rememberShareTextAction
 import kotlinx.coroutines.CancellationException
@@ -140,6 +145,7 @@ sealed interface ManageHomeIntent {
     data object ConfirmDeleteAccount : ManageHomeIntent
     data class ConfirmDeleteAccountWithGoogle(val result: AppResult<String>) : ManageHomeIntent
     data class BiometricLockToggled(val enabled: Boolean) : ManageHomeIntent
+    data class ThemeModeChanged(val mode: ThemeMode) : ManageHomeIntent
     data object ReplayQuickGuide : ManageHomeIntent
 }
 
@@ -284,6 +290,11 @@ class ManageHomeViewModel(
                 "biometric_lock_toggled",
                 mapOf("enabled" to intent.enabled),
             )
+            is ManageHomeIntent.ThemeModeChanged -> {
+                if (ThemeController.themeMode.value == intent.mode) return
+                ThemeController.setThemeMode(intent.mode)
+                analyticsTracker.logEvent("theme_mode_changed", mapOf("mode" to intent.mode.name))
+            }
             ManageHomeIntent.ReplayQuickGuide -> {
                 FtueController.resetAll()
                 analyticsTracker.logEvent("ftue_replayed")
@@ -789,6 +800,27 @@ fun ManageHomeScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Appearance (Auto / Light / Dark)
+            val themeMode by ThemeController.themeMode.collectAsStateWithLifecycle()
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ThemeMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = themeMode == mode,
+                                onClick = { viewModel.onIntent(ManageHomeIntent.ThemeModeChanged(mode)) },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = ThemeMode.entries.size),
+                                label = { Text(mode.displayLabel) },
+                            )
                         }
                     }
                 }

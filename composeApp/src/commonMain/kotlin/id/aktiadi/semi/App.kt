@@ -1,5 +1,6 @@
 package id.aktiadi.semi
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -65,6 +66,8 @@ import id.aktiadi.semi.core.ui.components.AppLockOverlay
 import id.aktiadi.semi.core.ui.components.CoachMarkHost
 import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
+import id.aktiadi.semi.core.ui.platform.ThemeController
+import id.aktiadi.semi.core.ui.platform.ThemePreferences
 import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
@@ -134,7 +137,12 @@ private val topLevelTabs = listOf(
 
 @Composable
 fun SemiApp() {
-    SemiTheme {
+    val themeMode by ThemeController.themeMode.collectAsStateWithLifecycle()
+    val darkTheme = themeMode.resolveDarkTheme(isSystemInDarkTheme())
+    LaunchedEffect(themeMode) {
+        ThemePreferences.applyPlatformStyle(themeMode)
+    }
+    SemiTheme(darkTheme = darkTheme) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,

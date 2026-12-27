@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Quick-Subtract Widgets (SEMI-6..22)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector (SEMI-6..23)",
     "platforms": [
       "android",
       "ios"
