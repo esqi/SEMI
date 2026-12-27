@@ -4,11 +4,13 @@ import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.BatchInput
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InMemorySessionManager
 import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
@@ -128,6 +130,8 @@ class InventoryViewModelsTest {
                 lowStockThreshold = input.lowStockThreshold,
                 nearestExpiry = input.initialBatch?.expiryDate,
                 category = input.category,
+                canonicalIngredientId = input.canonicalIngredientId,
+                form = input.form,
             )
             ingredientsFlow.value = ingredientsFlow.value + ing
             return AppResult.Success(ing)
@@ -181,6 +185,18 @@ class InventoryViewModelsTest {
         }
         override suspend fun cookRecipe(householdId: HouseholdId, input: id.aktiadi.semi.core.domain.CookRecipeInput) =
             AppResult.Success(id.aktiadi.semi.core.domain.CookRecipeResult(input.servings, 0L, 0L))
+        var lastBulkLinks: Map<IngredientId, Pair<id.aktiadi.semi.core.model.CanonicalIngredientId, id.aktiadi.semi.core.model.IngredientForm>> = emptyMap()
+        override suspend fun bulkLinkCanonicalIngredients(
+            householdId: HouseholdId,
+            links: Map<IngredientId, Pair<id.aktiadi.semi.core.model.CanonicalIngredientId, id.aktiadi.semi.core.model.IngredientForm>>,
+        ): AppResult<Int> {
+            lastBulkLinks = links
+            ingredientsFlow.value = ingredientsFlow.value.map { ing ->
+                val target = links[ing.id]
+                if (target != null) ing.copy(canonicalIngredientId = target.first, form = target.second) else ing
+            }
+            return AppResult.Success(links.size)
+        }
     }
 
     private class FakeAnalytics : AnalyticsTracker {
@@ -371,6 +387,7 @@ class InventoryViewModelsTest {
                     single<HouseholdRepository> { FakeHouseholdRepo() }
                     single<InventoryRepository> { FakeInventoryRepo() }
                     single<PurchaseRepository> { NoOpPurchaseRepository }
+                    single<CanonicalIngredientRepository> { NoOpCanonicalIngredientRepository }
                     single<PhotoStorage> { FakePhotoStorage() }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { FakeErrors() }
@@ -671,5 +688,71 @@ class InventoryViewModelsTest {
         )
         advanceUntilIdle()
         assertEquals(id.aktiadi.semi.core.model.IngredientCategory.FRUITS, inventory.lastUpdatedIngredient?.category)
+    }
+
+    @Test
+    fun fridgeAutoLinksExistingItemsAndPreventsDuplicateCanonicalLink() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo(MemberRole.OWNER)
+        val inventory = FakeInventoryRepo()
+        val analytics = FakeAnalytics()
+        inventory.ingredientsFlow.value = listOf(
+            Ingredient(
+                id = IngredientId("g1"),
+                name = "Bawang putih",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                category = id.aktiadi.semi.core.model.IngredientCategory.VEGETABLES,
+            ),
+            Ingredient(
+                id = IngredientId("g2"),
+                name = "Garlic powder",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                category = id.aktiadi.semi.core.model.IngredientCategory.SEASONING_SAUCE,
+            ),
+        )
+        val vm = FridgeViewModel(session, households, inventory, FakePhotoStorage(), analytics)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.autoLinkableCount)
+        vm.onIntent(FridgeIntent.AutoLinkExistingIngredients)
+        advanceUntilIdle()
+
+        assertEquals(
+            id.aktiadi.semi.core.model.CanonicalIngredientId("garlic__fresh_whole"),
+            inventory.lastBulkLinks[IngredientId("g1")]?.first,
+        )
+        assertEquals(
+            id.aktiadi.semi.core.model.CanonicalIngredientId("garlic__powder"),
+            inventory.lastBulkLinks[IngredientId("g2")]?.first,
+        )
+        assertEquals(0, vm.state.value.autoLinkableCount)
+        assertTrue(analytics.events.any { it.first == "ingredients_auto_linked" && it.second["count"] == "2" })
+
+        // Trying to add "Garlic" linked to garlic__fresh_whole should be rejected
+        vm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "Garlic",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.EXACT,
+                baseUnit = UnitType.GRAM,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "",
+                usualPackUnit = UnitType.GRAM,
+                hasInitialBatch = false,
+                initialQtyText = "",
+                initialUnit = UnitType.GRAM,
+                initialExpiryText = "",
+                category = id.aktiadi.semi.core.model.IngredientCategory.VEGETABLES,
+                form = id.aktiadi.semi.core.model.IngredientForm.FRESH_WHOLE,
+                canonicalIngredientId = id.aktiadi.semi.core.model.CanonicalIngredientId("garlic__fresh_whole"),
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(vm.state.value.errorMessage?.contains("Bawang putih") == true)
     }
 }

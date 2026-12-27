@@ -1,12 +1,15 @@
 package id.aktiadi.semi.core.domain
 
 import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
 import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
@@ -120,6 +123,8 @@ data class CreateIngredientInput(
     val initialBatch: BatchInput? = null,
     val nutritionPer100Unit: NutritionMetrics? = null,
     val category: IngredientCategory = IngredientCategory.OTHER,
+    val canonicalIngredientId: CanonicalIngredientId? = null,
+    val form: IngredientForm = IngredientForm.OTHER,
 )
 
 data class UpdateIngredientInput(
@@ -130,7 +135,41 @@ data class UpdateIngredientInput(
     val usualPackUnit: UnitType? = null,
     val nutritionPer100Unit: NutritionMetrics? = null,
     val category: IngredientCategory = IngredientCategory.OTHER,
+    val canonicalIngredientId: CanonicalIngredientId? = null,
+    val form: IngredientForm = IngredientForm.OTHER,
 )
+
+data class CreateCanonicalIngredientInput(
+    val canonicalName: String,
+    val baseConcept: String,
+    val form: IngredientForm,
+    val category: IngredientCategory,
+    val defaultZone: StorageZone,
+    val baseUnit: UnitType,
+    val aliases: List<String> = emptyList(),
+    val nutritionPer100Unit: NutritionMetrics? = null,
+)
+
+interface CanonicalIngredientRepository {
+    fun observeCatalog(): Flow<List<CanonicalIngredient>>
+    suspend fun searchRemote(query: String, limit: Int = 25): AppResult<List<CanonicalIngredient>>
+    suspend fun createOrReuse(input: CreateCanonicalIngredientInput): AppResult<CanonicalIngredient>
+    suspend fun appendAlias(canonicalId: CanonicalIngredientId, alias: String): AppResult<Unit>
+}
+
+object NoOpCanonicalIngredientRepository : CanonicalIngredientRepository {
+    override fun observeCatalog(): Flow<List<CanonicalIngredient>> =
+        flowOf(id.aktiadi.semi.core.model.CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS)
+
+    override suspend fun searchRemote(query: String, limit: Int): AppResult<List<CanonicalIngredient>> =
+        AppResult.Success(emptyList())
+
+    override suspend fun createOrReuse(input: CreateCanonicalIngredientInput): AppResult<CanonicalIngredient> =
+        AppResult.Failure(AppError.Unknown("CanonicalIngredientRepository not configured"))
+
+    override suspend fun appendAlias(canonicalId: CanonicalIngredientId, alias: String): AppResult<Unit> =
+        AppResult.Success(Unit)
+}
 
 data class CookRecipeInput(
     val recipe: Recipe,
@@ -171,6 +210,10 @@ interface InventoryRepository {
     ): AppResult<Unit>
     suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit>
     suspend fun cookRecipe(householdId: HouseholdId, input: CookRecipeInput): AppResult<CookRecipeResult>
+    suspend fun bulkLinkCanonicalIngredients(
+        householdId: HouseholdId,
+        links: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>>,
+    ): AppResult<Int> = AppResult.Success(0)
 }
 
 object NoOpInventoryRepository : InventoryRepository {

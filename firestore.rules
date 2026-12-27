@@ -90,9 +90,27 @@ rules_version = '2';
 //   - createdBy: string (required, == request.auth.uid)
 //   - createdAt: timestamp (required)
 //
+// Collection: globalIngredients/{canonicalId} (global canonical ingredient catalog; no hard delete)
+//   - Document ID: deterministic slug (1..128, ^[a-zA-Z0-9][a-zA-Z0-9_-]*$, e.g. garlic__fresh_whole)
+//   - canonicalName: string (required, 1..120)
+//   - baseConcept: string (required, 1..80, ^[a-z0-9_]+$, immutable)
+//   - form: string (required, IngredientForm enum, immutable)
+//   - category: string (required, IngredientCategory enum)
+//   - defaultZone: string (required, 'FRIDGE' | 'FREEZER' | 'PANTRY')
+//   - baseUnit: string (required, 1..16, immutable)
+//   - unitFamily: string (required, 'MASS' | 'VOLUME' | 'COUNT', immutable)
+//   - aliases: list<string> (required, <= 30; non-author updates append-only)
+//   - searchTokens: list<string> (required, <= 60; non-author updates append-only)
+//   - nutritionPer100Unit: map (optional, nutrition metrics: kcal, sugarGrams, sodiumMg, fatGrams, proteinGrams, carbsGrams)
+//   - createdBy: string (required, 1..128, == request.auth.uid on create, immutable)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
 // Subcollection: households/{householdId}/ingredients/{ingredientId}
 //   - name: string (required, 1..120)
 //   - category: string (optional, 'VEGETABLES' | 'FRUITS' | 'MEAT_POULTRY' | 'SEAFOOD' | 'DAIRY_EGGS' | 'TOFU_SOY_PLANT' | 'GRAINS_NOODLES' | 'SEASONING_SAUCE' | 'BEVERAGES' | 'FROZEN_READY' | 'SNACKS_BAKERY' | 'OTHER')
+//   - canonicalIngredientId: string (optional, 1..128)
+//   - form: string (optional, IngredientForm enum)
 //   - trackingMode: string (optional, 'EXACT' | 'LEVEL')
 //   - baseUnit: string (optional, 1..16)
 //   - unitFamily: string (optional, 'MASS' | 'VOLUME' | 'COUNT')
@@ -219,6 +237,7 @@ rules_version = '2';
 //
 // Subcollection: households/{householdId}/shoppingListItems/{itemId}
 //   - ingredientId: string (optional, 1..128)
+//   - canonicalIngredientId: string (optional, 1..128)
 //   - label: string (required, 1..160)
 //   - category: string (optional, 1..64)
 //   - deficitQty: number (optional, >= 0)
@@ -571,21 +590,87 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidIngredientCategory(val) {
+      return val in [
+        'VEGETABLES', 'FRUITS', 'MEAT_POULTRY', 'SEAFOOD', 'DAIRY_EGGS',
+        'TOFU_SOY_PLANT', 'GRAINS_NOODLES', 'SEASONING_SAUCE', 'BEVERAGES',
+        'FROZEN_READY', 'SNACKS_BAKERY', 'OTHER'
+      ];
+    }
+
+    function isValidIngredientForm(val) {
+      return val in [
+        'FRESH_WHOLE', 'FRESH_CUT', 'GROUND_MINCED', 'DRIED', 'POWDER',
+        'PASTE_PUREE', 'LIQUID', 'FROZEN', 'CANNED_JARRED', 'COOKED_FRIED',
+        'FERMENTED', 'OTHER'
+      ];
+    }
+
+    function isValidCanonicalId(canonicalId) {
+      return isValidString(canonicalId, 1, 128)
+        && canonicalId.matches("^[a-zA-Z0-9][a-zA-Z0-9_-]*$");
+    }
+
+    // Firestore Rules CEL cannot iterate over arbitrary list elements, so this
+    // bounds total size and samples the first and last elements only.
+    function isValidStringListSample(val, maxSize, minElemLen, maxElemLen) {
+      return isValidList(val, maxSize)
+        && (val.size() == 0
+          || (isValidString(val[0], minElemLen, maxElemLen)
+            && isValidString(val[val.size() - 1], minElemLen, maxElemLen)));
+    }
+
+    function isValidGlobalIngredient(data) {
+      return hasRequiredFields(data, [
+          'canonicalName', 'baseConcept', 'form', 'category', 'defaultZone',
+          'baseUnit', 'unitFamily', 'aliases', 'searchTokens',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'canonicalName', 'baseConcept', 'form', 'category', 'defaultZone',
+          'baseUnit', 'unitFamily', 'aliases', 'searchTokens',
+          'nutritionPer100Unit', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.canonicalName, 1, 120)
+        && isValidString(data.baseConcept, 1, 80)
+        && data.baseConcept.matches("^[a-z0-9_]+$")
+        && isValidIngredientForm(data.form)
+        && isValidIngredientCategory(data.category)
+        && data.defaultZone in ['FRIDGE', 'FREEZER', 'PANTRY']
+        && isValidString(data.baseUnit, 1, 16)
+        && data.unitFamily in ['MASS', 'VOLUME', 'COUNT']
+        && isValidStringListSample(data.aliases, 30, 1, 120)
+        && isValidStringListSample(data.searchTokens, 60, 1, 80)
+        && (!('nutritionPer100Unit' in data) || data.nutritionPer100Unit == null || isValidNutritionMap(data.nutritionPer100Unit))
+        && isValidString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isAppendOnlyGlobalIngredientAliases() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'aliases', 'searchTokens', 'updatedAt'
+        ])
+        && request.resource.data.aliases.hasAll(resource.data.aliases)
+        && request.resource.data.aliases.size() >= resource.data.aliases.size()
+        && request.resource.data.searchTokens.hasAll(resource.data.searchTokens)
+        && request.resource.data.searchTokens.size() >= resource.data.searchTokens.size();
+    }
+
     function isValidIngredient(data) {
       return hasRequiredFields(data, ['name'])
         && hasOnlyAllowedFields(data, [
-          'name', 'category', 'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
+          'name', 'category', 'canonicalIngredientId', 'form',
+          'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
           'cachedTotalQty', 'stapleLevel', 'lowStockThreshold', 'nearestExpiry',
           'bestKnownStoreId', 'bestKnownUnitPriceMinor', 'latestUnitPriceMinor',
           'lastPurchasedAt', 'usualPackQty', 'usualPackUnit', 'nutritionPer100Unit',
           'needsReconciliation', 'createdAt', 'updatedAt', 'deletedAt'
         ])
         && isValidString(data.name, 1, 120)
-        && (!('category' in data) || data.category == null || data.category in [
-          'VEGETABLES', 'FRUITS', 'MEAT_POULTRY', 'SEAFOOD', 'DAIRY_EGGS',
-          'TOFU_SOY_PLANT', 'GRAINS_NOODLES', 'SEASONING_SAUCE', 'BEVERAGES',
-          'FROZEN_READY', 'SNACKS_BAKERY', 'OTHER'
-        ])
+        && (!('category' in data) || data.category == null || isValidIngredientCategory(data.category))
+        && isOptionalString(data, 'canonicalIngredientId', 1, 128)
+        && (!('form' in data) || data.form == null || isValidIngredientForm(data.form))
         && (!('trackingMode' in data) || data.trackingMode == null || data.trackingMode in ['EXACT', 'LEVEL'])
         && isOptionalString(data, 'baseUnit', 1, 16)
         && (!('unitFamily' in data) || data.unitFamily == null || data.unitFamily in ['MASS', 'VOLUME', 'COUNT'])
@@ -782,12 +867,13 @@ service cloud.firestore {
     function isValidShoppingListItem(data) {
       return hasRequiredFields(data, ['label', 'priority', 'checked'])
         && hasOnlyAllowedFields(data, [
-          'ingredientId', 'label', 'category', 'deficitQty',
+          'ingredientId', 'canonicalIngredientId', 'label', 'category', 'deficitQty',
           'suggestedPackCount', 'suggestedPackQty', 'unit', 'estCostMinor',
           'suggestedStoreId', 'suggestedStoreName', 'priority', 'checked',
           'createdAt', 'updatedAt'
         ])
         && isOptionalString(data, 'ingredientId', 1, 128)
+        && isOptionalString(data, 'canonicalIngredientId', 1, 128)
         && isValidString(data.label, 1, 160)
         && isOptionalString(data, 'category', 1, 64)
         && isOptionalNumberMin(data, 'deficitQty', 0)
@@ -1092,6 +1178,34 @@ service cloud.firestore {
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
       }
+    }
+
+    // ========================================================================
+    // Global Canonical Ingredient Catalog (Authenticated read; append-only aliases for non-authors)
+    // ========================================================================
+
+    match /globalIngredients/{canonicalId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated()
+        && isValidCanonicalId(canonicalId)
+        && isValidGlobalIngredient(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthenticated()
+        && isValidGlobalIngredient(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && areImmutableFieldsUnchanged([
+          'baseConcept', 'form', 'baseUnit', 'unitFamily', 'createdBy', 'createdAt'
+        ])
+        && (
+          resource.data.createdBy == request.auth.uid
+          || isAppendOnlyGlobalIngredientAliases()
+        );
+
+      allow delete: if false;
     }
 
     // ========================================================================

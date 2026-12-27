@@ -214,6 +214,7 @@ class ShoppingListPlannerUseCase {
                 ShoppingListItem(
                     id = existing?.id ?: ShoppingItemId(""),
                     ingredientId = ing.id,
+                    canonicalIngredientId = ing.canonicalIngredientId ?: existing?.canonicalIngredientId,
                     label = ing.name,
                     deficitQty = deficitBase,
                     suggestedPackCount = pack?.packCount ?: 1,
@@ -283,6 +284,7 @@ class ShoppingListPlannerUseCase {
             ShoppingListItem(
                 id = existing?.id ?: ShoppingItemId(""),
                 ingredientId = est.ingredientId,
+                canonicalIngredientId = ing?.canonicalIngredientId ?: existing?.canonicalIngredientId,
                 label = est.ingredientName,
                 deficitQty = mergedDeficit,
                 suggestedPackCount = pack?.packCount ?: est.packSuggestion?.packCount ?: 1,

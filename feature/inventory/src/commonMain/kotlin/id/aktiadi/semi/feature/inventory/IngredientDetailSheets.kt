@@ -117,6 +117,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.CanonicalIngredientId
+import id.aktiadi.semi.core.model.IngredientForm
+import id.aktiadi.semi.core.model.displayLabel
+import id.aktiadi.semi.core.ui.components.CanonicalMatchSuggestions
+import id.aktiadi.semi.core.ui.components.IngredientFormPicker
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -133,6 +140,7 @@ import kotlin.time.Instant
 @Composable
 internal fun EditIngredientDialog(
     ingredient: Ingredient,
+    canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     isBusy: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
@@ -141,6 +149,18 @@ internal fun EditIngredientDialog(
     var name by remember { mutableStateOf(ingredient.name) }
     var categoryName by rememberSaveable(ingredient.id.value) { mutableStateOf(ingredient.category.name) }
     val category = IngredientCategory.entries.firstOrNull { it.name == categoryName } ?: IngredientCategory.OTHER
+    var formName by rememberSaveable(ingredient.id.value) { mutableStateOf(ingredient.form.name) }
+    val form = IngredientForm.entries.firstOrNull { it.name == formName } ?: IngredientForm.OTHER
+    var canonicalIdValue by rememberSaveable(ingredient.id.value) { mutableStateOf(ingredient.canonicalIngredientId?.value) }
+    val canonicalId = canonicalIdValue?.let(::CanonicalIngredientId)
+    val linkedCanonical = canonicalId?.let { cid ->
+        CanonicalIngredientCatalog.findById(cid, canonicalCatalog)
+    }
+    val linkedLabel = when {
+        linkedCanonical != null -> "${linkedCanonical.canonicalName} (${linkedCanonical.form.displayLabel})"
+        canonicalId != null -> canonicalId.value
+        else -> null
+    }
     var zone by remember { mutableStateOf(ingredient.defaultZone) }
     var lowStockText by remember { mutableStateOf(ingredient.lowStockThreshold?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
     var packQtyText by remember { mutableStateOf(ingredient.usualPackQty?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
@@ -173,9 +193,34 @@ internal fun EditIngredientDialog(
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                CanonicalMatchSuggestions(
+                    query = name,
+                    selectedForm = form,
+                    linkedLabel = linkedLabel,
+                    catalog = canonicalCatalog,
+                    enabled = !isBusy,
+                    onLink = { canonical ->
+                        canonicalIdValue = canonical.id.value
+                        formName = canonical.form.name
+                        if (category == IngredientCategory.OTHER) {
+                            categoryName = canonical.category.name
+                        }
+                    },
+                    onUnlink = { canonicalIdValue = null },
+                )
                 IngredientCategoryPicker(
                     selected = category,
                     onSelect = { categoryName = it.name },
+                    enabled = !isBusy,
+                )
+                IngredientFormPicker(
+                    selected = form,
+                    onSelect = { selectedForm ->
+                        if (selectedForm != form) {
+                            canonicalIdValue = null
+                        }
+                        formName = selectedForm.name
+                    },
                     enabled = !isBusy,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -248,6 +293,8 @@ internal fun EditIngredientDialog(
                             proteinText = proteinText,
                             carbsText = carbsText,
                             category = category,
+                            form = form,
+                            canonicalIngredientId = canonicalId,
                         ),
                     )
                 },

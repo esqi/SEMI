@@ -9,11 +9,22 @@ description: >-
 
 # SEMI PR & Release Distribution Runbook
 
+## 0. Jira Ticket & Planning (Standard Process)
+- Before writing code, create a Jira ticket (`SEMI-XX`) in the project/site from git-ignored `.agents/rules/local-anchors.md` containing the **Specs** and **Implementation Plan**.
+- Discover available transitions (never hardcode IDs) and transition `SEMI-XX` to `In Progress`.
+- Reference `SEMI-XX` in the commit subject/body and PR description (never commit private Atlassian URLs or Confluence page IDs).
+
 ## 1. Local Verification
 Run with ARM64 JDK 25 (avoid legacy x86 JDKs on Apple Silicon):
 ```bash
 export JAVA_HOME="/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
-./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
+export PATH="$JAVA_HOME/bin:$PATH"
+./gradlew -Pkotlin.incremental=false detekt testAndroidHostTest koverXmlReport koverHtmlReport koverVerify :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64
+```
+If `firestore.rules` or `rules-tests/` changed (prepend JDK 25 to `PATH` so `firebase-tools` does not pick legacy JDK 16):
+```bash
+npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive
+npx -y firebase-tools@latest emulators:exec --only firestore "npm --prefix rules-tests test"
 ```
 If iOS/plist or KB files changed:
 ```bash
@@ -29,6 +40,8 @@ Delegate a read-only `research` subagent to review `git diff main` and any untra
 - Edge-to-edge `WindowInsets` (no double top/bottom padding, `consumeWindowInsets(innerPadding)` before `imePadding()`, `safeDrawing` cutout safety).
 - Camera & sheet state (`rememberSaveable` across Activity recreation, temp-file cleanup on cancel/error, off-Main image encoding/decoding).
 - Firestore data safety (chunked `WriteBatch` `<= 450` ops, atomic `photoBlobs` deletion + `NonCancellable` ViewModel rollback, UTF-8 byte-length validation, negative-delta guard on `WASTE`/`COOK`).
+- Global Firestore collections (Spark plan): bounded `.limit(...)` queries, single-flight `Mutex` on initial cache fetch, `runTransaction` for concurrent append-only writes, server-enforced `request.time` timestamps in `firestore.rules`, and committing local household writes *before* mutating non-deletable global catalogs.
+- KMP / iOS text & slug safety: never use Java-only Unicode script regexes (`\p{IsHan}` — use explicit Unicode char ranges instead) and never collapse non-ASCII custom slugs onto a shared fallback like `"item"` (use a deterministic hash such as FNV-1a hex).
 - GitHub Actions hardening (`env:` instead of raw `${{ }}` in `run:`, randomized `GITHUB_OUTPUT` delimiters, `GIT_DEFAULT_HASH: sha256`).
 - Security rules, KMP boundaries, error handling, tests, and public-repo hygiene.
 
@@ -53,7 +66,7 @@ git ls-files -zco --exclude-standard | xargs -0 grep -nE '<personal-firebase-pro
 gh pr merge <PR_NUMBER> --rebase --delete-branch
 git checkout main && git pull --ff-only origin main
 ```
-- Transition completed Jira ticket(s) to `Done` after discovering available transitions (never hardcode/guess transition IDs).
+- Post the **Walkthrough** comment (`TWG_AGENT_DEFAULTS=1 twg jira workitem comment create --issue-id SEMI-XX --body-format markdown`), attach the GitHub PR remote link (`twg jira workitem link pr --id SEMI-XX --target <PR_URL> --resolved`), discover transitions before transitioning `SEMI-XX` to `Done` (never hardcode/guess transition IDs), and sync the Confluence pages listed in `.agents/rules/local-anchors.md` (`twg confluence content body-formats html` -> `content get --format html` with `--draft` for `page` / published for `live_doc` -> `content update --snapshot-token <token> --ack-body-formats`).
 
 ## 6. Android Release Distribution (Automatic on `main`)
 Code pushes/merges to `main` automatically run `distribute-android.yml` (skipping docs/agent/markdown-only commits), executing `./gradlew testAndroidHostTest` before uploading the `release` APK to `internal-testers` with the commit subject as release notes.

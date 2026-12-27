@@ -103,3 +103,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** GitLive `3.0.0` emits an unguarded `SerializersKt.noCompiledSerializer("kotlin.Any")` on `DocumentSnapshot.get<T>`, throwing `SerializationException` at runtime and silently returning empty collections inside `getOrNull`/`try-catch`.
 - **Files:** `core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt`
 - **Check:** Verify nested list reads decode into typed DTOs on both Android and iOS builds.
+
+## KB-017 — Global Firestore Collections & KMP Non-ASCII Safety
+- **Rule:** Bound every top-level global Firestore query with `.limit(...)`, guard initial overlay fetches with a single-flight `Mutex` covering the check + network call, use `firestore.runTransaction` for concurrent append-only alias/token merges, enforce `createdAt == request.time` / `updatedAt == request.time` in `firestore.rules`, and commit local household writes *before* mutating non-deletable global catalogs. In KMP code, use explicit Unicode char ranges (never Java-only `\p{IsHan}` regexes) and deterministic hashes (e.g., FNV-1a hex) instead of a shared ASCII fallback slug like `"item"` for non-ASCII names.
+- **Why:** Protects Spark-plan read quotas, prevents concurrent alias loss and timestamp-pinning abuse, avoids polluting global catalogs on failed local writes, avoids iOS Kotlin/Native regex crashes, and prevents unrelated Japanese/non-ASCII ingredients from colliding into a single canonical ID.
+- **Files:** `core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/CanonicalIngredientCatalog.kt`, `core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreCanonicalIngredientRepository.kt`, `firestore.rules`
+- **Check:** `./gradlew -Pkotlin.incremental=false testAndroidHostTest :composeApp:compileKotlinIosSimulatorArm64` and `emulators:exec --only firestore "npm --prefix rules-tests test"`.

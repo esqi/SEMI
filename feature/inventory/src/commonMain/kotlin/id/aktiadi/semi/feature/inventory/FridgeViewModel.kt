@@ -68,22 +68,29 @@ import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.BatchInput
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
+import id.aktiadi.semi.core.domain.CreateCanonicalIngredientInput
 import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.ExpiryState
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
@@ -127,15 +134,19 @@ enum class FridgeStatusFilter { EXPIRING_SOON, LOW_OR_OUT, NEEDS_CHECK }
 data class FridgeState(
     val activeHouseholdId: HouseholdId? = null,
     val ingredients: List<Ingredient> = emptyList(),
+    val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
+    val autoLinkCandidates: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>> = emptyMap(),
     val searchQuery: String = "",
     val selectedZone: StorageZone? = null,
     val selectedCategory: IngredientCategory? = null,
     val statusFilter: FridgeStatusFilter? = null,
     val canEdit: Boolean = false,
     val isBusy: Boolean = false,
+    val infoMessage: String? = null,
     val errorMessage: String? = null,
     val today: LocalDate = todayLocalDate(),
 ) {
+    val autoLinkableCount: Int get() = autoLinkCandidates.size
     val visibleIngredients: List<Ingredient>
         get() {
             val query = searchQuery.trim().lowercase()
@@ -201,7 +212,10 @@ sealed interface FridgeIntent {
         val proteinText: String = "",
         val carbsText: String = "",
         val category: IngredientCategory = IngredientCategory.OTHER,
+        val form: IngredientForm = IngredientForm.OTHER,
+        val canonicalIngredientId: CanonicalIngredientId? = null,
     ) : FridgeIntent
+    data object AutoLinkExistingIngredients : FridgeIntent
     data object ClearError : FridgeIntent
 }
 
@@ -217,10 +231,26 @@ class FridgeViewModel(
     private val photoStorage: PhotoStorage,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
+    private val canonicalIngredientRepository: CanonicalIngredientRepository = NoOpCanonicalIngredientRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<FridgeState, FridgeIntent, FridgeEffect>(FridgeState(today = todayProvider())) {
 
     init {
+        viewModelScope.launch {
+            canonicalIngredientRepository.observeCatalog()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS)
+                }
+                .collect { catalog ->
+                    updateState { current ->
+                        current.copy(
+                            canonicalCatalog = catalog,
+                            autoLinkCandidates = computeAutoLinkCandidates(current.ingredients, catalog),
+                        )
+                    }
+                }
+        }
         viewModelScope.launch {
             combine(
                 sessionManager.currentUserId,
@@ -254,12 +284,34 @@ class FridgeViewModel(
                         it.copy(
                             activeHouseholdId = hid,
                             ingredients = list,
+                            autoLinkCandidates = computeAutoLinkCandidates(list, it.canonicalCatalog),
                             canEdit = canEdit,
                             today = todayProvider(),
                         )
                     }
                 }
         }
+    }
+
+    private fun computeAutoLinkCandidates(
+        ingredients: List<Ingredient>,
+        catalog: List<CanonicalIngredient>,
+    ): Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>> {
+        val claimed = ingredients.mapNotNull { it.canonicalIngredientId }.toMutableSet()
+        val result = linkedMapOf<IngredientId, Pair<CanonicalIngredientId, IngredientForm>>()
+        for (ing in ingredients) {
+            if (ing.canonicalIngredientId != null) continue
+            val match = CanonicalIngredientCatalog.findBestAutoLink(
+                name = ing.name,
+                category = ing.category,
+                form = ing.form,
+                overlay = catalog,
+            ) ?: continue
+            if (claimed.add(match.id)) {
+                result[ing.id] = match.id to match.form
+            }
+        }
+        return result
     }
 
     override fun reduce(state: FridgeState, intent: FridgeIntent): FridgeState = when (intent) {
@@ -269,7 +321,7 @@ class FridgeViewModel(
         is FridgeIntent.ToggleStatusFilter -> state.copy(
             statusFilter = if (state.statusFilter == intent.filter) null else intent.filter,
         )
-        FridgeIntent.ClearError -> state.copy(errorMessage = null)
+        FridgeIntent.ClearError -> state.copy(errorMessage = null, infoMessage = null)
         else -> state
     }
 
@@ -278,7 +330,33 @@ class FridgeViewModel(
             is FridgeIntent.QuickAdjust -> quickAdjust(intent.ingredient, intent.isIncrease)
             is FridgeIntent.SetStapleLevel -> setStapleLevel(intent.ingredient, intent.level)
             is FridgeIntent.CreateIngredient -> createIngredient(intent)
+            FridgeIntent.AutoLinkExistingIngredients -> autoLinkExisting()
             else -> Unit
+        }
+    }
+
+    private fun autoLinkExisting() {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val candidates = current.autoLinkCandidates
+        if (!current.canEdit || current.isBusy || candidates.isEmpty()) return
+        updateState { it.copy(isBusy = true, errorMessage = null, infoMessage = null) }
+        viewModelScope.launch {
+            when (val res = inventoryRepository.bulkLinkCanonicalIngredients(hid, candidates)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("ingredients_auto_linked", mapOf("count" to res.data.toString()))
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            infoMessage = "Linked ${res.data} ingredient(s) to Global Catalog.",
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "fridge_auto_link")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
         }
     }
 
@@ -449,6 +527,37 @@ class FridgeViewModel(
                     }
                 }
 
+                var resolvedCanonicalId = intent.canonicalIngredientId
+                var resolvedForm = intent.form
+                if (resolvedCanonicalId == null && intent.name.isNotBlank()) {
+                    val autoMatch = CanonicalIngredientCatalog.findBestAutoLink(
+                        name = intent.name,
+                        category = intent.category,
+                        form = resolvedForm,
+                        overlay = current.canonicalCatalog,
+                    )
+                    if (autoMatch != null) {
+                        resolvedCanonicalId = autoMatch.id
+                        if (resolvedForm == IngredientForm.OTHER) {
+                            resolvedForm = autoMatch.form
+                        }
+                    }
+                }
+
+                // Prevent duplicate canonical links inside the same household before writing.
+                resolvedCanonicalId?.let { cid ->
+                    val conflict = current.ingredients.firstOrNull { it.canonicalIngredientId == cid }
+                    if (conflict != null) {
+                        updateState {
+                            it.copy(
+                                isBusy = false,
+                                errorMessage = "Already linked to \"${conflict.name}\" in your fridge.",
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
                 val input = CreateIngredientInput(
                     name = intent.name,
                     defaultZone = intent.defaultZone,
@@ -470,17 +579,47 @@ class FridgeViewModel(
                     },
                     nutritionPer100Unit = nutrition,
                     category = intent.category,
+                    canonicalIngredientId = resolvedCanonicalId,
+                    form = resolvedForm,
                 )
 
                 when (val res = inventoryRepository.createIngredient(hid, input)) {
                     is AppResult.Success -> {
                         committed = true
+                        // Update global catalog only after the local write succeeds (never pollutes global catalog on failure).
+                        val createdName = intent.name.trim()
+                        if (createdName.isNotEmpty()) {
+                            if (resolvedCanonicalId != null) {
+                                canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
+                            } else {
+                                val canonicalRes = canonicalIngredientRepository.createOrReuse(
+                                    CreateCanonicalIngredientInput(
+                                        canonicalName = createdName,
+                                        baseConcept = CanonicalIngredientCatalog.slugifyConcept(createdName),
+                                        form = resolvedForm,
+                                        category = intent.category,
+                                        defaultZone = intent.defaultZone,
+                                        baseUnit = intent.baseUnit,
+                                        nutritionPer100Unit = nutrition,
+                                    ),
+                                )
+                                if (canonicalRes is AppResult.Success) {
+                                    resolvedCanonicalId = canonicalRes.data.id
+                                    inventoryRepository.bulkLinkCanonicalIngredients(
+                                        hid,
+                                        mapOf(res.data.id to (canonicalRes.data.id to canonicalRes.data.form)),
+                                    )
+                                }
+                            }
+                        }
                         analyticsTracker.logEvent(
                             "ingredient_created",
                             mapOf(
                                 "mode" to intent.trackingMode.name,
                                 "zone" to intent.defaultZone.name,
                                 "category" to intent.category.name,
+                                "form" to resolvedForm.name,
+                                "canonical_linked" to (resolvedCanonicalId != null),
                                 "has_initial_batch" to (initialBatchSpec != null),
                                 "has_photos" to uploadedPhotoIds.isNotEmpty(),
                             ),
@@ -513,6 +652,7 @@ val inventoryModule = module {
             photoStorage = get(),
             analyticsTracker = get(),
             errorReporter = get(),
+            canonicalIngredientRepository = get(),
         )
     }
     viewModel {
@@ -524,6 +664,7 @@ val inventoryModule = module {
             analyticsTracker = get(),
             errorReporter = get(),
             purchaseRepository = get(),
+            canonicalIngredientRepository = get(),
         )
     }
 }

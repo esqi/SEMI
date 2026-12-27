@@ -41,6 +41,22 @@ data class HouseholdInvite(
 )
 
 @Serializable
+data class CanonicalIngredient(
+    val id: CanonicalIngredientId,
+    val canonicalName: String,
+    val baseConcept: String,
+    val form: IngredientForm,
+    val category: IngredientCategory,
+    val defaultZone: StorageZone,
+    val baseUnit: UnitType,
+    val aliases: List<String> = emptyList(),
+    val searchTokens: List<String> = emptyList(),
+    val nutritionPer100Unit: NutritionMetrics? = null,
+    val isBuiltIn: Boolean = false,
+    val createdBy: UserId? = null,
+)
+
+@Serializable
 data class Ingredient(
     val id: IngredientId,
     val name: String,
@@ -48,6 +64,8 @@ data class Ingredient(
     val trackingMode: TrackingMode,
     val baseUnit: UnitType,
     val category: IngredientCategory = IngredientCategory.OTHER,
+    val canonicalIngredientId: CanonicalIngredientId? = null,
+    val form: IngredientForm = IngredientForm.OTHER,
     val cachedTotalQty: Double = 0.0,
     val stapleLevel: StapleLevel? = null,
     val lowStockThreshold: Double? = null,
@@ -187,6 +205,7 @@ data class ShoppingListConfig(
 data class ShoppingListItem(
     val id: ShoppingItemId,
     val ingredientId: IngredientId? = null,
+    val canonicalIngredientId: CanonicalIngredientId? = null,
     val label: String,
     val deficitQty: Double? = null,
     val suggestedPackCount: Int? = null,

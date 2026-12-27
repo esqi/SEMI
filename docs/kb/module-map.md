@@ -1,7 +1,7 @@
 ---
 id: semi-module-map
 audience: ai-agents
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # SEMI Module Map
@@ -12,9 +12,9 @@ Compact ownership and dependency boundary reference for the 10-module Gradle gra
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `:androidApp` | `com.android.application` | Thin Android host (`allowBackup="false"`), Koin bootstrap, `google-services.json` | `SemiApplication.kt`, `MainActivity.kt` | `:composeApp` | Domain/Firestore business logic |
 | `:composeApp` | `semi.kmp.compose` | Shared KMP root, 4-tab bar (`Home \| Fridge \| Recipes \| Shopping`), `@Serializable` nav, Koin wiring | `App.kt`, `SemiAndroidBootstrap.kt`, `MainViewController.kt` | `:core:*`, `:feature:*` | `com.android.application` |
-| `:core:model` | `semi.kmp.library` | Pure models, `Money`/`CurrencySpec`, `Units`, `FoodSafetyGuidelines`, `NutritionModels`, `PackSizeCalculator`, `DateAndTextHelpers` | `Entities.kt`, `Money.kt`, `Units.kt`, `DateAndTextHelpers.kt` | None (stdlib/kotlinx) | Firebase, Compose, `:core:domain`, `:feature:*` |
-| `:core:domain` | `semi.kmp.library` | `AppResult`/`AppError`, `PhotoStorage`, `SessionManager`, repository interfaces, `ShoppingListPlannerUseCase`, `ShoppingValidation`, use cases | `AppResult.kt`, `Repositories.kt`, `UseCases.kt`, `ShoppingListPlannerUseCase.kt`, `PhotoStorage.kt` | `:core:model` | GitLive Firebase, Compose, `:core:data-firebase`, `:feature:*` |
-| `:core:data-firebase` | `semi.kmp.library` | GitLive `3.0.0` Auth/Firestore/Analytics/Crashlytics impls, `FirebaseInitializer`, `FirebaseTelemetry`, `FirestoreShoppingListRepository`, `NativePhotoBlobStore` | `FirebaseInitializer.kt`, `FirebaseTelemetry.kt`, `FirestoreShoppingListRepository.kt`, `FirestorePhotoStorage.kt`, `NativePhotoBlobStore.*.kt` | `:core:model`, `:core:domain` | `:core:ui`, `:feature:*` |
+| `:core:model` | `semi.kmp.library` | Pure models, `CanonicalIngredientCatalog`, `IngredientShelfLifeGuidelines`, `Money`/`CurrencySpec`, `Units`, `FoodSafetyGuidelines`, `NutritionModels`, `PackSizeCalculator`, `DateAndTextHelpers` | `Entities.kt`, `Enums.kt`, `CanonicalIngredientCatalog.kt`, `Money.kt`, `Units.kt`, `DateAndTextHelpers.kt` | None (stdlib/kotlinx) | Firebase, Compose, `:core:domain`, `:feature:*` |
+| `:core:domain` | `semi.kmp.library` | `AppResult`/`AppError`, `PhotoStorage`, `SessionManager`, repository interfaces (`CanonicalIngredientRepository`, etc.), `CanonicalIngredientValidation`, `ShoppingListPlannerUseCase`, use cases | `AppResult.kt`, `Repositories.kt`, `CanonicalIngredientValidation.kt`, `UseCases.kt`, `ShoppingListPlannerUseCase.kt`, `PhotoStorage.kt` | `:core:model` | GitLive Firebase, Compose, `:core:data-firebase`, `:feature:*` |
+| `:core:data-firebase` | `semi.kmp.library` | GitLive `3.0.0` Auth/Firestore/Analytics/Crashlytics impls, `FirebaseInitializer`, `FirebaseTelemetry`, `FirestoreCanonicalIngredientRepository`, `FirestoreShoppingListRepository`, `NativePhotoBlobStore` | `FirebaseInitializer.kt`, `FirebaseTelemetry.kt`, `FirestoreCanonicalIngredientRepository.kt`, `FirestoreShoppingListRepository.kt`, `FirestorePhotoStorage.kt`, `NativePhotoBlobStore.*.kt` | `:core:model`, `:core:domain` | `:core:ui`, `:feature:*` |
 | `:core:ui` | `semi.kmp.compose` | Fresh Kitchen M3 theme, `MviViewModel`, shared components (`NutritionSummaryCard`, `LeftoverMealCard`, `PhotoViewerDialog`), `expect/actual` bridges | `MviViewModel.kt`, `SemiTheme.kt`, `CommonComponents.kt`, `PhotoBridge.*.kt` | `:core:model`, `:core:domain` | `:core:data-firebase`, `:feature:*` |
 | `:feature:household` | `semi.kmp.feature` | Auth, onboarding, Home tab, live cycle spend, Eat First leftovers, household switcher, roles, invites | `HomeScreen.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |
 | `:feature:inventory` | `semi.kmp.feature` | Fridge tab, zones, expiry batches, quick `+/-`, waste, reconciliation, batch photos, optional nutrition, Price Book card | `FridgeViewModel.kt`, `FridgeScreen.kt`, `FridgeSheets.kt`, `IngredientDetailViewModel.kt`, `IngredientDetailScreen.kt`, `IngredientDetailSheets.kt` | `:core:model`, `:core:domain`, `:core:ui` | `:core:data-firebase`, `:feature:finance` |

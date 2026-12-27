@@ -63,3 +63,19 @@ enum class IngredientCategory {
     SNACKS_BAKERY,
     OTHER,
 }
+
+@Serializable
+enum class IngredientForm {
+    FRESH_WHOLE,
+    FRESH_CUT,
+    GROUND_MINCED,
+    DRIED,
+    POWDER,
+    PASTE_PUREE,
+    LIQUID,
+    FROZEN,
+    CANNED_JARRED,
+    COOKED_FRIED,
+    FERMENTED,
+    OTHER,
+}

@@ -7,6 +7,7 @@ import dev.gitlive.firebase.crashlytics.crashlytics
 import dev.gitlive.firebase.firestore.firestore
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AuthRepository
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
@@ -44,6 +45,7 @@ val firebaseModule = module {
     single<AuthRepository> { FirestoreAuthRepository(get(), get()) }
     single<HouseholdRepository> { FirestoreHouseholdRepository(get(), get()) }
     single<PhotoStorage> { FirestorePhotoStorage(get(), get()) }
+    single<CanonicalIngredientRepository> { FirestoreCanonicalIngredientRepository(get(), get()) }
     single<InventoryRepository> { FirestoreInventoryRepository(get(), get(), get(), get()) }
     single<PurchaseRepository> { FirestorePurchaseRepository(get(), get(), get()) }
     single<RecipeRepository> { FirestoreRecipeRepository(get(), get()) }

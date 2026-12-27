@@ -9,6 +9,7 @@ import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.domain.ShoppingValidation
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.PriceMode
@@ -264,6 +265,7 @@ class FirestoreShoppingListRepository(
             "updatedAt" to FieldValue.serverTimestamp,
         )
         item.ingredientId?.value?.takeIf { it.isNotBlank() }?.let { data["ingredientId"] = it }
+        item.canonicalIngredientId?.value?.takeIf { it.isNotBlank() }?.let { data["canonicalIngredientId"] = it }
         item.category?.trim()?.takeIf { it.isNotEmpty() }?.let { data["category"] = it }
         item.deficitQty?.takeIf { it.isFinite() && it >= 0.0 }?.let { data["deficitQty"] = it }
         item.suggestedPackCount?.takeIf { it >= 1 }?.let { data["suggestedPackCount"] = it }
@@ -280,6 +282,7 @@ class FirestoreShoppingListRepository(
         "priority" to item.priority.name,
         "checked" to item.checked,
         "ingredientId" to (item.ingredientId?.value?.takeIf { it.isNotBlank() } ?: FieldValue.delete),
+        "canonicalIngredientId" to (item.canonicalIngredientId?.value?.takeIf { it.isNotBlank() } ?: FieldValue.delete),
         "category" to (item.category?.trim()?.takeIf { it.isNotEmpty() } ?: FieldValue.delete),
         "deficitQty" to (item.deficitQty?.takeIf { it.isFinite() && it >= 0.0 } ?: FieldValue.delete),
         "suggestedPackCount" to (item.suggestedPackCount?.takeIf { it >= 1 } ?: FieldValue.delete),
@@ -311,6 +314,7 @@ class FirestoreShoppingListRepository(
             ?: ShoppingPriority.MUST_HAVE
         val checked = getOrNull<Boolean>("checked") ?: false
         val ingId = getOrNull<String>("ingredientId")?.takeIf { it.isNotBlank() }?.let(::IngredientId)
+        val canonicalId = getOrNull<String>("canonicalIngredientId")?.takeIf { it.isNotBlank() }?.let(::CanonicalIngredientId)
         val category = getOrNull<String>("category")?.takeIf { it.isNotBlank() }
         val deficit = getOrNull<Double>("deficitQty")?.takeIf { it.isFinite() && it >= 0.0 }
         val packCount = readLongField("suggestedPackCount")?.toInt()?.takeIf { it >= 1 }
@@ -325,6 +329,7 @@ class FirestoreShoppingListRepository(
         return ShoppingListItem(
             id = ShoppingItemId(id),
             ingredientId = ingId,
+            canonicalIngredientId = canonicalId,
             label = label,
             deficitQty = deficit,
             suggestedPackCount = packCount,

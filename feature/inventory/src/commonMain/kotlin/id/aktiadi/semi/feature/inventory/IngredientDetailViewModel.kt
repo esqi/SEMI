@@ -63,11 +63,13 @@ import androidx.lifecycle.viewModelScope
 import id.aktiadi.semi.core.domain.AnalyticsTracker
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.BatchInput
+import id.aktiadi.semi.core.domain.CanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.ErrorReporter
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
+import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
@@ -76,12 +78,16 @@ import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.CanonicalIngredient
+import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.CanonicalIngredientId
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.Money
@@ -132,6 +138,7 @@ data class IngredientDetailState(
     val activeHouseholdId: HouseholdId? = null,
     val currencyCode: String = CurrencySpec.IDR.code,
     val ingredient: Ingredient? = null,
+    val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     val allIngredientNames: Set<String> = emptySet(),
     val batches: List<StockBatch> = emptyList(),
     val priceHistory: List<PriceHistoryEntry> = emptyList(),
@@ -159,6 +166,8 @@ sealed interface IngredientDetailIntent {
         val proteinText: String = "",
         val carbsText: String = "",
         val category: IngredientCategory = IngredientCategory.OTHER,
+        val form: IngredientForm = IngredientForm.OTHER,
+        val canonicalIngredientId: CanonicalIngredientId? = null,
     ) : IngredientDetailIntent
     data class SetStapleLevel(val level: StapleLevel) : IngredientDetailIntent
     data object DeleteIngredient : IngredientDetailIntent
@@ -204,6 +213,7 @@ class IngredientDetailViewModel(
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val errorReporter: ErrorReporter = NoOpErrorReporter,
     private val purchaseRepository: PurchaseRepository = NoOpPurchaseRepository,
+    private val canonicalIngredientRepository: CanonicalIngredientRepository = NoOpCanonicalIngredientRepository,
     private val todayProvider: () -> LocalDate = { todayLocalDate() },
 ) : MviViewModel<IngredientDetailState, IngredientDetailIntent, IngredientDetailEffect>(
     IngredientDetailState(today = todayProvider()),
@@ -211,6 +221,16 @@ class IngredientDetailViewModel(
     private val targetIngredientId = kotlinx.coroutines.flow.MutableStateFlow<IngredientId?>(null)
 
     init {
+        viewModelScope.launch {
+            canonicalIngredientRepository.observeCatalog()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS)
+                }
+                .collect { catalog ->
+                    updateState { it.copy(canonicalCatalog = catalog) }
+                }
+        }
         viewModelScope.launch {
             combine(
                 sessionManager.currentUserId,
@@ -390,10 +410,15 @@ class IngredientDetailViewModel(
                         usualPackUnit = packUnit,
                         nutritionPer100Unit = nutrition,
                         category = intent.category,
+                        canonicalIngredientId = intent.canonicalIngredientId,
+                        form = intent.form,
                     ),
                 )
             ) {
                 is AppResult.Success -> {
+                    if (intent.canonicalIngredientId != null && intent.name.isNotBlank()) {
+                        canonicalIngredientRepository.appendAlias(intent.canonicalIngredientId, intent.name.trim())
+                    }
                     updateState { it.copy(isBusy = false, message = "Ingredient updated.") }
                     emitEffect(IngredientDetailEffect.IngredientUpdated)
                 }

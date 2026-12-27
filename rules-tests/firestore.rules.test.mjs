@@ -15,6 +15,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
@@ -399,4 +400,397 @@ test("ingredients allow optional valid category, null, or omission, and reject i
       category: 123,
     }),
   );
+});
+
+test("ingredients allow optional canonicalIngredientId and form, rejecting invalid values", async () => {
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+
+  // Valid create with all 12 IngredientForm values (spot-check several + full loop)
+  const validForms = [
+    "FRESH_WHOLE",
+    "FRESH_CUT",
+    "GROUND_MINCED",
+    "DRIED",
+    "POWDER",
+    "PASTE_PUREE",
+    "LIQUID",
+    "FROZEN",
+    "CANNED_JARRED",
+    "COOKED_FRIED",
+    "FERMENTED",
+    "OTHER",
+  ];
+  for (const form of validForms) {
+    await assertSucceeds(
+      setDoc(doc(memberDb, `households/hA/ingredients/ing_${form.toLowerCase()}`), {
+        name: `Garlic ${form}`,
+        canonicalIngredientId: `garlic__${form.toLowerCase()}`,
+        form,
+      }),
+    );
+  }
+
+  // Legacy omitted and explicit null pass
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/legacy_omitted"), {
+      name: "Legacy Omitted",
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/legacy_null"), {
+      name: "Legacy Null",
+      canonicalIngredientId: null,
+      form: null,
+    }),
+  );
+
+  // Valid update of legacy seeded ingredient
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      canonicalIngredientId: "cow_milk__liquid",
+      form: "LIQUID",
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      canonicalIngredientId: null,
+      form: null,
+    }),
+  );
+
+  // Invalid form rejected on create and update
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad_form_1"), {
+      name: "Bad Form",
+      form: "RAW_WHOLE",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad_form_2"), {
+      name: "Bad Form Type",
+      form: 42,
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      form: "INVALID_FORM",
+    }),
+  );
+
+  // Invalid canonicalIngredientId rejected on create and update
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad_cid_empty"), {
+      name: "Empty CID",
+      canonicalIngredientId: "",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad_cid_long"), {
+      name: "Long CID",
+      canonicalIngredientId: "a".repeat(129),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad_cid_multibyte"), {
+      name: "Multibyte CID",
+      // Note: Firestore emulator string.size() counts characters, not UTF-8 bytes.
+      canonicalIngredientId: "あ".repeat(129),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/bad_cid_type"), {
+      name: "Type CID",
+      canonicalIngredientId: 123,
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      canonicalIngredientId: "",
+    }),
+  );
+});
+
+test("shoppingListItems allow optional canonicalIngredientId and reject invalid values", async () => {
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  const baseItem = {
+    label: "Garlic",
+    priority: "MUST_HAVE",
+    checked: false,
+  };
+
+  // Omitted, null, and valid canonicalIngredientId
+  await assertSucceeds(setDoc(doc(memberDb, "households/hA/shoppingListItems/s1"), baseItem));
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/shoppingListItems/s2"), {
+      ...baseItem,
+      canonicalIngredientId: null,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/shoppingListItems/s3"), {
+      ...baseItem,
+      canonicalIngredientId: "garlic__fresh_whole",
+    }),
+  );
+
+  // Valid update
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/shoppingListItems/s1"), {
+      canonicalIngredientId: "garlic__fresh_whole",
+    }),
+  );
+
+  // Invalid canonicalIngredientId values rejected
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/shoppingListItems/s_bad1"), {
+      ...baseItem,
+      canonicalIngredientId: "",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/shoppingListItems/s_bad2"), {
+      ...baseItem,
+      canonicalIngredientId: "a".repeat(129),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/shoppingListItems/s_bad3"), {
+      ...baseItem,
+      canonicalIngredientId: 999,
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/shoppingListItems/s3"), {
+      canonicalIngredientId: "a".repeat(129),
+    }),
+  );
+});
+
+test("globalIngredients enforce auth, schema, immutability, append-only non-author aliases, and no delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const authorDb = testEnv.authenticatedContext("authorUser").firestore();
+  const otherDb = testEnv.authenticatedContext("otherUser").firestore();
+
+  const validGarlic = {
+    canonicalName: "Garlic",
+    baseConcept: "garlic",
+    form: "FRESH_WHOLE",
+    category: "VEGETABLES",
+    defaultZone: "PANTRY",
+    baseUnit: "GRAM",
+    unitFamily: "MASS",
+    aliases: ["Bawang Putih"],
+    searchTokens: ["garlic", "bawang", "putih"],
+    nutritionPer100Unit: { kcal: 149, carbsGrams: 33.1, proteinGrams: 6.4 },
+    createdBy: "authorUser",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // Unauthenticated read/create denied
+  await assertFails(getDoc(doc(unauthDb, "globalIngredients/garlic__fresh_whole")));
+  await assertFails(setDoc(doc(unauthDb, "globalIngredients/garlic__fresh_whole"), validGarlic));
+
+  // Spoofed createdBy denied
+  await assertFails(
+    setDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), validGarlic),
+  );
+
+  // Client-spoofed timestamps denied on create
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__future_updated"), {
+      ...validGarlic,
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__future_created"), {
+      ...validGarlic,
+      createdAt: futureTs(),
+    }),
+  );
+
+  // Invalid canonicalId / baseConcept / form / list caps rejected on create
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/bad slug!"), validGarlic),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/" + "a".repeat(129)), validGarlic),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__bad"), {
+      ...validGarlic,
+      baseConcept: "Garlic Fresh",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__bad_form"), {
+      ...validGarlic,
+      form: "RAW",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__too_many_aliases"), {
+      ...validGarlic,
+      aliases: Array.from({ length: 31 }, (_, i) => `alias_${i}`),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__too_many_tokens"), {
+      ...validGarlic,
+      searchTokens: Array.from({ length: 61 }, (_, i) => `tok_${i}`),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__extra_field"), {
+      ...validGarlic,
+      isBuiltIn: true,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__bad_alias_type"), {
+      ...validGarlic,
+      aliases: [123],
+    }),
+  );
+  await assertFails(
+    setDoc(doc(authorDb, "globalIngredients/garlic__bad_alias_len"), {
+      ...validGarlic,
+      aliases: ["a".repeat(121)],
+    }),
+  );
+
+  // Author create succeeds; authenticated read (get & list) succeeds
+  await assertSucceeds(
+    setDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), validGarlic),
+  );
+  await assertSucceeds(getDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole")));
+  await assertSucceeds(getDocs(collection(otherDb, "globalIngredients")));
+
+  // Author can update mutable metadata (canonicalName, category, defaultZone, nutrition, aliases, updatedAt)
+  await assertSucceeds(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      canonicalName: "Garlic (Whole Bulb)",
+      defaultZone: "FRIDGE",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Client-spoofed future updatedAt denied on update (author and non-author)
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      canonicalName: "Pinned Garlic",
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      aliases: ["Bawang Putih", "ニンニク"],
+      searchTokens: ["garlic", "bawang", "putih", "ニンニク"],
+      updatedAt: futureTs(),
+    }),
+  );
+
+  // Author CANNOT modify immutable fields (form, baseConcept, baseUnit, unitFamily, createdBy, createdAt)
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      form: "POWDER",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      baseConcept: "onion",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      baseUnit: "PCS",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      unitFamily: "COUNT",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      createdBy: "otherUser",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      createdAt: futureTs(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author append-only alias + searchTokens update allowed
+  await assertSucceeds(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      aliases: ["Bawang Putih", "ニンニク"],
+      searchTokens: ["garlic", "bawang", "putih", "ニンニク"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author removing an alias denied
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      aliases: ["Bawang Putih"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author shrinking searchTokens denied
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      searchTokens: ["garlic", "bawang", "putih"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author appending invalid alias type/length denied
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      aliases: ["Bawang Putih", "ニンニク", 42],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author changing canonicalName or category denied
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      canonicalName: "Hijacked Garlic",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      category: "OTHER",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-author cannot remove duplicate alias (size must not decrease)
+  await assertSucceeds(
+    updateDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole"), {
+      aliases: ["Bawang Putih", "ニンニク", "ニンニク"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole"), {
+      aliases: ["Bawang Putih", "ニンニク"],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Hard delete denied even for author
+  await assertFails(deleteDoc(doc(authorDb, "globalIngredients/garlic__fresh_whole")));
+  await assertFails(deleteDoc(doc(otherDb, "globalIngredients/garlic__fresh_whole")));
 });

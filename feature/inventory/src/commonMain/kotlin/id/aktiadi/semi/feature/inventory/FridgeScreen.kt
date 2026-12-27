@@ -84,6 +84,7 @@ import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
@@ -175,6 +176,56 @@ fun FridgeScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            state.infoMessage?.takeIf { !showAddSheet }?.let { msg ->
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { viewModel.onIntent(FridgeIntent.ClearError) }) {
+                            Text("Dismiss")
+                        }
+                    }
+                }
+            }
+
+            if (state.canEdit && state.autoLinkableCount > 0) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Link ${state.autoLinkableCount} fridge item(s) to Global Catalog",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { viewModel.onIntent(FridgeIntent.AutoLinkExistingIngredients) },
+                            enabled = !state.isBusy,
+                        ) {
+                            Text("Auto-Link")
+                        }
+                    }
+                }
+            }
+
             state.errorMessage?.takeIf { !showAddSheet }?.let { ErrorBanner(it) }
 
             OutlinedTextField(
@@ -318,6 +369,7 @@ fun FridgeScreen(
         AddIngredientSheet(
             isBusy = state.isBusy,
             errorMessage = state.errorMessage,
+            canonicalCatalog = state.canonicalCatalog,
             onDismiss = {
                 if (!state.isBusy) {
                     viewModel.onIntent(FridgeIntent.ClearError)
@@ -362,10 +414,14 @@ private fun IngredientCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(ingredient.name, style = MaterialTheme.typography.titleMedium)
-                    val subtitleText = if (ingredient.category != IngredientCategory.OTHER) {
-                        "${ingredient.defaultZone.displayLabel()} • ${ingredient.category.displayLabel}"
-                    } else {
-                        ingredient.defaultZone.displayLabel()
+                    val subtitleText = buildString {
+                        append(ingredient.defaultZone.displayLabel())
+                        if (ingredient.category != IngredientCategory.OTHER) {
+                            append(" • ${ingredient.category.displayLabel}")
+                        }
+                        if (ingredient.form != IngredientForm.OTHER) {
+                            append(" • ${ingredient.form.displayLabel}")
+                        }
                     }
                     Text(
                         text = subtitleText,
