@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Account &amp; Data Deletion — SEMI</title>
+  <style>
+    :root {
+      --bg: #f6faf7;
+      --surface: #ffffff;
+      --surface-alt: #eaf4ee;
+      --text: #142219;
+      --text-muted: #4b6154;
+      --primary: #2e7d52;
+      --accent-soft: #e3f2e8;
+      --border: #d5e4da;
+      --shadow: 0 12px 32px rgba(20, 34, 25, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101713;
+        --surface: #18231c;
+        --surface-alt: #203027;
+        --text: #eef6f0;
+        --text-muted: #a6bbb0;
+        --primary: #6fcf97;
+        --accent-soft: #1f3328;
+        --border: #2a3f33;
+        --shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px 16px;
+      line-height: 1.6;
+    }
+    .container {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 26px;
+      box-shadow: var(--shadow);
+    }
+    .brand {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--primary);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.75rem;
+      line-height: 1.25;
+    }
+    .meta {
+      margin: 0 0 22px;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+    .box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin: 14px 0;
+    }
+    h2 {
+      margin: 24px 0 8px;
+      font-size: 1.12rem;
+      color: var(--text);
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+    }
+    .box h3 {
+      margin: 0 0 8px;
+      font-size: 1rem;
+      color: var(--text);
+    }
+    p, li {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+    ol, ul {
+      margin: 8px 0 10px;
+      padding-left: 20px;
+    }
+    li { margin-bottom: 6px; }
+    strong { color: var(--text); }
+    a { color: var(--primary); }
+    .nav {
+      margin-top: 26px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <span class="brand">SEMI Account Deletion</span>
+    <h1>Account &amp; Data Deletion</h1>
+    <p class="meta">
+      App: <strong>SEMI — Stock, Expenses, Menu &amp; Inventory</strong> (<code>id.aktiadi.semi</code>)<br />
+      Developer: <strong>Aktiadi</strong>
+    </p>
+
+    <p>You can permanently delete your SEMI account and associated personal data either directly in the app or by submitting a web/email deletion request below.</p>
+
+    <h2>Option 1: Delete Instantly In-App (Recommended)</h2>
+    <div class="box">
+      <h3>Steps inside SEMI</h3>
+      <ol>
+        <li>Open <strong>SEMI</strong> and sign in to your account.</li>
+        <li>Go to <strong>Home &rarr; Manage Home</strong> (settings icon).</li>
+        <li>Scroll to the <strong>Account</strong> section and tap <strong>Delete Account</strong>.</li>
+        <li>If you are the sole <code>OWNER</code> of a household, choose whether to transfer ownership to another member or delete the household first.</li>
+        <li>Confirm your password / recent sign-in if prompted to complete permanent deletion.</li>
+      </ol>
+    </div>
+
+    <h2>Option 2: Request Deletion via Email (Without the App)</h2>
+    <div class="box">
+      <h3>Web / Email Request</h3>
+      <p>If you no longer have the app installed, email <a href="mailto:support@aktiadi.id?subject=SEMI%20Account%20Deletion%20Request">support@aktiadi.id</a> from the email address registered on your SEMI account with the subject <strong>SEMI Account Deletion Request</strong>.</p>
+      <p style="margin-bottom: 0;">We verify ownership and complete manual deletion within <strong>7 days</strong> (and no later than 30 days).</p>
+    </div>
+
+    <h2>What Is Deleted vs. Retained</h2>
+    <ul>
+      <li><strong>Deleted Immediately:</strong> Your Firebase Authentication account, <code>users/{uid}</code> profile, personal preferences/references, your household membership records, and any sole-owned household data (ingredients, stock batches, purchases, recipes, prepared meals, and photo blobs).</li>
+      <li><strong>Shared Households with Other Members:</strong> If you leave or transfer ownership of a shared household before deleting your account, the remaining members retain access to the shared household's kitchen data.</li>
+      <li><strong>Anonymized / Diagnostic Records:</strong> Shared global catalog contributions (non-personal ingredient/recipe metadata) and non-PII Firebase Crashlytics / Analytics diagnostics (retained by Google Firebase up to 90 days) are not linked back to your deleted identity.</li>
+    </ul>
+
+    <nav class="nav" aria-label="Legal and navigation links">
+      <a href="/">Home</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/join">Join with Invite Code</a>
+    </nav>
+  </main>
+</body>
+</html>
