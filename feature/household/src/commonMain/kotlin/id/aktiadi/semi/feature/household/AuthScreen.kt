@@ -26,10 +26,12 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -167,12 +169,15 @@ class AuthViewModel(
     }
 }
 
+internal const val PRIVACY_POLICY_URL = "https://semi.aktiadi.id/privacy"
+
 @Composable
 fun AuthScreen(
     modifier: Modifier = Modifier,
     viewModel: AuthViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
     val launchGoogleSignIn = rememberGoogleSignInLauncher { result ->
         viewModel.onIntent(AuthIntent.GoogleTokenReceived(result))
     }
@@ -295,6 +300,22 @@ fun AuthScreen(
                     }
                 }
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        TextButton(
+            onClick = {
+                try {
+                    uriHandler.openUri(PRIVACY_POLICY_URL)
+                } catch (_: Exception) {
+                    // No browser available to handle URL.
+                }
+            },
+        ) {
+            Text(
+                text = "Privacy Policy",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
