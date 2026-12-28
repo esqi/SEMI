@@ -412,7 +412,7 @@ class HouseholdViewModelsTest {
                     defaultZone = id.aktiadi.semi.core.model.StorageZone.PANTRY,
                     trackingMode = id.aktiadi.semi.core.model.TrackingMode.EXACT,
                     baseUnit = id.aktiadi.semi.core.model.UnitType.GRAM,
-                    nearestExpiry = kotlinx.datetime.LocalDate(today.year + 1, 1, 1),
+                    nearestExpiry = kotlinx.datetime.LocalDate(today.year + 1, 6, 1),
                 ),
             ),
         )

@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -584,6 +585,7 @@ fun ManageHomeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val shareText = rememberShareTextAction()
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     val biometricAuthenticator = rememberBiometricAuthenticator()
     val appLockState by AppLockController.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -880,6 +882,19 @@ fun ManageHomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Replay Quick Guide")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                uriHandler.openUri(PRIVACY_POLICY_URL)
+                            } catch (_: Exception) {
+                                // No browser available to handle URL.
+                            }
+                        },
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Privacy Policy")
                     }
                     OutlinedButton(
                         onClick = { viewModel.onIntent(ManageHomeIntent.SignOut) },
