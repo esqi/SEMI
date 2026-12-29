@@ -5,6 +5,7 @@ import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.NutritionEvaluator
+import id.aktiadi.semi.core.model.NutritionIngredientInput
 import id.aktiadi.semi.core.model.PackSizeCalculator
 import id.aktiadi.semi.core.model.PackSuggestion
 import id.aktiadi.semi.core.model.Quantity
@@ -381,14 +382,19 @@ class ComputeRecipeNutritionUseCase {
             }
             .map { req ->
                 val ing = resolveMatchingIngredients(req, ingredientsById, byCanonical).firstOrNull()
-                val converted = ing?.let { UnitConverter.convertOrNull(req.quantity * scale, req.unit, it.baseUnit) }
-                if (ing != null && converted != null) {
-                    converted to ing.nutritionPer100Unit
+                val canonicalUnit = ing?.baseUnit?.baseUnit
+                val converted = if (ing != null && canonicalUnit != null) {
+                    UnitConverter.convertOrNull(req.quantity * scale, req.unit, canonicalUnit)
                 } else {
-                    0.0 to null
+                    null
+                }
+                if (ing != null && canonicalUnit != null && converted != null) {
+                    NutritionIngredientInput(converted, canonicalUnit, ing.nutritionPer100Unit)
+                } else {
+                    NutritionIngredientInput(0.0, req.unit.baseUnit, null)
                 }
             }
-        return NutritionEvaluator.calculatePerServing(pairs, safeServings)
+        return NutritionEvaluator.calculatePerServingForUnits(pairs, safeServings)
     }
 }
 

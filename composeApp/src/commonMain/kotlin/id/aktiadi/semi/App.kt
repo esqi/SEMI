@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -71,6 +69,7 @@ import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.AppLockOverlay
 import id.aktiadi.semi.core.ui.components.CoachMarkHost
+import id.aktiadi.semi.core.ui.components.SemiIcons
 import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.platform.ThemeController
@@ -141,8 +140,8 @@ private data class TopLevelTab<T : Any>(
 
 private val topLevelTabs = listOf(
     TopLevelTab(HomeRoute, "Home", Icons.Filled.Home),
-    TopLevelTab(FridgeRoute, "Fridge", Icons.Filled.Menu),
-    TopLevelTab(RecipesRoute, "Recipes", Icons.AutoMirrored.Filled.List),
+    TopLevelTab(FridgeRoute, "Fridge", SemiIcons.Fridge),
+    TopLevelTab(RecipesRoute, "Recipes", SemiIcons.Recipes),
     TopLevelTab(ShoppingRoute, "Shopping", Icons.Filled.ShoppingCart),
 )
 

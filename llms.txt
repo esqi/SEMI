@@ -3,21 +3,21 @@
 > SEMI (*Stock, Expenses, Menu & Inventory*) is a Kotlin Multiplatform (Android & iOS) + Compose Multiplatform household app backed by Firebase (Auth + Cloud Firestore, free Spark plan). It connects fridge/pantry inventory, recipes, leftovers, smart shopping lists, and future decoupled budgeting under package `id.aktiadi.semi`.
 
 ## Non-Negotiable Invariants
-- **Firebase Spark Plan Only:** Use Firebase Auth and Cloud Firestore only. Never add Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) without explicit approval.
-- **Photos in Firestore `photoBlobs`:** Store compressed `<= 150 KB` (`<= 1600 px`) JPEG/WebP images as native Firestore `Blob`/bytes in `households/{householdId}/photoBlobs/{photoId}` behind `:core:domain` `PhotoStorage`, fetched lazily on tap.
-- **Public Repository Hygiene:** Never commit `.firebaserc`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, personal Firebase project/app IDs, or private `*.atlassian.net` URLs. Keep `.firebaserc.example`.
-- **Security Rules Workflow:** Always delegate `firestore.rules` edits to `firestore-rules-author` and validate with `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive`.
+- **Firebase Spark Plan Only:** Use free Spark-plan services only: Auth, Cloud Firestore, classic Hosting, Analytics, Crashlytics, and App Distribution. Never add Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) without explicit approval.
+- **Photos in Firestore `photoBlobs`:** Store compressed `<= 150 KB` (`<= 1600 px`, EXIF-rotated on Android and iOS, with resolution step-down fallback) JPEG/WebP images as native Firestore `Blob`/bytes in `households/{householdId}/photoBlobs/{photoId}` behind `:core:domain` `PhotoStorage`, fetched lazily on tap.
+- **Public Repository Hygiene:** Never commit `.firebaserc`, `.firebase/`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, `.agents/rules/local-anchors.md`, `iosApp/iosApp.xcodeproj/project.xcworkspace/`, personal Apple `DEVELOPMENT_TEAM` IDs, personal Firebase project/app IDs, or private `*.atlassian.net` URLs. Keep `.firebaserc.example`.
+- **Security Rules Workflow:** Always delegate `firestore.rules` edits to `firestore-rules-author` and validate with `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run --non-interactive` and `rules-tests` emulator tests.
 - **Global Canonical Catalog & Recipes:** `globalIngredients/{canonicalId}` overlays the bundled offline EN/ID/JP `CanonicalIngredientCatalog` (`baseConcept + 12-value IngredientForm`); `recipeGroups/{groupId}` and `globalRecipes/{recipeId}` group cross-language recipe variants linked by `canonicalIngredientId` (with optional household-private `recipes`).
 - **Quick-Subtract Widgets (`SEMI-22`):** Device-local pinned-first snapshot (`WidgetStockSelector` / `WidgetStockActionRunner` / `WidgetStockBridge`) powers Android Jetpack Glance `1.2.0` (`QuickSubtractWidget`) and iOS `AppIntents` shortcuts (free Apple ID compatible, no App Groups).
-- **Companion Watch Sync (`SEMI-30`, `SEMI-31`):** Spark-free, Zero-PII phone-relayed JSON protocol (`WatchSyncPaths`, `WatchSyncCodec`, `WatchSyncSelector`, `WatchActionRunner`, `WatchSyncBridge`) powers `:wearApp` (Wear OS Compose M3, `applicationId = id.aktiadi.semi`, `minSdk 30`) and `SEMIWatch` (watchOS `10.0+` SwiftUI via `WatchConnectivity`, `id.aktiadi.semi.watchkitapp`) with 15-item Quick-Stock (`−` + Undo) and unchecked-first Shopping List check/uncheck + Hide done.
+- **Companion Watch Sync (`SEMI-30`, `SEMI-31`):** Spark-free, Zero-PII phone-relayed JSON protocol (`WatchSyncPaths`, `WatchSyncCodec`, `WatchSyncSelector`, `WatchActionRunner`, `WatchSyncBridge`) powers `:wearApp` (Wear OS Compose M3, `applicationId = id.aktiadi.semi`, `minSdk 30`, distinct `versionCode = base × 10 + 1` vs phone `base × 10`) and `SEMIWatch` (watchOS `10.0+` SwiftUI via `WatchConnectivity`, `id.aktiadi.semi.watchkitapp`).
 - **Jira & Multi-Surface Docs:** Track every work item with a `SEMI-XX` Jira ticket (Specs & Plan before coding, Walkthrough & PR link after merge) and keep repo + private Confluence docs in sync.
 - **Module Decoupling:** Keep `:feature:*` modules isolated from `:core:data-firebase` and keep future `:feature:finance` decoupled from `:feature:inventory`.
 
 ## Machine-Readable Knowledge Base
 - [Project Rules (`AGENTS.md`)](AGENTS.md): Mandatory workspace guardrails for AI coding agents.
-- [Structured Manifest (`docs/kb/manifest.json`)](docs/kb/manifest.json): Canonical JSON facts (toolchain, exact versions, 10-module graph, Firestore collections, runnable commands, `KB-001`..`KB-017` pitfalls).
+- [Structured Manifest (`docs/kb/manifest.json`)](docs/kb/manifest.json): Canonical JSON facts (toolchain, exact versions, 11-module graph, Firestore collections, runnable commands, `KB-001`..`KB-019` pitfalls).
 - [Module Map (`docs/kb/module-map.md`)](docs/kb/module-map.md): Compact ownership table, entry points, and dependency boundaries.
-- [Pitfall & Gotcha Cards (`docs/kb/gotchas.md`)](docs/kb/gotchas.md): ID-indexed engineering rules (`KB-001`..`KB-017`) with symptom, root cause, fix, files, and check.
+- [Pitfall & Gotcha Cards (`docs/kb/gotchas.md`)](docs/kb/gotchas.md): ID-indexed engineering rules (`KB-001`..`KB-019`) with symptom, root cause, fix, files, and check.
 
 ## Human-Readable Documentation & Source Anchors
 - [Engineering Knowledge Base & Runbook (`docs/knowledge-base.md`)](docs/knowledge-base.md): Detailed setup guide, patterns, and troubleshooting.

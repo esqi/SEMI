@@ -481,10 +481,11 @@ fun OptionalNutritionFields(
     enabled: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val refAmount = if (baseUnit == UnitType.PIECE) "1" else "100"
         TextButton(onClick = onToggleExpanded, enabled = enabled) {
             Text(
-                if (expanded) "Hide nutrition per 100 ${baseUnit.label}"
-                else "+ Nutrition per 100 ${baseUnit.label} (optional)",
+                if (expanded) "Hide nutrition per $refAmount ${baseUnit.label}"
+                else "+ Nutrition per $refAmount ${baseUnit.label} (optional)",
             )
         }
         if (expanded) {

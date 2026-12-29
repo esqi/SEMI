@@ -14,11 +14,14 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -46,6 +50,7 @@ import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.analyticsType
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.ui.components.SemiIcons
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberGoogleSignInLauncher
 import kotlinx.coroutines.launch
@@ -62,8 +67,14 @@ data class AuthState(
     val displayName: String = "",
     val email: String = "",
     val password: String = "",
+    val isPasswordVisible: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val showResetDialog: Boolean = false,
+    val resetEmail: String = "",
+    val isResettingPassword: Boolean = false,
+    val resetSuccessMessage: String? = null,
+    val resetErrorMessage: String? = null,
 )
 
 sealed interface AuthIntent {
@@ -71,6 +82,11 @@ sealed interface AuthIntent {
     data class DisplayNameChanged(val value: String) : AuthIntent
     data class EmailChanged(val value: String) : AuthIntent
     data class PasswordChanged(val value: String) : AuthIntent
+    data object TogglePasswordVisibility : AuthIntent
+    data object OpenResetDialog : AuthIntent
+    data object DismissResetDialog : AuthIntent
+    data class ResetEmailChanged(val value: String) : AuthIntent
+    data object SubmitPasswordReset : AuthIntent
     data object Submit : AuthIntent
     data class GoogleTokenReceived(val result: AppResult<String>) : AuthIntent
     data object ClearError : AuthIntent
@@ -89,16 +105,76 @@ class AuthViewModel(
         is AuthIntent.DisplayNameChanged -> state.copy(displayName = intent.value, errorMessage = null)
         is AuthIntent.EmailChanged -> state.copy(email = intent.value, errorMessage = null)
         is AuthIntent.PasswordChanged -> state.copy(password = intent.value, errorMessage = null)
+        AuthIntent.TogglePasswordVisibility -> state.copy(isPasswordVisible = !state.isPasswordVisible)
+        AuthIntent.OpenResetDialog -> state.copy(
+            showResetDialog = true,
+            resetEmail = state.email.trim(),
+            resetSuccessMessage = null,
+            resetErrorMessage = null,
+        )
+        AuthIntent.DismissResetDialog -> if (state.isResettingPassword) {
+            state
+        } else {
+            state.copy(
+                showResetDialog = false,
+                resetSuccessMessage = null,
+                resetErrorMessage = null,
+            )
+        }
+        is AuthIntent.ResetEmailChanged -> state.copy(
+            resetEmail = intent.value,
+            resetSuccessMessage = null,
+            resetErrorMessage = null,
+        )
         AuthIntent.ClearError -> state.copy(errorMessage = null)
-        AuthIntent.Submit -> state
+        AuthIntent.SubmitPasswordReset, AuthIntent.Submit -> state
         is AuthIntent.GoogleTokenReceived -> state
     }
 
     override fun handleIntent(intent: AuthIntent) {
         when (intent) {
             AuthIntent.Submit -> submitEmailAuth()
+            AuthIntent.SubmitPasswordReset -> submitPasswordReset()
             is AuthIntent.GoogleTokenReceived -> handleGoogleToken(intent.result)
             else -> Unit
+        }
+    }
+
+    private fun submitPasswordReset() {
+        val current = state.value
+        if (current.isResettingPassword) return
+        val emailError = HouseholdValidation.validateEmail(current.resetEmail)
+        if (emailError != null) {
+            updateState { it.copy(resetErrorMessage = emailError.message, resetSuccessMessage = null) }
+            return
+        }
+        updateState { it.copy(isResettingPassword = true, resetErrorMessage = null, resetSuccessMessage = null) }
+        viewModelScope.launch {
+            when (val result = authRepository.sendPasswordResetEmail(current.resetEmail)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("auth_password_reset", mapOf("outcome" to "sent"))
+                    updateState {
+                        it.copy(
+                            isResettingPassword = false,
+                            resetErrorMessage = null,
+                            resetSuccessMessage = "If an account exists for that email, a password reset link has been sent.",
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    analyticsTracker.logEvent(
+                        "auth_password_reset",
+                        mapOf("outcome" to "error", "error_type" to result.error.analyticsType()),
+                    )
+                    errorReporter.reportIfUnexpected(result.error, "auth_password_reset")
+                    updateState {
+                        it.copy(
+                            isResettingPassword = false,
+                            resetErrorMessage = result.error.message,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -251,11 +327,48 @@ fun AuthScreen(
                     onValueChange = { viewModel.onIntent(AuthIntent.PasswordChanged(it)) },
                     label = { Text("Password") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (state.isPasswordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { viewModel.onIntent(AuthIntent.TogglePasswordVisibility) },
+                            enabled = !state.isLoading,
+                        ) {
+                            Icon(
+                                imageVector = if (state.isPasswordVisible) {
+                                    SemiIcons.VisibilityOff
+                                } else {
+                                    SemiIcons.Visibility
+                                },
+                                contentDescription = if (state.isPasswordVisible) {
+                                    "Hide password"
+                                } else {
+                                    "Show password"
+                                },
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !state.isLoading,
                 )
+
+                if (state.mode == AuthMode.SIGN_IN) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = { viewModel.onIntent(AuthIntent.OpenResetDialog) },
+                            enabled = !state.isLoading,
+                        ) {
+                            Text("Forgot password?")
+                        }
+                    }
+                }
 
                 state.errorMessage?.let { msg ->
                     Text(
@@ -317,5 +430,70 @@ fun AuthScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+
+    if (state.showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.onIntent(AuthIntent.DismissResetDialog) },
+            title = { Text("Reset password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter your account email and we will send a password reset link.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = state.resetEmail,
+                        onValueChange = { viewModel.onIntent(AuthIntent.ResetEmailChanged(it)) },
+                        label = { Text("Email") },
+                        singleLine = true,
+                        enabled = !state.isResettingPassword,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.resetErrorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    state.resetSuccessMessage?.let { ok ->
+                        Text(
+                            text = ok,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (state.resetSuccessMessage == null) {
+                    Button(
+                        onClick = { viewModel.onIntent(AuthIntent.SubmitPasswordReset) },
+                        enabled = !state.isResettingPassword,
+                    ) {
+                        if (state.isResettingPassword) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text("Send link")
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.onIntent(AuthIntent.DismissResetDialog) },
+                    enabled = !state.isResettingPassword,
+                ) {
+                    Text(if (state.resetSuccessMessage != null) "Done" else "Cancel")
+                }
+            },
+        )
     }
 }

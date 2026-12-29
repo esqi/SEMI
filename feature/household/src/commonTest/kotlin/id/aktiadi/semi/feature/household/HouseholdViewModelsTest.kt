@@ -62,6 +62,8 @@ class HouseholdViewModelsTest {
         var lastSignInEmail: String? = null
         var lastGoogleToken: String? = null
         var shouldFail = false
+        var lastPasswordResetEmail: String? = null
+        var passwordResetResult: AppResult<Unit> = AppResult.Success(Unit)
         var authProvider: AuthProviderKind = AuthProviderKind.EMAIL_PASSWORD
         var reauthResult: AppResult<Unit> = AppResult.Success(Unit)
         var lastReauthCredential: ReauthCredential? = null
@@ -81,6 +83,10 @@ class HouseholdViewModelsTest {
         override suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): AppResult<UserId> {
             lastGoogleToken = idToken
             return AppResult.Success(UserId("u-google")).also { uidFlow.value = UserId("u-google") }
+        }
+        override suspend fun sendPasswordResetEmail(email: String): AppResult<Unit> {
+            lastPasswordResetEmail = email
+            return passwordResetResult
         }
         override suspend fun reauthenticate(credential: ReauthCredential): AppResult<Unit> {
             lastReauthCredential = credential
@@ -708,5 +714,35 @@ class HouseholdViewModelsTest {
             vm.onIntent(ManageHomeIntent.ThemeModeChanged(id.aktiadi.semi.core.model.ThemeMode.AUTO))
             assertEquals(id.aktiadi.semi.core.model.ThemeMode.AUTO, id.aktiadi.semi.core.ui.platform.ThemeController.themeMode.value)
         }
+    }
+
+    @Test
+    fun authPasswordResetValidatesEmailSendsAndHandlesFailure() = runTest(testDispatcher) {
+        val auth = FakeAuthRepo()
+        val analytics = FakeAnalyticsTracker()
+        val vm = AuthViewModel(authRepository = auth, analyticsTracker = analytics)
+
+        vm.onIntent(AuthIntent.EmailChanged("  user@example.com "))
+        vm.onIntent(AuthIntent.OpenResetDialog)
+        assertEquals("user@example.com", vm.state.value.resetEmail)
+
+        vm.onIntent(AuthIntent.ResetEmailChanged("not-an-email"))
+        vm.onIntent(AuthIntent.SubmitPasswordReset)
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.resetErrorMessage)
+        assertEquals(null, auth.lastPasswordResetEmail)
+
+        vm.onIntent(AuthIntent.ResetEmailChanged("user@example.com"))
+        vm.onIntent(AuthIntent.SubmitPasswordReset)
+        advanceUntilIdle()
+        assertEquals("user@example.com", auth.lastPasswordResetEmail)
+        assertNotNull(vm.state.value.resetSuccessMessage)
+        assertTrue(analytics.events.any { it.first == "auth_password_reset" && it.second["outcome"] == "sent" && "email" !in it.second })
+
+        auth.passwordResetResult = AppResult.Failure(AppError.OfflineRequired("Offline"))
+        vm.onIntent(AuthIntent.SubmitPasswordReset)
+        advanceUntilIdle()
+        assertEquals("Offline", vm.state.value.resetErrorMessage)
+        assertTrue(analytics.events.any { it.first == "auth_password_reset" && it.second["outcome"] == "error" })
     }
 }
