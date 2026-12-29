@@ -79,8 +79,8 @@ jobs:
           }
           EOF
 
-      - name: Run Detekt, unit tests, generate Kover reports & assemble Android debug APK
-        run: ./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug
+      - name: Run Detekt, unit tests, generate Kover reports & assemble Android & Wear APKs
+        run: ./gradlew detekt testAndroidHostTest koverXmlReport koverHtmlReport :androidApp:assembleDebug :wearApp:assembleDebug :wearApp:testDebugUnitTest
 
       - name: Enforce Kover line-coverage baseline
         run: ./gradlew koverVerify

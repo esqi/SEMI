@@ -228,7 +228,10 @@ class WidgetStockActionRunnerTest {
                     single<AuthRepository> { FakeAuthRepo(null) }
                     single<HouseholdRepository> { FakeHouseholdRepo() }
                     single<InventoryRepository> { FakeInventoryRepo() }
+                    single<ShoppingListRepository> { NoOpShoppingListRepository }
+                    single<PurchaseRepository> { NoOpPurchaseRepository }
                     single<WidgetSnapshotStore> { InMemoryWidgetStore() }
+                    single<WatchSnapshotStore> { NoOpWatchSnapshotStore }
                     single<AnalyticsTracker> { FakeAnalytics() }
                     single<ErrorReporter> { NoOpErrorReporter }
                 },
