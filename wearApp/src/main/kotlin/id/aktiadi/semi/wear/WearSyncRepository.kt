@@ -148,6 +148,7 @@ class WearSyncRepository(context: Context) :
     }
 
     fun requestRefresh() {
+        if (_uiState.value.isSyncing) return
         _uiState.update { it.copy(isSyncing = true, statusMessage = null, isError = false) }
         val command = WatchCommand(requestId = UUID.randomUUID().toString(), type = WatchCommandType.REQUEST_REFRESH)
         sendCommand(command, rollback = null)

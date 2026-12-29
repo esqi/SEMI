@@ -1,5 +1,6 @@
 package id.aktiadi.semi.wear
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,7 +30,6 @@ import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CheckboxButton
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.FilledTonalButton
@@ -149,6 +151,7 @@ private fun WearStockScreen(
                     EmptyWatchMessage(
                         title = if (snapshot == null) "Waiting for phone" else "Sign in on phone",
                         subtitle = "Open SEMI on your phone to sync your kitchen.",
+                        isSyncing = state.isSyncing,
                         onRefresh = onRefresh,
                     )
                 }
@@ -186,6 +189,7 @@ private fun WearStockScreen(
                         StockWatchRow(
                             item = item,
                             canEdit = snapshot.canEdit,
+                            isSyncing = state.isSyncing,
                             onSubtract = { onSubtract(item.ingredientId) },
                         )
                     }
@@ -199,49 +203,48 @@ private fun WearStockScreen(
 private fun StockWatchRow(
     item: WidgetStockItem,
     canEdit: Boolean,
+    isSyncing: Boolean,
     onSubtract: () -> Unit,
 ) {
     val isOut = when (item.trackingMode) {
         TrackingMode.EXACT -> item.cachedTotalQty <= 1e-9
-        TrackingMode.LEVEL -> item.stapleLevel == null || item.stapleLevel == StapleLevel.OUT
+        TrackingMode.LEVEL -> item.stapleLevel == StapleLevel.OUT
     }
-    Card(
-        onClick = { if (canEdit && !isOut) onSubtract() },
-        enabled = canEdit && !isOut,
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (item.isExpiringSoon) "${item.formattedQty} • Soon" else item.formattedQty,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (item.isExpiringSoon) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        FilledTonalButton(
+            onClick = onSubtract,
+            enabled = canEdit && !isOut && !isSyncing,
+            modifier = Modifier.height(38.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (item.isExpiringSoon) "${item.formattedQty} • Soon" else item.formattedQty,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (item.isExpiringSoon) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            FilledTonalButton(
-                onClick = onSubtract,
-                enabled = canEdit && !isOut,
-                modifier = Modifier.height(34.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Text("−")
-            }
+            Text("−")
         }
     }
 }
@@ -285,6 +288,7 @@ private fun WearShoppingScreen(
                     EmptyWatchMessage(
                         title = if (snapshot == null) "Waiting for phone" else "Sign in on phone",
                         subtitle = "Open SEMI on your phone to sync your list.",
+                        isSyncing = state.isSyncing,
                         onRefresh = onRefresh,
                     )
                 }
@@ -324,6 +328,7 @@ private fun WearShoppingScreen(
                         ShoppingWatchRow(
                             item = item,
                             canEdit = snapshot.canEdit,
+                            isSyncing = state.isSyncing,
                             onToggle = { checked -> onToggleShopping(item.itemId, checked) },
                         )
                     }
@@ -337,12 +342,13 @@ private fun WearShoppingScreen(
 private fun ShoppingWatchRow(
     item: WatchShoppingItem,
     canEdit: Boolean,
+    isSyncing: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
     CheckboxButton(
         checked = item.checked,
-        onCheckedChange = { if (canEdit) onToggle(it) },
-        enabled = canEdit,
+        onCheckedChange = { if (canEdit && !isSyncing) onToggle(it) },
+        enabled = canEdit && !isSyncing,
         modifier = Modifier.fillMaxWidth(),
         label = {
             Text(
@@ -368,6 +374,7 @@ private fun ShoppingWatchRow(
 private fun EmptyWatchMessage(
     title: String,
     subtitle: String,
+    isSyncing: Boolean,
     onRefresh: () -> Unit,
 ) {
     Column(
@@ -388,9 +395,10 @@ private fun EmptyWatchMessage(
         )
         Button(
             onClick = onRefresh,
+            enabled = !isSyncing,
             colors = ButtonDefaults.buttonColors(),
         ) {
-            Text("Refresh")
+            Text(if (isSyncing) "..." else "Refresh")
         }
     }
 }

@@ -5,12 +5,13 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 # SEMI Project Rules
 
 ## 1. Firebase Spark Plan Constraints
-- Target the **free Firebase Spark plan** (Auth, Cloud Firestore, Analytics, Crashlytics, and App Distribution). Do **not** introduce Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) unless explicitly approved.
+- Target the **free Firebase Spark plan** (Auth, Cloud Firestore, classic Hosting, Analytics, Crashlytics, and App Distribution). Do **not** introduce Blaze-only services (Firebase Storage, Cloud Functions, App Hosting) unless explicitly approved.
+- Keep companion watch apps (`:wearApp`, `SEMIWatch`) Spark-free and Zero-PII via phone-relayed sync (Wear OS Data Layer / `WatchConnectivity`) rather than standalone watch auth.
 - Store Phase 1 photos (receipts, barcodes, expiry labels) as compressed `<= 150 KB` JPEG/WebP blobs in `households/{householdId}/photoBlobs/{photoId}` behind a `:core:domain` `PhotoStorage` interface, fetched lazily on tap.
 - **Zero-PII Telemetry & Debug Opt-Out:** Never send emails, passwords, display names, invite codes, or household names to Analytics or Crashlytics (attach only opaque IDs such as `uid` and `active_household`). Default collection OFF in `AndroidManifest.xml` and `Info.plist` so debug builds never emit before `FirebaseInitializer.configureIfNeeded()` runs eagerly on startup.
 
 ## 2. Public Repository Hygiene
-- **Never commit** `.firebaserc`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, `.agents/rules/local-anchors.md`, personal Firebase project IDs, Firebase App IDs, or private Atlassian (`*.atlassian.net`) URLs.
+- **Never commit** `.firebaserc`, `.firebase/`, `google-services.json`, `GoogleService-Info.plist`, `.env*`, `local.properties`, `.agents/rules/local-anchors.md`, `iosApp/iosApp.xcodeproj/project.xcworkspace/`, personal Apple `DEVELOPMENT_TEAM` IDs in `project.pbxproj`, personal Firebase project IDs, Firebase App IDs, or private Atlassian (`*.atlassian.net`) URLs.
 - Keep `.firebaserc.example` as the committed template.
 
 ## 3. Security Rules & Architecture Boundaries
@@ -18,6 +19,7 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 - Follow the phased MVP scope in `docs/design-doc.md` (`:core:model`, `:core:domain`, `:core:data-firebase`, `:feature:*`) and keep `:feature:finance` decoupled from `:feature:inventory`.
 - Validate string caps by **UTF-8 bytes** (matching Firestore `string.size()`), chunk bulk `WriteBatch`es (`<= 450` ops), delete replaced/removed `photoBlobs` atomically inside the `WriteBatch` (with `NonCancellable` rollback in ViewModels), and use edge-to-edge `WindowInsets` (`consumeWindowInsets` before `imePadding`, `safeDrawing` for cutouts).
 - **Koin DI Safety:** Never use `viewModelOf`/`singleOf`/`factoryOf` on constructors with non-DI default parameters (e.g., lambdas or primitives); use explicit `viewModel { ... }` / `single { ... }` factories and cover every feature Koin module with a `koinApplication` resolution test in `commonTest`.
+- **Watch, Glance & R8 Safety:** Keep `:wearApp`'s `applicationId` (`id.aktiadi.semi`) and `ANDROID_KEYSTORE_*` release signing identical to `:androidApp`; use flat `@Serializable` DTOs (with `schemaVersion`, `<= 16 KiB` command / `<= 60 KiB` ACK & context caps, and bumped `updatedAtEpochMillis` on rollbacks); mask Glance `itemId`s non-negative (`hash and Long.MAX_VALUE`); keep explicit `{ <init>(); }` R8 rules for transitive `RoomDatabase` / `InputMerger` and `WearableListenerService` subclasses.
 
 ## 4. Machine-Readable Knowledge Base
 - Start from `llms.txt` and `docs/kb/manifest.json` (`docs/kb/module-map.md`, `docs/kb/gotchas.md`) before modifying Gradle config, Firebase code, or module boundaries.

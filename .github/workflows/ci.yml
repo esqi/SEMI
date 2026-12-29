@@ -28,8 +28,12 @@ jobs:
       - name: Public-repo hygiene check
         run: |
           set -euo pipefail
-          if git ls-files | grep -E '(^|/)(\.firebaserc|google-services\.json|GoogleService-Info\.plist|local\.properties|\.env(\..*)?|.*service[-_]?account.*\.json)$|\.(jks|keystore|p12|pfx|pem|key|p8|mobileprovision)$|^\.agents/rules/local-anchors\.md$'; then
+          if git ls-files | grep -E '(^|/)(\.firebaserc|\.firebase/|google-services\.json|GoogleService-Info\.plist|local\.properties|\.env(\..*)?|project\.xcworkspace/|.*service[-_]?account.*\.json)$|\.(jks|keystore|p12|pfx|pem|key|p8|mobileprovision)$|^\.agents/rules/local-anchors\.md$'; then
             echo "::error::Secret/local file is tracked in git."
+            exit 1
+          fi
+          if git grep -qlE -e 'DEVELOPMENT_TEAM[[:space:]]*=[[:space:]]*"?[A-Z0-9]{10}'; then
+            echo "::error::Personal Apple DEVELOPMENT_TEAM ID found in tracked files."
             exit 1
           fi
           if git grep -qlIE -e '[a-z0-9-]+\.atlassian\.net'; then
@@ -151,7 +155,7 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Compile iOS Simulator Arm64 Kotlin/Native target
-        run: ./gradlew :composeApp:compileKotlinIosSimulatorArm64
+        run: ./gradlew :composeApp:compileKotlinIosSimulatorArm64 :composeApp:generateSyntheticLinkageSwiftPMImportProjectForLinkageForCli
 
       - name: Build SEMIWatch watchOS Simulator target
         run: xcodebuild -project iosApp/iosApp.xcodeproj -scheme SEMIWatch -destination 'generic/platform=watchOS Simulator' CODE_SIGNING_ALLOWED=NO build
