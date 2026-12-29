@@ -51,3 +51,8 @@
 -keep class * extends androidx.work.InputMerger {
     <init>();
 }
+
+# Wear OS Data Layer phone relay
+-keep class id.aktiadi.semi.watch.SemiWearableListenerService { *; }
+-keep class * extends com.google.android.gms.wearable.WearableListenerService { *; }
+-dontwarn com.google.android.gms.wearable.**

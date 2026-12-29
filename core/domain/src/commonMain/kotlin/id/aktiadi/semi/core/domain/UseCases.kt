@@ -409,4 +409,17 @@ val domainModule = module {
             errorReporter = get(),
         )
     }
+    single {
+        WatchActionRunner(
+            authRepository = get(),
+            householdRepository = get(),
+            inventoryRepository = get(),
+            shoppingListRepository = get(),
+            purchaseRepository = get(),
+            widgetSnapshotStore = get(),
+            watchSnapshotStore = get(),
+            analyticsTracker = get(),
+            errorReporter = get(),
+        )
+    }
 }

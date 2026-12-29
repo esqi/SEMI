@@ -12,7 +12,7 @@ plugins {
 }
 
 subprojects {
-    if (subprojects.isEmpty() && name != "androidApp") {
+    if (subprojects.isEmpty() && name != "androidApp" && name != "wearApp") {
         apply(plugin = "dev.detekt")
         extensions.configure<dev.detekt.gradle.extensions.DetektExtension>("detekt") {
             buildUponDefaultConfig.set(true)

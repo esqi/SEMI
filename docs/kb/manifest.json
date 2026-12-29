@@ -1,14 +1,15 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-27",
+  "updatedAt": "2026-12-29",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting (SEMI-6..27)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS Companion (SEMI-6..30)",
     "platforms": [
       "android",
+      "wear-os",
       "ios"
     ],
     "architecture": "Kotlin Multiplatform + Compose Multiplatform + Strict MVI + Firebase Spark"
@@ -94,6 +95,8 @@
     "androidxActivityCompose": "1.13.1",
     "androidxBiometric": "1.4.0",
     "androidxGlance": "1.2.0",
+    "androidxWearCompose": "1.5.0",
+    "playServicesWearable": "19.0.0",
     "kotlinxCoroutines": "1.11.0",
     "kotlinxSerialization": "1.13.0",
     "kotlinxDatetime": "0.9.1",
@@ -115,17 +118,39 @@
       "gradlePath": ":androidApp",
       "dir": "androidApp",
       "plugin": "com.android.application",
-      "role": "Thin Android application shell, manifest (allowBackup=false), Koin startup, and google-services.json host.",
+      "role": "Thin Android application shell, manifest (allowBackup=false), Koin startup, google-services.json host, Glance widget, and Wear OS Data Layer phone relay.",
       "keyFiles": [
         "androidApp/build.gradle.kts",
         "androidApp/src/main/kotlin/id/aktiadi/semi/SemiApplication.kt",
-        "androidApp/src/main/kotlin/id/aktiadi/semi/MainActivity.kt"
+        "androidApp/src/main/kotlin/id/aktiadi/semi/MainActivity.kt",
+        "androidApp/src/main/kotlin/id/aktiadi/semi/watch/WearDataLayerPublisher.kt",
+        "androidApp/src/main/kotlin/id/aktiadi/semi/watch/SemiWearableListenerService.kt"
       ],
       "allowedDependencies": [
         ":composeApp"
       ],
       "forbiddenDependencies": [
         "direct Firestore/Auth domain logic"
+      ]
+    },
+    {
+      "gradlePath": ":wearApp",
+      "dir": "wearApp",
+      "plugin": "com.android.application",
+      "role": "Wear OS companion app (minSdk 30, same applicationId id.aktiadi.semi) using Compose for Wear OS Material 3, local JSON cache, and Data Layer relay to the phone.",
+      "keyFiles": [
+        "wearApp/build.gradle.kts",
+        "wearApp/src/main/kotlin/id/aktiadi/semi/wear/WearMainActivity.kt",
+        "wearApp/src/main/kotlin/id/aktiadi/semi/wear/WearApp.kt",
+        "wearApp/src/main/kotlin/id/aktiadi/semi/wear/WearSyncRepository.kt",
+        "wearApp/src/main/kotlin/id/aktiadi/semi/wear/WearSnapshotCache.kt",
+        "wearApp/src/main/kotlin/id/aktiadi/semi/wear/WearSnapshotListenerService.kt"
+      ],
+      "allowedDependencies": [
+        ":core:model"
+      ],
+      "forbiddenDependencies": [
+        "direct Firebase Auth/Firestore SDK"
       ]
     },
     {
@@ -157,7 +182,7 @@
       "gradlePath": ":core:model",
       "dir": "core/model",
       "plugin": "semi.kmp.library",
-      "role": "Pure Kotlin domain models, value objects (Money, CurrencySpec, Quantity, UnitType), food safety, nutrition, and pack-size helpers.",
+      "role": "Pure Kotlin domain models, value objects (Money, CurrencySpec, Quantity, UnitType), food safety, nutrition, pack-size, widget, and watch sync helpers.",
       "keyFiles": [
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Entities.kt",
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/ExpiryStatus.kt",
@@ -165,7 +190,9 @@
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/Units.kt",
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/FoodSafetyGuidelines.kt",
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/NutritionModels.kt",
-        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/PackSizeCalculator.kt"
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/PackSizeCalculator.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/WidgetModels.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/WatchModels.kt"
       ],
       "allowedDependencies": [],
       "forbiddenDependencies": [
@@ -191,7 +218,9 @@
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/ShoppingListPlannerUseCase.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/ShoppingValidation.kt",
         "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/Telemetry.kt",
-        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/UseCases.kt"
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/UseCases.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/WidgetStockActionRunner.kt",
+        "core/domain/src/commonMain/kotlin/id/aktiadi/semi/core/domain/WatchActionRunner.kt"
       ],
       "allowedDependencies": [
         ":core:model"

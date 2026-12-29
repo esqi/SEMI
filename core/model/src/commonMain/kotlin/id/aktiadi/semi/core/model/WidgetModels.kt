@@ -85,16 +85,17 @@ object WidgetStockSelector {
         return chosen.take(maxItems).map { ing ->
             val isPinned = ing.id in pinnedIds
             val expiring = ExpiryEvaluator.isExpiringOrExpired(ing.nearestExpiry, today)
+            val safeQty = if (ing.cachedTotalQty.isFinite()) ing.cachedTotalQty.coerceAtLeast(0.0) else 0.0
             WidgetStockItem(
                 ingredientId = ing.id.value,
                 name = ing.name,
                 trackingMode = ing.trackingMode,
-                cachedTotalQty = ing.cachedTotalQty.coerceAtLeast(0.0),
+                cachedTotalQty = safeQty,
                 baseUnit = ing.baseUnit,
                 stapleLevel = ing.stapleLevel,
                 isPinned = isPinned,
                 isExpiringSoon = expiring,
-                formattedQty = formatStockQty(ing.trackingMode, ing.cachedTotalQty, ing.baseUnit, ing.stapleLevel),
+                formattedQty = formatStockQty(ing.trackingMode, safeQty, ing.baseUnit, ing.stapleLevel),
                 stepLabel = formatStepLabel(ing.trackingMode, ing.baseUnit, ing.stapleLevel),
             )
         }

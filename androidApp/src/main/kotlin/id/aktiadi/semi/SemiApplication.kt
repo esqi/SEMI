@@ -2,7 +2,9 @@ package id.aktiadi.semi
 
 import android.app.Application
 import androidx.glance.appwidget.updateAll
+import id.aktiadi.semi.core.ui.platform.WatchSyncBridge
 import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
+import id.aktiadi.semi.watch.WearDataLayerPublisher
 import id.aktiadi.semi.widget.QuickSubtractWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,9 @@ class SemiApplication : Application() {
                     // Best-effort widget refresh; never crash host process.
                 }
             }
+        }
+        WatchSyncBridge.setOnSnapshotPublished { snapshotJson ->
+            WearDataLayerPublisher.publishAsync(this@SemiApplication, snapshotJson)
         }
     }
 }

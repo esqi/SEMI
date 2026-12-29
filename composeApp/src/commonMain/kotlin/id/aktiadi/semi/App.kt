@@ -51,7 +51,10 @@ import id.aktiadi.semi.core.domain.AuthRepository
 import id.aktiadi.semi.core.domain.AuthState
 import id.aktiadi.semi.core.domain.HouseholdRepository
 import id.aktiadi.semi.core.domain.InventoryRepository
+import id.aktiadi.semi.core.domain.PurchaseRepository
 import id.aktiadi.semi.core.domain.SessionManager
+import id.aktiadi.semi.core.domain.ShoppingListRepository
+import id.aktiadi.semi.core.domain.WatchSnapshotStore
 import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.domain.domainModule
 import id.aktiadi.semi.core.model.IngredientId
@@ -59,6 +62,7 @@ import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
+import id.aktiadi.semi.core.model.WatchSyncSelector
 import id.aktiadi.semi.core.model.WidgetStockSelector
 import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.model.todayLocalDate
@@ -68,7 +72,10 @@ import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
 import id.aktiadi.semi.core.ui.platform.ThemeController
 import id.aktiadi.semi.core.ui.platform.ThemePreferences
+import id.aktiadi.semi.core.ui.platform.WatchSyncBridge
 import id.aktiadi.semi.core.ui.platform.WidgetStockBridge
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import id.aktiadi.semi.core.ui.theme.SemiTheme
 import id.aktiadi.semi.feature.household.AuthScreen
 import id.aktiadi.semi.feature.household.HomeRoute
@@ -110,6 +117,7 @@ import org.koin.dsl.module
 
 private val widgetModule = module {
     single<WidgetSnapshotStore> { WidgetStockBridge }
+    single<WatchSnapshotStore> { WatchSyncBridge }
 }
 
 fun semiKoinModules(): List<Module> = listOf(
@@ -152,6 +160,7 @@ fun SemiApp() {
             val householdRepository: HouseholdRepository = koinInject()
             val analyticsTracker: AnalyticsTracker = koinInject()
             val widgetSnapshotStore: WidgetSnapshotStore = koinInject()
+            val watchSnapshotStore: WatchSnapshotStore = koinInject()
             val scope = rememberCoroutineScope()
             val authState by sessionManager.authState.collectAsStateWithLifecycle()
             val appLockState by AppLockController.state.collectAsStateWithLifecycle()
@@ -160,6 +169,7 @@ fun SemiApp() {
             LaunchedEffect(authState) {
                 if (authState is AuthState.Unauthenticated) {
                     widgetSnapshotStore.clearOnSignOut()
+                    watchSnapshotStore.clearOnSignOut()
                     AppLockController.resetOnSignOut()
                 }
             }
@@ -288,7 +298,7 @@ fun SemiApp() {
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTime::class)
 @Composable
 private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
     val navController = rememberNavController()
@@ -296,7 +306,10 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
     val sessionManager: SessionManager = koinInject()
     val householdRepository: HouseholdRepository = koinInject()
     val inventoryRepository: InventoryRepository = koinInject()
+    val shoppingListRepository: ShoppingListRepository = koinInject()
+    val purchaseRepository: PurchaseRepository = koinInject()
     val widgetSnapshotStore: WidgetSnapshotStore = koinInject()
+    val watchSnapshotStore: WatchSnapshotStore = koinInject()
 
     LaunchedEffect(Unit) {
         combine(
@@ -326,27 +339,57 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
                             if (e is CancellationException) throw e
                             emit(null)
                         }
-                    combine(homesFlow, membersFlow, ingredientsFlow) { homes, members, ingredients ->
+                    val shoppingFlow = shoppingListRepository.observeItems(hid)
+                        .map<_, List<id.aktiadi.semi.core.model.ShoppingListItem>?> { it }
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(null)
+                        }
+                    val storesFlow = purchaseRepository.observeStores(hid)
+                        .map<_, List<id.aktiadi.semi.core.model.Store>?> { it }
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            emit(null)
+                        }
+                    combine(homesFlow, membersFlow, ingredientsFlow, shoppingFlow, storesFlow) { homes, members, ingredients, shopping, stores ->
                         if (homes == null || members == null || ingredients == null) return@combine null
                         val active = homes.firstOrNull { it.id == hid } ?: return@combine null
                         val role = members.firstOrNull { it.userId == uid }?.role
                         val canEdit = role == MemberRole.OWNER || role == MemberRole.MEMBER
                         val pinnedIds = widgetSnapshotStore.getPinnedIds(active.id)
-                        val items = WidgetStockSelector.selectItems(ingredients, pinnedIds, todayLocalDate())
-                        val prev = widgetSnapshotStore.loadSnapshot()
-                        WidgetStockSnapshot(
+                        val today = todayLocalDate()
+                        val widgetItems = WidgetStockSelector.selectItems(ingredients, pinnedIds, today)
+                        val prevWidget = widgetSnapshotStore.loadSnapshot()
+                        val widgetSnapshot = WidgetStockSnapshot(
                             householdId = active.id.value,
                             householdName = active.name,
                             canEdit = canEdit,
-                            items = items,
-                            lastAction = prev?.lastAction?.takeIf { it.householdId == active.id.value },
+                            items = widgetItems,
+                            lastAction = prevWidget?.lastAction?.takeIf { it.householdId == active.id.value },
                         )
+                        val watchSnapshot = if (shopping != null && stores != null) {
+                            WatchSyncSelector.buildSnapshot(
+                                household = active,
+                                canEdit = canEdit,
+                                ingredients = ingredients,
+                                pinnedIds = pinnedIds,
+                                shoppingItems = shopping,
+                                stores = stores,
+                                previousSnapshot = watchSnapshotStore.loadSnapshot(),
+                                today = today,
+                                updatedAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+                            )
+                        } else {
+                            null
+                        }
+                        widgetSnapshot to watchSnapshot
                     }
                 }
             }
-            .collect { snapshot ->
-                if (snapshot != null) {
-                    widgetSnapshotStore.saveSnapshot(snapshot)
+            .collect { pair ->
+                if (pair != null) {
+                    widgetSnapshotStore.saveSnapshot(pair.first)
+                    pair.second?.let { watchSnapshotStore.saveSnapshot(it) }
                 }
             }
     }
