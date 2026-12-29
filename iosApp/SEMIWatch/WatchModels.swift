@@ -31,7 +31,7 @@ struct WatchStockItem: Codable, Identifiable, Equatable {
 
     var isOut: Bool {
         if trackingMode == "LEVEL" {
-            return stapleLevel == nil || stapleLevel == "OUT"
+            return stapleLevel == "OUT"
         }
         return cachedTotalQty <= 1e-9
     }

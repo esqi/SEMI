@@ -17,7 +17,9 @@ android {
         applicationId = "id.aktiadi.semi"
         minSdk = 30
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+        val baseVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+        // Distinct versionCode from :androidApp (Play Console rejects duplicate versionCode under one applicationId).
+        versionCode = System.getenv("WEAR_VERSION_CODE")?.toIntOrNull()?.takeIf { it > 0 } ?: (baseVersionCode * 10 + 1)
         versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
     }
 
