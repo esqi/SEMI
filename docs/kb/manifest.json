@@ -6,11 +6,12 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS Companion (SEMI-6..30)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps (SEMI-6..31)",
     "platforms": [
       "android",
       "wear-os",
-      "ios"
+      "ios",
+      "watchos"
     ],
     "architecture": "Kotlin Multiplatform + Compose Multiplatform + Strict MVI + Firebase Spark"
   },
@@ -375,11 +376,15 @@
     },
     {
       "dir": "iosApp",
-      "role": "Xcode host project consuming shared ComposeApp framework and linking firebase-ios-sdk via SPM.",
+      "role": "Xcode host project consuming shared ComposeApp framework, linking firebase-ios-sdk via SPM, WatchConnectivity relay, and embedded SEMIWatch SwiftUI watchOS companion app.",
       "keyFiles": [
         "iosApp/iosApp.xcodeproj/project.pbxproj",
         "iosApp/iosApp/iOSApp.swift",
-        "iosApp/iosApp/ContentView.swift"
+        "iosApp/iosApp/WatchSessionManager.swift",
+        "iosApp/iosApp/ContentView.swift",
+        "iosApp/SEMIWatch/SEMIWatchApp.swift",
+        "iosApp/SEMIWatch/PhoneSyncStore.swift",
+        "iosApp/SEMIWatch/WatchModels.swift"
       ]
     }
   ],
