@@ -91,7 +91,14 @@ class FirestoreCanonicalIngredientRepository(
             val result = firestore.runTransaction {
                 val existingRemote = get(docRef).toCanonicalIngredientOrNull()
                 if (existingRemote != null) {
-                    val mergedAliases = mergeUniqueAliases(existingRemote.aliases, cleanAliases)
+                    val isAuthor = existingRemote.createdBy?.value == uid
+                    val mergedRaw = mergeUniqueAliases(existingRemote.aliases, cleanAliases)
+                    // firestore.rules limits non-author alias appends to at most +1 per transaction.
+                    val mergedAliases = if (isAuthor || mergedRaw.size <= existingRemote.aliases.size + 1) {
+                        mergedRaw
+                    } else {
+                        existingRemote.aliases + mergedRaw.drop(existingRemote.aliases.size).take(1)
+                    }
                     if (mergedAliases.size > existingRemote.aliases.size) {
                         val mergedTokens = mergeUniqueTokens(existingRemote.searchTokens, mergedAliases)
                         update(

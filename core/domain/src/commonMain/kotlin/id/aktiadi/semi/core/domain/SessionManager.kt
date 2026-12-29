@@ -12,12 +12,16 @@ sealed interface AuthState {
     data class Authenticated(val userId: UserId) : AuthState
 }
 
+private val EmptyHouseholdIdFlow: StateFlow<HouseholdId?> = MutableStateFlow<HouseholdId?>(null).asStateFlow()
+
 interface SessionManager {
     val authState: StateFlow<AuthState>
     val currentUserId: StateFlow<UserId?>
     val activeHouseholdId: StateFlow<HouseholdId?>
+    val pendingHouseholdId: StateFlow<HouseholdId?> get() = EmptyHouseholdIdFlow
 
     suspend fun setActiveHousehold(id: HouseholdId?)
+    fun acknowledgeHouseholdSeen(id: HouseholdId) {}
     suspend fun clearSession()
 }
 

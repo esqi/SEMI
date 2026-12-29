@@ -64,6 +64,7 @@ rules_version = '2';
 //   - budgetCycleStartDay: int (required, 1..28)
 //   - plan: string (required, 'FREE' | 'PRO'; create == 'FREE', immutable by client)
 //   - memberIds: list<string> (required, 1..50; create == [request.auth.uid])
+//   - coOwnerWitnessId: string (optional, 1..128; absent/null on create; distinct surviving OWNER UID required on co-owner self-leave)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
 //
@@ -477,6 +478,44 @@ service cloud.firestore {
         && afterMember.data.role == get(inviteDocPath(householdId, afterMember.data.inviteCode)).data.role;
     }
 
+    // Checks that hhAfter names a distinct surviving OWNER in memberIds whose member doc
+    // exists with role == 'OWNER' after the batch commits.
+    function hasSurvivingCoOwnerAfter(householdId, leavingUid, hhAfter) {
+      let witnessId = hhAfter.data.coOwnerWitnessId;
+      return witnessId is string
+        && witnessId.size() >= 1
+        && witnessId.size() <= 128
+        && witnessId != leavingUid
+        && !(leavingUid in hhAfter.data.memberIds)
+        && witnessId in hhAfter.data.memberIds
+        && existsAfter(memberDocPath(householdId, witnessId))
+        && getAfter(memberDocPath(householdId, witnessId)).data.role == 'OWNER';
+    }
+
+    // Allows a co-owner leaving atomically (deleting their own member doc) to remove only
+    // themselves from memberIds while naming a distinct surviving OWNER via coOwnerWitnessId.
+    function isValidCoOwnerSelfLeaveOnHousehold(householdId) {
+      return isHouseholdOwner(householdId)
+        && !existsAfter(memberDocPath(householdId, request.auth.uid))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'coOwnerWitnessId', 'updatedAt'])
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+        && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+        && !(request.auth.uid in request.resource.data.memberIds)
+        && ('coOwnerWitnessId' in request.resource.data)
+        && hasSurvivingCoOwnerAfter(householdId, request.auth.uid, request.resource);
+    }
+
+    // Allows a co-owner to delete their own member doc only when the same atomic batch
+    // removes them from memberIds and names a distinct surviving OWNER via coOwnerWitnessId.
+    function isValidCoOwnerSelfLeave(householdId, memberUid) {
+      return isHouseholdOwner(householdId)
+        && request.auth.uid == memberUid
+        && existsAfter(householdDocPath(householdId))
+        && ('coOwnerWitnessId' in getAfter(householdDocPath(householdId)).data)
+        && hasSurvivingCoOwnerAfter(householdId, memberUid, getAfter(householdDocPath(householdId)));
+    }
+
     // Allows a non-owner member who is leaving (deleting their own member doc) to remove only themselves from memberIds
     function isValidMemberSelfLeaveOnHousehold(householdId) {
       return isHouseholdMember(householdId)
@@ -574,7 +613,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['name', 'currencyCode', 'budgetCycleStartDay', 'plan', 'memberIds'])
         && hasOnlyAllowedFields(data, [
           'name', 'currencyCode', 'monthlyGroceryBudgetMinor', 'budgetCycleStartDay',
-          'plan', 'memberIds', 'createdAt', 'updatedAt'
+          'plan', 'memberIds', 'coOwnerWitnessId', 'createdAt', 'updatedAt'
         ])
         && isValidString(data.name, 1, 120)
         && isValidCurrencyCode(data.currencyCode)
@@ -583,6 +622,7 @@ service cloud.firestore {
         && data.plan in ['FREE', 'PRO']
         && isValidList(data.memberIds, 50)
         && data.memberIds.size() >= 1
+        && isOptionalString(data, 'coOwnerWitnessId', 1, 128)
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt');
     }
@@ -1110,17 +1150,23 @@ service cloud.firestore {
       allow get: if isHouseholdMember(householdId);
       allow list: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
 
-      // Creator only; must start with memberIds == [uid] and plan == 'FREE' (no client self-upgrade)
+      // Creator only; must start with memberIds == [uid], plan == 'FREE' (no client self-upgrade),
+      // and no coOwnerWitnessId
       allow create: if isAuthenticated()
         && isValidHousehold(request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
-        && request.resource.data.plan == 'FREE';
+        && request.resource.data.plan == 'FREE'
+        && (!('coOwnerWitnessId' in request.resource.data) || request.resource.data.coOwnerWitnessId == null);
 
-      // OWNER updates (plan immutable by client), OR invitee redeeming a valid invite, OR non-owner self-leave
+      // OWNER updates (plan immutable by client; may not drop self from memberIds without atomic co-owner self-leave),
+      // OR invitee redeeming a valid invite, OR non-owner self-leave
       allow update: if isValidHousehold(request.resource.data)
         && areImmutableFieldsUnchanged(['plan', 'createdAt'])
         && (
-          isHouseholdOwner(householdId)
+          (isHouseholdOwner(householdId)
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds'])
+              || request.auth.uid in request.resource.data.memberIds
+              || isValidCoOwnerSelfLeaveOnHousehold(householdId)))
           || isValidInviteJoinOnHousehold(householdId)
           || isValidMemberSelfLeaveOnHousehold(householdId)
         );
@@ -1168,10 +1214,13 @@ service cloud.firestore {
           && isValidMember(request.resource.data)
           && areImmutableFieldsUnchanged(['joinedAt', 'inviteCode']);
 
-        // OWNER can remove other members (or self only when deleting the household in the same batch);
+        // OWNER can remove other members, delete self when deleting the household atomically,
+        // or self-leave as a co-OWNER when naming a surviving OWNER via coOwnerWitnessId;
         // non-OWNERs can self-leave
         allow delete: if (isHouseholdOwner(householdId)
-            && (request.auth.uid != memberUid || !existsAfter(householdDocPath(householdId))))
+            && (request.auth.uid != memberUid
+              || !existsAfter(householdDocPath(householdId))
+              || isValidCoOwnerSelfLeave(householdId, memberUid)))
           || (isAuthenticated() && request.auth.uid == memberUid && resource.data.role != 'OWNER');
       }
 
@@ -1291,12 +1340,14 @@ service cloud.firestore {
       }
 
       // ----------------------------------------------------------------------
-      // Immutable Stock Audit Log (append-only)
+      // Immutable Stock Audit Log (append-only; deletable only in the same
+      // atomic batch as household deletion by an OWNER)
       // ----------------------------------------------------------------------
       match /stockEvents/{eventId} {
         allow read: if isHouseholdMember(householdId);
         allow create: if canWriteHousehold(householdId) && isValidStockEvent(request.resource.data);
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isHouseholdOwner(householdId) && !existsAfter(householdDocPath(householdId));
       }
 
       // ----------------------------------------------------------------------

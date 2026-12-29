@@ -39,6 +39,7 @@ import id.aktiadi.semi.core.model.UserId
 import id.aktiadi.semi.core.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
 
 enum class AuthProviderKind {
@@ -77,6 +78,8 @@ interface AuthRepository {
 
 interface HouseholdRepository {
     fun observeHouseholds(userId: UserId): Flow<List<Household>>
+    fun observeHouseholdsResult(userId: UserId): Flow<AppResult<List<Household>>> =
+        observeHouseholds(userId).map { AppResult.Success(it) }
     fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>>
     fun observeInvites(householdId: HouseholdId): Flow<List<HouseholdInvite>>
     suspend fun createHousehold(

@@ -41,6 +41,18 @@ class FirestoreHouseholdRepository(
                 emit(emptyList())
             }
 
+    override fun observeHouseholdsResult(userId: UserId): Flow<AppResult<List<Household>>> =
+        firestore.collection("households")
+            .where { "memberIds" contains userId.value }
+            .snapshots
+            .map<_, AppResult<List<Household>>> { querySnapshot ->
+                AppResult.Success(querySnapshot.documents.mapNotNull { doc -> doc.toHouseholdOrNull() })
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(AppResult.Failure(e.toAppError()))
+            }
+
     override fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>> =
         firestore.collection("households")
             .document(householdId.value)
@@ -108,7 +120,7 @@ class FirestoreHouseholdRepository(
                 "joinedAt" to FieldValue.serverTimestamp,
                 "updatedAt" to FieldValue.serverTimestamp,
             )
-            user.displayName?.trim()?.takeIf { it.isNotEmpty() && it.length <= 100 }?.let {
+            user.displayName?.trim()?.takeIf { it.isNotEmpty() && it.encodeToByteArray().size <= 100 }?.let {
                 memberData["displayName"] = it
             }
 
@@ -358,7 +370,7 @@ class FirestoreHouseholdRepository(
                 "joinedAt" to FieldValue.serverTimestamp,
                 "updatedAt" to FieldValue.serverTimestamp,
             )
-            user.displayName?.trim()?.takeIf { it.isNotEmpty() && it.length <= 100 }?.let {
+            user.displayName?.trim()?.takeIf { it.isNotEmpty() && it.encodeToByteArray().size <= 100 }?.let {
                 memberData["displayName"] = it
             }
 
@@ -463,15 +475,23 @@ class FirestoreHouseholdRepository(
                 .collection("householdRefs")
                 .document(householdId.value)
 
+            val isSelfOwner = members.firstOrNull { it.userId == uid }?.role == MemberRole.OWNER
+            val otherOwner = if (isSelfOwner) {
+                members.firstOrNull { it.role == MemberRole.OWNER && it.userId != uid }
+            } else {
+                null
+            }
+            val householdUpdate = mutableMapOf<String, Any>(
+                "memberIds" to FieldValue.arrayRemove(currentUser.uid),
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            if (otherOwner != null) {
+                householdUpdate["coOwnerWitnessId"] = otherOwner.userId.value
+            }
+
             val batch = firestore.batch()
             batch.delete(memberRef)
-            batch.update(
-                householdRef,
-                mapOf<String, Any>(
-                    "memberIds" to FieldValue.arrayRemove(currentUser.uid),
-                    "updatedAt" to FieldValue.serverTimestamp,
-                ),
-            )
+            batch.update(householdRef, householdUpdate)
             batch.delete(refDoc)
             batch.commit()
         }
@@ -554,7 +574,7 @@ class FirestoreHouseholdRepository(
             }
 
             // Purge deletable household subcollections in <= 450-op batches before removing the parent doc.
-            // Note: on Spark plan (no Cloud Functions), immutable stockEvents cannot be deleted client-side.
+            // stockEvents are deleted atomically in finalBatch below when total ops fit within 490 writes.
             val deletableSubcollections = listOf(
                 "ingredients",
                 "stockBatches",
@@ -568,6 +588,7 @@ class FirestoreHouseholdRepository(
                 "shoppingListItems",
                 "financeTransactions",
                 "budgets",
+                "recurringItems",
             )
             for (sub in deletableSubcollections) {
                 val subDocs = householdRef.collection(sub).get().documents
@@ -578,10 +599,20 @@ class FirestoreHouseholdRepository(
                 }
             }
 
-            // Delete all member docs (max 50), household doc, and caller's householdRef atomically
-            // so a partial failure never leaves evicted members trapped in memberIds.
+            // Delete all member docs (max 50), stockEvents (when total ops fit in Firestore's 500-op
+            // atomic batch limit — required by firestore.rules !existsAfter(householdDocPath)),
+            // household doc, and caller's householdRef atomically.
             val memberDocs = householdRef.collection("members").get().documents
+            val maxEvents = (490 - memberDocs.size - 2).coerceAtLeast(0)
+            val stockEventDocs = householdRef.collection("stockEvents")
+                .limit(maxEvents + 1)
+                .get()
+                .documents
+            val canDeleteEventsAtomically = stockEventDocs.size <= maxEvents
             val finalBatch = firestore.batch()
+            if (canDeleteEventsAtomically) {
+                stockEventDocs.forEach { eventDoc -> finalBatch.delete(eventDoc.reference) }
+            }
             memberDocs.forEach { memberDoc -> finalBatch.delete(memberDoc.reference) }
             finalBatch.delete(householdRef)
             finalBatch.delete(refDoc)
