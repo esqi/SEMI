@@ -10,6 +10,7 @@ struct iOSApp: App {
     init() {
         FirebaseApp.configure()
         MainViewControllerKt.doInitSemiIos()
+        WatchSessionManager.shared.activate()
     }
 
     var body: some Scene {

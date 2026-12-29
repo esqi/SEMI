@@ -13,7 +13,38 @@
 		A10000050000000000000005 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = A70000020000000000000002 /* FirebaseFirestore */; };
 		A10000060000000000000006 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = A70000030000000000000003 /* FirebaseAnalytics */; };
 		A10000070000000000000007 /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = A70000040000000000000004 /* FirebaseCrashlytics */; };
+		A10000080000000000000008 /* WatchSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000005 /* WatchSessionManager.swift */; };
+		B10000010000000000000001 /* SEMIWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* SEMIWatchApp.swift */; };
+		B10000020000000000000002 /* WatchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000002 /* WatchModels.swift */; };
+		B10000030000000000000003 /* PhoneSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000030000000000000003 /* PhoneSyncStore.swift */; };
+		B10000040000000000000004 /* StockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000040000000000000004 /* StockView.swift */; };
+		B10000050000000000000005 /* ShoppingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000050000000000000005 /* ShoppingView.swift */; };
+		B10000060000000000000006 /* SEMIWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = B20000000000000000000000 /* SEMIWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B60000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B50000010000000000000001;
+			remoteInfo = SEMIWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B30000040000000000000004 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				B10000060000000000000006 /* SEMIWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000000 /* SEMI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SEMI.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -21,6 +52,14 @@
 		A20000020000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A20000030000000000000003 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = GoogleService-Info.plist; sourceTree = "<group>"; };
 		A20000040000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000050000000000000005 /* WatchSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSessionManager.swift; sourceTree = "<group>"; };
+		B20000000000000000000000 /* SEMIWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SEMIWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000010000000000000001 /* SEMIWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SEMIWatchApp.swift; sourceTree = "<group>"; };
+		B20000020000000000000002 /* WatchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModels.swift; sourceTree = "<group>"; };
+		B20000030000000000000003 /* PhoneSyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSyncStore.swift; sourceTree = "<group>"; };
+		B20000040000000000000004 /* StockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockView.swift; sourceTree = "<group>"; };
+		B20000050000000000000005 /* ShoppingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShoppingView.swift; sourceTree = "<group>"; };
+		B20000060000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -35,6 +74,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -42,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				A40000020000000000000002 /* iosApp */,
+				B40000020000000000000002 /* SEMIWatch */,
 				A40000030000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -51,16 +97,31 @@
 			children = (
 				A20000010000000000000001 /* iOSApp.swift */,
 				A20000020000000000000002 /* ContentView.swift */,
+				A20000050000000000000005 /* WatchSessionManager.swift */,
 				A20000030000000000000003 /* GoogleService-Info.plist */,
 				A20000040000000000000004 /* Info.plist */,
 			);
 			path = iosApp;
 			sourceTree = "<group>";
 		};
+		B40000020000000000000002 /* SEMIWatch */ = {
+			isa = PBXGroup;
+			children = (
+				B20000010000000000000001 /* SEMIWatchApp.swift */,
+				B20000020000000000000002 /* WatchModels.swift */,
+				B20000030000000000000003 /* PhoneSyncStore.swift */,
+				B20000040000000000000004 /* StockView.swift */,
+				B20000050000000000000005 /* ShoppingView.swift */,
+				B20000060000000000000006 /* Info.plist */,
+			);
+			path = SEMIWatch;
+			sourceTree = "<group>";
+		};
 		A40000030000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000000 /* SEMI.app */,
+				B20000000000000000000000 /* SEMIWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -77,9 +138,12 @@
 				A30000010000000000000001 /* Frameworks */,
 				A30000030000000000000003 /* Resources */,
 				A60000020000000000000002 /* Upload Crashlytics dSYMs */,
+				B30000040000000000000004 /* Embed Watch Content */,
 			);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (
+				B50000020000000000000002 /* PBXTargetDependency */,
+			);
 			name = iosApp;
 			packageProductDependencies = (
 				A70000010000000000000001 /* FirebaseAuth */,
@@ -89,6 +153,21 @@
 			);
 			productName = iosApp;
 			productReference = A20000000000000000000000 /* SEMI.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B50000010000000000000001 /* SEMIWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B80000020000000000000002 /* Build configuration list for PBXNativeTarget "SEMIWatch" */;
+			buildPhases = (
+				B30000020000000000000002 /* Sources */,
+				B30000010000000000000001 /* Frameworks */,
+				B30000030000000000000003 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = SEMIWatch;
+			productName = SEMIWatch;
+			productReference = B20000000000000000000000 /* SEMIWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -115,6 +194,7 @@
 			projectRoot = "";
 			targets = (
 				A50000010000000000000001 /* iosApp */,
+				B50000010000000000000001 /* SEMIWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -126,6 +206,12 @@
 			files = (
 				A10000030000000000000003 /* GoogleService-Info.plist in Resources */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B30000030000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -174,10 +260,31 @@
 			files = (
 				A10000010000000000000001 /* iOSApp.swift in Sources */,
 				A10000020000000000000002 /* ContentView.swift in Sources */,
+				A10000080000000000000008 /* WatchSessionManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B30000020000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000010000000000000001 /* SEMIWatchApp.swift in Sources */,
+				B10000020000000000000002 /* WatchModels.swift in Sources */,
+				B10000030000000000000003 /* PhoneSyncStore.swift in Sources */,
+				B10000040000000000000004 /* StockView.swift in Sources */,
+				B10000050000000000000005 /* ShoppingView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B50000020000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B50000010000000000000001 /* SEMIWatch */;
+			targetProxy = B60000010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A90000010000000000000001 /* Debug */ = {
@@ -243,6 +350,41 @@
 			};
 			name = Release;
 		};
+		B90000030000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SEMIWatch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = id.aktiadi.semi.watchkitapp;
+				PRODUCT_NAME = SEMIWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		B90000040000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SEMIWatch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = id.aktiadi.semi.watchkitapp;
+				PRODUCT_NAME = SEMIWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -260,6 +402,15 @@
 			buildConfigurations = (
 				A90000030000000000000003 /* Debug */,
 				A90000040000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B80000020000000000000002 /* Build configuration list for PBXNativeTarget "SEMIWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B90000030000000000000003 /* Debug */,
+				B90000040000000000000004 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
