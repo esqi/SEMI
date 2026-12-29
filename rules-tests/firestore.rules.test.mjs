@@ -1650,3 +1650,182 @@ test("invite redemption batch flow allows valid invite, rejects expired invite a
   });
   await assertSucceeds(validBatch.commit());
 });
+
+test("F8: stockEvents delete is denied standalone and allowed only atomically with household delete by OWNER", async () => {
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  const ownerDb = testEnv.authenticatedContext("ownerA").firestore();
+  const eventRef = doc(memberDb, "households/hA/stockEvents/eDelete1");
+  const ownerEventRef = doc(ownerDb, "households/hA/stockEvents/eDelete1");
+
+  await assertSucceeds(
+    setDoc(eventRef, {
+      ingredientId: "milk",
+      type: "ADJUST",
+      deltaQty: -50,
+      unit: "ML",
+      createdBy: "memberA",
+      createdAt: nowTs(),
+    }),
+  );
+
+  // Normal update and standalone delete by OWNER denied while household exists
+  await assertFails(updateDoc(ownerEventRef, { deltaQty: 0 }));
+  await assertFails(deleteDoc(ownerEventRef));
+
+  // OWNER deleting stockEvent + updating household (not deleting it) denied
+  const ownerUpdateBatch = writeBatch(ownerDb);
+  ownerUpdateBatch.delete(ownerEventRef);
+  ownerUpdateBatch.update(doc(ownerDb, "households/hA"), { updatedAt: serverTimestamp() });
+  await assertFails(ownerUpdateBatch.commit());
+
+  // MEMBER attempting atomic stockEvent + household delete denied
+  const memberDeleteBatch = writeBatch(memberDb);
+  memberDeleteBatch.delete(eventRef);
+  memberDeleteBatch.delete(doc(memberDb, "households/hA"));
+  await assertFails(memberDeleteBatch.commit());
+
+  // OWNER atomic delete of stockEvents + members + household doc succeeds
+  const ownerDeleteBatch = writeBatch(ownerDb);
+  ownerDeleteBatch.delete(ownerEventRef);
+  ownerDeleteBatch.delete(doc(ownerDb, "households/hA/members/memberA"));
+  ownerDeleteBatch.delete(doc(ownerDb, "households/hA/members/viewerA"));
+  ownerDeleteBatch.delete(doc(ownerDb, "households/hA/members/ownerA"));
+  ownerDeleteBatch.delete(doc(ownerDb, "households/hA"));
+  await assertSucceeds(ownerDeleteBatch.commit());
+});
+
+test("F7: co-OWNER self-leave requires surviving OWNER witness while sole-OWNER stays protected", async () => {
+  const aliceDb = testEnv.authenticatedContext("alice").firestore();
+  // Create with non-null coOwnerWitnessId denied
+  await assertFails(
+    setDoc(doc(aliceDb, "households/hWitnessOnCreate"), {
+      name: "Bad Home",
+      currencyCode: "USD",
+      budgetCycleStartDay: 1,
+      plan: "FREE",
+      memberIds: ["alice"],
+      coOwnerWitnessId: "bob",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-owner cannot set coOwnerWitnessId
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA"), {
+      coOwnerWitnessId: "ownerA",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Sole OWNER on hA cannot self-leave pointing to self, MEMBER, or non-existent UID
+  const ownerADb = testEnv.authenticatedContext("ownerA").firestore();
+  for (const badWitness of ["ownerA", "memberA", "viewerA", "nonExistent"]) {
+    const badLeave = writeBatch(ownerADb);
+    badLeave.delete(doc(ownerADb, "households/hA/members/ownerA"));
+    badLeave.update(doc(ownerADb, "households/hA"), {
+      memberIds: arrayRemove("ownerA"),
+      coOwnerWitnessId: badWitness,
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(badLeave.commit());
+  }
+
+  // Sole OWNER cannot drop self from memberIds without deleting members/{uid}
+  await assertFails(
+    updateDoc(doc(ownerADb, "households/hA"), {
+      memberIds: arrayRemove("ownerA"),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Seed a 3-owner household to verify co-owner leave, witness attack defenses,
+  // repeated leave reusing coOwnerWitnessId, and final sole-owner protection.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "households/hCo"), {
+      name: "Co-Owned Home",
+      currencyCode: "JPY",
+      budgetCycleStartDay: 1,
+      plan: "FREE",
+      memberIds: ["o1", "o2", "o3"],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+    await setDoc(doc(db, "households/hCo/members/o1"), { role: "OWNER", joinedAt: nowTs() });
+    await setDoc(doc(db, "households/hCo/members/o2"), { role: "OWNER", joinedAt: nowTs() });
+    await setDoc(doc(db, "households/hCo/members/o3"), { role: "OWNER", joinedAt: nowTs() });
+  });
+
+  const o1Db = testEnv.authenticatedContext("o1").firestore();
+  const o2Db = testEnv.authenticatedContext("o2").firestore();
+  const o3Db = testEnv.authenticatedContext("o3").firestore();
+
+  // Co-OWNER cannot leave without coOwnerWitnessId
+  const noWitnessLeave = writeBatch(o1Db);
+  noWitnessLeave.delete(doc(o1Db, "households/hCo/members/o1"));
+  noWitnessLeave.update(doc(o1Db, "households/hCo"), {
+    memberIds: arrayRemove("o1"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(noWitnessLeave.commit());
+
+  // Co-OWNER cannot leave while demoting the named witness OWNER in the same batch
+  const demoteWitnessLeave = writeBatch(o1Db);
+  demoteWitnessLeave.delete(doc(o1Db, "households/hCo/members/o1"));
+  demoteWitnessLeave.update(doc(o1Db, "households/hCo/members/o3"), {
+    role: "MEMBER",
+    updatedAt: serverTimestamp(),
+  });
+  demoteWitnessLeave.update(doc(o1Db, "households/hCo"), {
+    memberIds: arrayRemove("o1"),
+    coOwnerWitnessId: "o3",
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(demoteWitnessLeave.commit());
+
+  // Co-OWNER cannot leave while deleting the named witness OWNER in the same batch
+  const deleteWitnessLeave = writeBatch(o1Db);
+  deleteWitnessLeave.delete(doc(o1Db, "households/hCo/members/o1"));
+  deleteWitnessLeave.delete(doc(o1Db, "households/hCo/members/o3"));
+  deleteWitnessLeave.update(doc(o1Db, "households/hCo"), {
+    memberIds: ["o2"],
+    coOwnerWitnessId: "o3",
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(deleteWitnessLeave.commit());
+
+  // Co-OWNER atomic self-leave WITH surviving witness OWNER succeeds (o1 leaves, witness o3)
+  const o1Leave = writeBatch(o1Db);
+  o1Leave.delete(doc(o1Db, "households/hCo/members/o1"));
+  o1Leave.update(doc(o1Db, "households/hCo"), {
+    memberIds: arrayRemove("o1"),
+    coOwnerWitnessId: "o3",
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(o1Leave.commit());
+
+  // Second co-OWNER leaves reusing the same coOwnerWitnessId ("o3") succeeds
+  const o2Leave = writeBatch(o2Db);
+  o2Leave.delete(doc(o2Db, "households/hCo/members/o2"));
+  o2Leave.update(doc(o2Db, "households/hCo"), {
+    memberIds: arrayRemove("o2"),
+    coOwnerWitnessId: "o3",
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(o2Leave.commit());
+
+  // Last remaining OWNER (o3) cannot self-leave (stale coOwnerWitnessId points to self)
+  const o3Leave = writeBatch(o3Db);
+  o3Leave.delete(doc(o3Db, "households/hCo/members/o3"));
+  o3Leave.update(doc(o3Db, "households/hCo"), {
+    memberIds: arrayRemove("o3"),
+    coOwnerWitnessId: "o3",
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(o3Leave.commit());
+
+  // Last remaining OWNER (o3) also cannot delete member doc alone while household survives
+  await assertFails(deleteDoc(doc(o3Db, "households/hCo/members/o3")));
+});

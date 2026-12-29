@@ -39,6 +39,9 @@ class FirebaseSessionManager(
     private val _activeHouseholdId = MutableStateFlow<HouseholdId?>(null)
     override val activeHouseholdId: StateFlow<HouseholdId?> = _activeHouseholdId.asStateFlow()
 
+    private val _pendingHouseholdId = MutableStateFlow<HouseholdId?>(null)
+    override val pendingHouseholdId: StateFlow<HouseholdId?> = _pendingHouseholdId.asStateFlow()
+
     private val selectionVersion = MutableStateFlow(0L)
 
     init {
@@ -48,6 +51,7 @@ class FirebaseSessionManager(
                     selectionVersion.updateAndGet { it + 1L }
                     _currentUserId.value = null
                     _activeHouseholdId.value = null
+                    _pendingHouseholdId.value = null
                     analyticsTracker.setUserId(null)
                     errorReporter.setUserId(null)
                     errorReporter.setCustomKey("active_household", "")
@@ -56,6 +60,7 @@ class FirebaseSessionManager(
                     val uid = UserId(user.uid)
                     val capturedVersion = if (_currentUserId.value != uid) {
                         _activeHouseholdId.value = null
+                        _pendingHouseholdId.value = null
                         errorReporter.setCustomKey("active_household", "")
                         selectionVersion.updateAndGet { it + 1L }
                     } else {
@@ -83,6 +88,7 @@ class FirebaseSessionManager(
 
     override suspend fun setActiveHousehold(id: HouseholdId?) {
         selectionVersion.updateAndGet { it + 1L }
+        _pendingHouseholdId.value = id
         _activeHouseholdId.value = id
         errorReporter.setCustomKey("active_household", id?.value.orEmpty())
         val uid = _currentUserId.value?.value ?: return
@@ -101,9 +107,16 @@ class FirebaseSessionManager(
         }
     }
 
+    override fun acknowledgeHouseholdSeen(id: HouseholdId) {
+        if (_pendingHouseholdId.value == id) {
+            _pendingHouseholdId.value = null
+        }
+    }
+
     override suspend fun clearSession() {
         selectionVersion.updateAndGet { it + 1L }
         _activeHouseholdId.value = null
+        _pendingHouseholdId.value = null
         _currentUserId.value = null
         analyticsTracker.setUserId(null)
         errorReporter.setUserId(null)

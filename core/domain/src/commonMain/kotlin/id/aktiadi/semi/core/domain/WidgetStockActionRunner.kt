@@ -162,8 +162,15 @@ class WidgetStockActionRunner(
         } ?: return null
 
         return try {
-            val homes = householdRepository.observeHouseholds(uid).first()
-            if (homes.isEmpty()) return null
+            val homesRes = householdRepository.observeHouseholdsResult(uid).first()
+            val homes = when (homesRes) {
+                is AppResult.Success -> homesRes.data
+                is AppResult.Failure -> return snapshotStore.loadSnapshot()
+            }
+            if (homes.isEmpty()) {
+                snapshotStore.saveSnapshot(null)
+                return null
+            }
             val cached = snapshotStore.loadSnapshot()
             val targetId = preferredHouseholdId ?: cached?.householdId?.let(::HouseholdId)
             val active = homes.firstOrNull { it.id == targetId } ?: homes.first()

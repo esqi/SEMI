@@ -45,7 +45,11 @@ class WidgetStockActionRunnerTest {
     private class FakeHouseholdRepo(role: MemberRole = MemberRole.OWNER) : HouseholdRepository {
         val homes = MutableStateFlow(listOf(Household(HouseholdId("h1"), "Our Kitchen", "JPY", memberIds = listOf("u1"))))
         val members = MutableStateFlow(listOf(HouseholdMember(UserId("u1"), "Chef", role)))
+        var householdsError: AppError? = null
         override fun observeHouseholds(userId: UserId): Flow<List<Household>> = homes
+        override fun observeHouseholdsResult(userId: UserId): Flow<AppResult<List<Household>>> =
+            householdsError?.let { MutableStateFlow(AppResult.Failure(it)) }
+                ?: super.observeHouseholdsResult(userId)
         override fun observeMembers(householdId: HouseholdId): Flow<List<HouseholdMember>> = members
         override fun observeInvites(householdId: HouseholdId): Flow<List<HouseholdInvite>> = MutableStateFlow(emptyList())
         override suspend fun createHousehold(name: String, currencyCode: String, budgetCycleStartDay: Int, monthlyGroceryBudgetMinor: Long?) =
@@ -243,5 +247,41 @@ class WidgetStockActionRunnerTest {
         } finally {
             koinApp.close()
         }
+    }
+
+    @Test
+    fun refreshClearsSnapshotWhenUserHasNoHouseholds() = runTest {
+        val householdRepo = FakeHouseholdRepo()
+        val store = InMemoryWidgetStore()
+        val runner = WidgetStockActionRunner(
+            FakeAuthRepo(UserId("u1")),
+            householdRepo,
+            FakeInventoryRepo(),
+            store,
+            todayProvider = { today },
+        )
+        assertNotNull(runner.refreshFromFirestore())
+        assertNotNull(store.snapshot)
+        householdRepo.homes.value = emptyList()
+        assertNull(runner.refreshFromFirestore())
+        assertNull(store.snapshot)
+    }
+
+    @Test
+    fun refreshPreservesSnapshotWhenObserveHouseholdsFails() = runTest {
+        val householdRepo = FakeHouseholdRepo()
+        val store = InMemoryWidgetStore()
+        val runner = WidgetStockActionRunner(
+            FakeAuthRepo(UserId("u1")),
+            householdRepo,
+            FakeInventoryRepo(),
+            store,
+            todayProvider = { today },
+        )
+        assertEquals("h1", runner.refreshFromFirestore()?.householdId)
+        householdRepo.householdsError = AppError.OfflineRequired("Offline")
+        val afterFailure = runner.refreshFromFirestore()
+        assertEquals("h1", afterFailure?.householdId)
+        assertEquals("h1", store.snapshot?.householdId)
     }
 }

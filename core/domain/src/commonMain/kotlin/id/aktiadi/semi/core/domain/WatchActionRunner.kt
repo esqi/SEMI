@@ -249,9 +249,13 @@ class WatchActionRunner(
         } ?: return null
 
         return try {
-            withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
-                val homes = householdRepository.observeHouseholds(uid).first()
-                if (homes.isEmpty()) return@withTimeoutOrNull null
+            val outcome = withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
+                val homesRes = householdRepository.observeHouseholdsResult(uid).first()
+                val homes = when (homesRes) {
+                    is AppResult.Success -> homesRes.data
+                    is AppResult.Failure -> return@withTimeoutOrNull RefreshOutcome.Failed
+                }
+                if (homes.isEmpty()) return@withTimeoutOrNull RefreshOutcome.NoHouseholds
                 val cached = watchSnapshotStore.loadSnapshot()
                 val targetId = preferredHouseholdId ?: cached?.householdId?.takeIf { it.isNotBlank() }?.let(::HouseholdId)
                 val active = homes.firstOrNull { it.id == targetId } ?: homes.first()
@@ -273,14 +277,39 @@ class WatchActionRunner(
                     today = todayProvider(),
                     updatedAtEpochMillis = clockMillis(),
                 )
-                watchSnapshotStore.saveSnapshot(snapshot)
-                snapshot
-            } ?: watchSnapshotStore.loadSnapshot()
+                RefreshOutcome.Loaded(snapshot)
+            } ?: RefreshOutcome.TimedOut
+
+            when (outcome) {
+                is RefreshOutcome.Loaded -> {
+                    watchSnapshotStore.saveSnapshot(outcome.snapshot)
+                    outcome.snapshot
+                }
+                RefreshOutcome.NoHouseholds -> {
+                    val emptyHome = WatchSyncSnapshot(
+                        signedIn = true,
+                        householdId = "",
+                        householdName = "",
+                        canEdit = false,
+                        updatedAtEpochMillis = clockMillis(),
+                    )
+                    watchSnapshotStore.saveSnapshot(emptyHome)
+                    emptyHome
+                }
+                RefreshOutcome.Failed, RefreshOutcome.TimedOut -> watchSnapshotStore.loadSnapshot()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             watchSnapshotStore.loadSnapshot()
         }
+    }
+
+    private sealed interface RefreshOutcome {
+        data class Loaded(val snapshot: WatchSyncSnapshot) : RefreshOutcome
+        data object NoHouseholds : RefreshOutcome
+        data object Failed : RefreshOutcome
+        data object TimedOut : RefreshOutcome
     }
 
     private companion object {

@@ -244,8 +244,13 @@ class FirestoreRecipeRepository(
             RecipeValidation.validateGroupAliases(cleanAliases)?.let { return AppResult.Failure(it) }
         }
 
+        if (recipe.ingredients.any { it.canonicalIngredientId?.value?.isNotBlank() != true }) {
+            return AppResult.Failure(
+                AppError.Validation("Every ingredient in a global recipe must be linked to a canonical ingredient."),
+            )
+        }
         val sanitizedIngredients = recipe.ingredients.map { item ->
-            if (item.canonicalIngredientId != null) item.copy(ingredientId = IngredientId("")) else item
+            item.copy(ingredientId = IngredientId(""))
         }
 
         return runFirebaseCall {

@@ -28,7 +28,7 @@ object HouseholdValidation {
         val trimmed = displayName.trim()
         return when {
             trimmed.isEmpty() -> AppError.Validation("Display name is required.")
-            trimmed.length > 100 -> AppError.Validation("Display name must be 100 characters or fewer.")
+            trimmed.encodeToByteArray().size > 100 -> AppError.Validation("Display name must be 100 bytes or fewer.")
             else -> null
         }
     }
@@ -37,7 +37,7 @@ object HouseholdValidation {
         val trimmed = name.trim()
         return when {
             trimmed.isEmpty() -> AppError.Validation("Home name is required.")
-            trimmed.length > 120 -> AppError.Validation("Home name must be 120 characters or fewer.")
+            trimmed.encodeToByteArray().size > 120 -> AppError.Validation("Home name must be 120 bytes or fewer.")
             else -> null
         }
     }

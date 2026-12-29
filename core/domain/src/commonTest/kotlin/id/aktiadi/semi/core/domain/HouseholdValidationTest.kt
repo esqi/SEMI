@@ -16,14 +16,22 @@ class HouseholdValidationTest {
         assertNotNull(HouseholdValidation.validateEmail("not-an-email"))
         assertNull(HouseholdValidation.validatePassword("secret1"))
         assertNotNull(HouseholdValidation.validatePassword("123"))
-        assertNull(HouseholdValidation.validateDisplayName("Partner"))
+        assertNull(
+            HouseholdValidation.validateDisplayName("Partner"),
+        )
         assertNotNull(HouseholdValidation.validateDisplayName("   "))
+        // 34 CJK chars = 102 UTF-8 bytes (> 100 byte Firestore limit)
+        assertNotNull(HouseholdValidation.validateDisplayName("あ".repeat(34)))
+        assertNull(HouseholdValidation.validateDisplayName("あ".repeat(33)))
     }
 
     @Test
     fun validatesHouseholdAndBudgetFields() {
         assertNull(HouseholdValidation.validateHouseholdName("Our Home"))
         assertNotNull(HouseholdValidation.validateHouseholdName(""))
+        // 45 CJK chars = 135 UTF-8 bytes (> 120 byte Firestore limit)
+        assertNotNull(HouseholdValidation.validateHouseholdName("家".repeat(45)))
+        assertNull(HouseholdValidation.validateHouseholdName("家".repeat(40)))
         assertNull(HouseholdValidation.validateCurrencyCode("idr"))
         assertNotNull(HouseholdValidation.validateCurrencyCode("RP"))
         assertNull(HouseholdValidation.validateBudgetCycleStartDay(1))

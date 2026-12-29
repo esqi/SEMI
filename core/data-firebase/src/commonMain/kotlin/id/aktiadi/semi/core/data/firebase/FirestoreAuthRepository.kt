@@ -209,7 +209,7 @@ class FirestoreAuthRepository(
             val data = mutableMapOf<String, Any>(
                 "updatedAt" to FieldValue.serverTimestamp,
             )
-            displayName?.trim()?.takeIf { it.isNotEmpty() && it.length <= 100 }?.let {
+            displayName?.trim()?.takeIf { it.isNotEmpty() && it.encodeToByteArray().size <= 100 }?.let {
                 data["displayName"] = it
             }
             email?.trim()?.takeIf { it.isNotEmpty() && it.length <= 254 }?.let {

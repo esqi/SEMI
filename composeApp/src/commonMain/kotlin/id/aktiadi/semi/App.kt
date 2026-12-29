@@ -47,6 +47,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import id.aktiadi.semi.core.data.firebase.firebaseModule
 import id.aktiadi.semi.core.domain.AnalyticsTracker
+import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.AuthRepository
 import id.aktiadi.semi.core.domain.AuthState
 import id.aktiadi.semi.core.domain.HouseholdRepository
@@ -57,12 +58,14 @@ import id.aktiadi.semi.core.domain.ShoppingListRepository
 import id.aktiadi.semi.core.domain.WatchSnapshotStore
 import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.domain.domainModule
+import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.RecipeGroupId
 import id.aktiadi.semi.core.model.RecipeId
 import id.aktiadi.semi.core.model.WatchSyncSelector
+import id.aktiadi.semi.core.model.WatchSyncSnapshot
 import id.aktiadi.semi.core.model.WidgetStockSelector
 import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.model.todayLocalDate
@@ -143,6 +146,7 @@ private val topLevelTabs = listOf(
     TopLevelTab(ShoppingRoute, "Shopping", Icons.Filled.ShoppingCart),
 )
 
+@OptIn(ExperimentalTime::class)
 @Composable
 fun SemiApp() {
     val themeMode by ThemeController.themeMode.collectAsStateWithLifecycle()
@@ -225,40 +229,60 @@ fun SemiApp() {
                                     ),
                             ) {
                                 val activeHouseholdId by sessionManager.activeHouseholdId.collectAsStateWithLifecycle()
-                                val householdsState by remember(current.userId) {
-                                    householdRepository.observeHouseholds(current.userId)
-                                        .map<_, List<id.aktiadi.semi.core.model.Household>?> { it }
-                                        .catch { e ->
-                                            if (e is CancellationException) throw e
-                                            emit(emptyList())
-                                        }
-                                }.collectAsStateWithLifecycle(initialValue = null)
-
-                                val households = householdsState
-                                val knownHouseholdIds = remember(current.userId) {
-                                    mutableSetOf<id.aktiadi.semi.core.model.HouseholdId>()
+                                val pendingHouseholdId by sessionManager.pendingHouseholdId.collectAsStateWithLifecycle()
+                                var households by remember(current.userId) {
+                                    mutableStateOf<List<Household>?>(null)
                                 }
-                                LaunchedEffect(households, activeHouseholdId) {
-                                    if (households != null && households.isNotEmpty()) {
-                                        val currentIds = households.map { it.id }.toSet()
-                                        val activeRemoved = activeHouseholdId != null &&
-                                            activeHouseholdId !in currentIds &&
-                                            activeHouseholdId in knownHouseholdIds
-                                        knownHouseholdIds.addAll(currentIds)
-                                        if (activeHouseholdId == null || activeRemoved) {
-                                            sessionManager.setActiveHousehold(households.first().id)
+                                LaunchedEffect(current.userId) {
+                                    householdRepository.observeHouseholdsResult(current.userId)
+                                        .collect { res ->
+                                            if (res is AppResult.Success) {
+                                                households = res.data
+                                            }
+                                        }
+                                }
+
+                                val currentHouseholds = households
+                                LaunchedEffect(currentHouseholds, activeHouseholdId, pendingHouseholdId) {
+                                    when {
+                                        currentHouseholds == null -> Unit
+                                        currentHouseholds.isEmpty() -> {
+                                            if (activeHouseholdId != null) {
+                                                sessionManager.setActiveHousehold(null)
+                                            }
+                                        }
+                                        else -> {
+                                            val currentIds = currentHouseholds.map { it.id }.toSet()
+                                            val currentActiveId = activeHouseholdId
+                                            if (currentActiveId != null && currentActiveId in currentIds) {
+                                                sessionManager.acknowledgeHouseholdSeen(currentActiveId)
+                                            } else if (currentActiveId == null || currentActiveId != pendingHouseholdId) {
+                                                sessionManager.setActiveHousehold(currentHouseholds.first().id)
+                                            }
                                         }
                                     }
                                 }
 
                                 when {
-                                    households == null -> {
+                                    currentHouseholds == null -> {
                                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             CircularProgressIndicator()
                                         }
                                     }
-                                    households.isEmpty() -> {
-                                        LaunchedEffect(Unit) { analyticsTracker.logScreenView("onboarding") }
+                                    currentHouseholds.isEmpty() -> {
+                                        LaunchedEffect(Unit) {
+                                            widgetSnapshotStore.saveSnapshot(null)
+                                            watchSnapshotStore.saveSnapshot(
+                                                WatchSyncSnapshot(
+                                                    signedIn = true,
+                                                    householdId = "",
+                                                    householdName = "",
+                                                    canEdit = false,
+                                                    updatedAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+                                                ),
+                                            )
+                                            analyticsTracker.logScreenView("onboarding")
+                                        }
                                         OnboardingScreen()
                                     }
                                     else -> {

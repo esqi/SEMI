@@ -638,7 +638,15 @@ class RecipeEditorViewModel(
                     form = local?.form,
                 )
             }
-            if (current.isGlobal && withCanonical.canonicalIngredientId != null) {
+            if (current.isGlobal && withCanonical.canonicalIngredientId?.value?.isNotBlank() != true) {
+                updateState { s ->
+                    s.copy(
+                        errorMessage = "Link every ingredient to a global canonical item before publishing.",
+                    )
+                }
+                return
+            }
+            if (current.isGlobal) {
                 withCanonical.copy(ingredientId = IngredientId(""))
             } else {
                 withCanonical
