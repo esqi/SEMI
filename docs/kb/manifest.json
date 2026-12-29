@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps (SEMI-6..31)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Ship-Readiness Hardening (SEMI-6..34)",
     "platforms": [
       "android",
       "wear-os",
@@ -47,8 +47,10 @@
     "publicRepoHygiene": {
       "neverCommitFiles": [
         ".firebaserc",
+        ".firebase/",
         "androidApp/google-services.json",
         "iosApp/iosApp/GoogleService-Info.plist",
+        "iosApp/iosApp.xcodeproj/project.xcworkspace/",
         "local.properties",
         ".env*",
         ".agents/rules/local-anchors.md"
@@ -59,6 +61,7 @@
       "forbiddenContent": [
         "personal Firebase project IDs",
         "personal Firebase app IDs",
+        "personal Apple DEVELOPMENT_TEAM IDs",
         "private *.atlassian.net URLs"
       ]
     },
@@ -93,6 +96,7 @@
     "androidxNavigation": "2.10.0",
     "androidxLifecycle": "2.11.0",
     "androidxCoreKtx": "1.20.0",
+    "androidxExifinterface": "1.4.1",
     "androidxActivityCompose": "1.13.1",
     "androidxBiometric": "1.4.0",
     "androidxGlance": "1.2.0",
@@ -119,7 +123,7 @@
       "gradlePath": ":androidApp",
       "dir": "androidApp",
       "plugin": "com.android.application",
-      "role": "Thin Android application shell, manifest (allowBackup=false), Koin startup, google-services.json host, Glance widget, and Wear OS Data Layer phone relay.",
+      "role": "Thin Android application shell, manifest (allowBackup=false), Koin startup, google-services.json host, Glance widget, and Wear OS Data Layer phone relay. Uses versionCode = base * 10.",
       "keyFiles": [
         "androidApp/build.gradle.kts",
         "androidApp/src/main/kotlin/id/aktiadi/semi/SemiApplication.kt",
@@ -138,7 +142,7 @@
       "gradlePath": ":wearApp",
       "dir": "wearApp",
       "plugin": "com.android.application",
-      "role": "Wear OS companion app (minSdk 30, same applicationId id.aktiadi.semi) using Compose for Wear OS Material 3, local JSON cache, and Data Layer relay to the phone.",
+      "role": "Wear OS companion app (minSdk 30, same applicationId id.aktiadi.semi, distinct versionCode = WEAR_VERSION_CODE or base * 10 + 1) using Compose for Wear OS Material 3, local JSON cache, and Data Layer relay to the phone.",
       "keyFiles": [
         "wearApp/build.gradle.kts",
         "wearApp/src/main/kotlin/id/aktiadi/semi/wear/WearMainActivity.kt",
@@ -308,7 +312,7 @@
       "gradlePath": ":feature:inventory",
       "dir": "feature/inventory",
       "plugin": "semi.kmp.feature",
-      "role": "Fridge tab, ingredients catalog, storage zones, expiry batches, quick adjustments, waste logging, and purchase logging.",
+      "role": "Fridge tab, ingredients catalog, storage zones, expiry batches, quick adjustments, and waste/reconciliation logging.",
       "keyFiles": [
         "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/FridgeScreen.kt",
         "feature/inventory/src/commonMain/kotlin/id/aktiadi/semi/feature/inventory/IngredientDetailScreen.kt"
@@ -347,7 +351,7 @@
       "gradlePath": ":feature:shopping",
       "dir": "feature/shopping",
       "plugin": "semi.kmp.feature",
-      "role": "Shopping tab, rolling list, pack-size rounding, store/price estimates, trip budget cap, and Complete Shopping Trip.",
+      "role": "Shopping tab, purchase logging, rolling list, pack-size rounding, store/price estimates, trip budget cap, and Complete Shopping Trip.",
       "keyFiles": [
         "feature/shopping/src/commonMain/kotlin/id/aktiadi/semi/feature/shopping/ShoppingScreen.kt",
         "feature/shopping/src/commonMain/kotlin/id/aktiadi/semi/feature/shopping/LogPurchaseScreen.kt",
@@ -491,17 +495,17 @@
     },
     {
       "path": "households/{householdId}/budgets/{budgetId}",
-      "scope": "owner-write",
-      "notes": "Phase 4 shared household budgets."
+      "scope": "member-rw",
+      "notes": "Shared household budgets."
     }
   ],
   "commands": {
     "testAndBuild": {
-      "cmd": "./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64",
+      "cmd": "./gradlew detekt testAndroidHostTest koverVerify :androidApp:assembleDebug :wearApp:assembleDebug :wearApp:testDebugUnitTest :composeApp:compileKotlinIosSimulatorArm64",
       "env": {
         "JAVA_HOME": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
       },
-      "description": "Runs unit tests, builds Android debug APK, and verifies iOS Kotlin/Native compilation."
+      "description": "Runs Detekt, unit tests, Kover baseline gate, phone & Wear debug builds, Wear unit tests, and iOS Kotlin/Native compilation."
     },
     "coverage": {
       "cmd": "./gradlew koverXmlReport koverHtmlReport koverVerify",

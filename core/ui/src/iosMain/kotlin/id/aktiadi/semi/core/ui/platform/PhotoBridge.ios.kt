@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.interpretObjCPointerOrNull
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
@@ -216,32 +217,45 @@ actual suspend fun compressToJpeg(
     if (dims.first > MAX_SOURCE_DIMENSION_PX || dims.second > MAX_SOURCE_DIMENSION_PX) {
         throw IllegalArgumentException("Image dimensions are too large to process safely")
     }
-    val resized = createDownsampledUiImage(nsData, maxDimensionPx)
-        ?: UIImage.imageWithData(nsData)?.let { original ->
-            val (origW, origH) = original.size.useContents { width to height }
-            val largestSide = max(origW, origH)
-            if (largestSide > maxDimensionPx && largestSide > 0.0) {
-                val scale = maxDimensionPx.toDouble() / largestSide
-                val targetW = (origW * scale).coerceAtLeast(1.0)
-                val targetH = (origH * scale).coerceAtLeast(1.0)
-                val renderer = UIGraphicsImageRenderer(size = CGSizeMake(targetW, targetH))
-                renderer.imageWithActions {
-                    original.drawInRect(CGRectMake(0.0, 0.0, targetW, targetH))
-                }
-            } else {
-                original
-            }
-        }
-        ?: throw IllegalArgumentException("Unable to decode image data")
-
+    val candidateDims = listOf(maxDimensionPx, 1280, 1024, 800)
+        .filter { it <= maxDimensionPx }
+        .distinct()
     var lastSize = 0
-    for (qualityPercent in 85 downTo 25 step 10) {
-        val data = UIImageJPEGRepresentation(resized, qualityPercent / 100.0)
-            ?: throw IllegalArgumentException("Unable to encode JPEG data")
-        lastSize = data.length.toInt()
-        if (lastSize <= maxBytes) {
-            return@withContext data.toByteArray()
+    for (dim in candidateDims) {
+        val encoded = autoreleasepool {
+            val resized = createDownsampledUiImage(nsData, dim)
+                ?: UIImage.imageWithData(nsData)?.let { original ->
+                    val (origW, origH) = original.size.useContents { width to height }
+                    val largestSide = max(origW, origH)
+                    if (largestSide > dim && largestSide > 0.0) {
+                        val scale = dim.toDouble() / largestSide
+                        val targetW = (origW * scale).coerceAtLeast(1.0)
+                        val targetH = (origH * scale).coerceAtLeast(1.0)
+                        val renderer = UIGraphicsImageRenderer(size = CGSizeMake(targetW, targetH))
+                        renderer.imageWithActions {
+                            original.drawInRect(CGRectMake(0.0, 0.0, targetW, targetH))
+                        }
+                    } else {
+                        original
+                    }
+                }
+                ?: throw IllegalArgumentException("Unable to decode image data")
+
+            var hit: ByteArray? = null
+            for (qualityPercent in 85 downTo 25 step 10) {
+                autoreleasepool {
+                    val data = UIImageJPEGRepresentation(resized, qualityPercent / 100.0)
+                        ?: throw IllegalArgumentException("Unable to encode JPEG data")
+                    lastSize = data.length.toInt()
+                    if (lastSize <= maxBytes && hit == null) {
+                        hit = data.toByteArray()
+                    }
+                }
+                if (hit != null) break
+            }
+            hit
         }
+        if (encoded != null) return@withContext encoded
     }
 
     throw IllegalArgumentException(

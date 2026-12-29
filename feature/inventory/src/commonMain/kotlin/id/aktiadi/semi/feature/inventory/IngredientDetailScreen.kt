@@ -329,8 +329,9 @@ fun IngredientDetailScreen(
                                 n.proteinGrams?.let { "Protein ${QuantityFormatter.formatCompactNumber(it)}g" },
                                 n.carbsGrams?.let { "Carbs ${QuantityFormatter.formatCompactNumber(it)}g" },
                             )
+                            val refAmount = if (ingredient.baseUnit == UnitType.PIECE) "1" else "100"
                             Text(
-                                text = "Per 100 ${ingredient.baseUnit.label}: ${parts.joinToString(" • ")}",
+                                text = "Per $refAmount ${ingredient.baseUnit.label}: ${parts.joinToString(" • ")}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

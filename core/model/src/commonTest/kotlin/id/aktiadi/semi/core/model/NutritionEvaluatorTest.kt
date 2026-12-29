@@ -37,7 +37,32 @@ class NutritionEvaluatorTest {
 
     @Test
     fun classifiesGreenWhenWithinSafeShare() {
-        val badge = NutritionEvaluator.evaluateBadge(NutritionMetrics(sugarGrams = 4.0, sodiumMg = 200.0))
+        val badge = NutritionEvaluator.evaluateBadge(NutritionMetrics(sugarGrams = 4.0, sodiumMg = 200.0, fatGrams = 5.0))
         assertEquals(GglBadge.GREEN, badge)
+    }
+
+    @Test
+    fun evaluatesFatShareInGglBadge() {
+        assertEquals(GglBadge.RED, NutritionEvaluator.evaluateBadge(NutritionMetrics(fatGrams = 25.0)))
+        assertEquals(GglBadge.YELLOW, NutritionEvaluator.evaluateBadge(NutritionMetrics(fatGrams = 12.0)))
+        assertEquals(GglBadge.GREEN, NutritionEvaluator.evaluateBadge(NutritionMetrics(fatGrams = 5.0)))
+    }
+
+    @Test
+    fun scalesPieceBasedNutritionPerSinglePiece() {
+        val estimate = NutritionEvaluator.calculatePerServingForUnits(
+            ingredients = listOf(
+                NutritionIngredientInput(
+                    baseQty = 2.0,
+                    baseUnit = UnitType.PIECE,
+                    metrics = NutritionMetrics(kcal = 70.0, fatGrams = 5.0, proteinGrams = 6.0),
+                ),
+            ),
+            servings = 1,
+        )
+        assertEquals(140.0, estimate.metrics.kcal)
+        assertEquals(10.0, estimate.metrics.fatGrams)
+        assertEquals(12.0, estimate.metrics.proteinGrams)
+        assertEquals(GglBadge.GREEN, estimate.badge)
     }
 }

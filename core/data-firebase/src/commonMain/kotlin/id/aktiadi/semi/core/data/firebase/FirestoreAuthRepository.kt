@@ -189,6 +189,13 @@ class FirestoreAuthRepository(
         }
     }
 
+    override suspend fun sendPasswordResetEmail(email: String): AppResult<Unit> {
+        HouseholdValidation.validateEmail(email)?.let { return AppResult.Failure(it) }
+        return runFirebaseCall {
+            auth.sendPasswordResetEmail(email.trim())
+        }
+    }
+
     override suspend fun signOut(): AppResult<Unit> = runFirebaseCall {
         auth.signOut()
     }

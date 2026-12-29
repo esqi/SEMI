@@ -591,6 +591,9 @@ fun ManageHomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val currencySpec = CurrencySpec.fromCode(state.currencyCode)
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
+    var removeTarget by remember { mutableStateOf<HouseholdMember?>(null) }
+    var revokeInviteCode by remember { mutableStateOf<String?>(null) }
     var transferTarget by remember { mutableStateOf<HouseholdMember?>(null) }
     var biometricStatusMessage by remember { mutableStateOf<String?>(null) }
     var biometricAvailability by remember(biometricAuthenticator) {
@@ -751,7 +754,7 @@ fun ManageHomeScreen(
                                     TextButton(onClick = { clipboard.setText(AnnotatedString(invite.code)) }) { Text("Copy") }
                                     TextButton(onClick = { shareText(InviteCodeGenerator.buildShareMessage(homeName, invite.code)) }) { Text("Share") }
                                     TextButton(
-                                        onClick = { viewModel.onIntent(ManageHomeIntent.RevokeInvite(invite.code)) },
+                                        onClick = { revokeInviteCode = invite.code },
                                         enabled = !state.isBusy,
                                     ) {
                                         Text("Revoke", color = MaterialTheme.colorScheme.error)
@@ -795,7 +798,7 @@ fun ManageHomeScreen(
                                         enabled = !state.isBusy,
                                     ) { Text("Make Owner") }
                                     TextButton(
-                                        onClick = { viewModel.onIntent(ManageHomeIntent.RemoveMember(member.userId)) },
+                                        onClick = { removeTarget = member },
                                         enabled = !state.isBusy,
                                     ) {
                                         Text("Remove", color = MaterialTheme.colorScheme.error)
@@ -907,7 +910,7 @@ fun ManageHomeScreen(
                         state.currentRole == null -> Unit
                         !state.isSoleOwner -> {
                             OutlinedButton(
-                                onClick = { viewModel.onIntent(ManageHomeIntent.LeaveHome) },
+                                onClick = { showLeaveConfirm = true },
                                 enabled = !state.isBusy,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -997,6 +1000,75 @@ fun ManageHomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { transferTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    removeTarget?.takeIf { t -> state.isOwner && state.members.any { it.userId == t.userId } }?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removeTarget = null },
+            title = { Text("Remove member?") },
+            text = {
+                Text(
+                    "Remove ${target.displayName?.takeIf { it.isNotBlank() } ?: target.userId.value.take(8)} from \"${state.household?.name ?: "this home"}\"? They will lose access immediately.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isBusy,
+                    onClick = {
+                        val uid = target.userId
+                        removeTarget = null
+                        viewModel.onIntent(ManageHomeIntent.RemoveMember(uid))
+                    },
+                ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    revokeInviteCode?.takeIf { code -> state.isOwner && state.invites.any { it.code == code } }?.let { code ->
+        AlertDialog(
+            onDismissRequest = { revokeInviteCode = null },
+            title = { Text("Revoke invite code?") },
+            text = { Text("Code $code will stop working immediately for anyone who tries to join with it.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isBusy,
+                    onClick = {
+                        revokeInviteCode = null
+                        viewModel.onIntent(ManageHomeIntent.RevokeInvite(code))
+                    },
+                ) { Text("Revoke", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { revokeInviteCode = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showLeaveConfirm && state.currentRole != null && !state.isSoleOwner) {
+        AlertDialog(
+            onDismissRequest = { showLeaveConfirm = false },
+            title = { Text("Leave this home?") },
+            text = {
+                Text(
+                    "You will lose access to \"${state.household?.name ?: "this home"}\" until someone invites you again.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isBusy,
+                    onClick = {
+                        showLeaveConfirm = false
+                        viewModel.onIntent(ManageHomeIntent.LeaveHome)
+                    },
+                ) { Text("Leave", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveConfirm = false }) { Text("Cancel") }
             },
         )
     }

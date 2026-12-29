@@ -69,6 +69,8 @@ interface AuthRepository {
     suspend fun signInWithEmail(email: String, password: String): AppResult<UserId>
     suspend fun signUpWithEmail(email: String, password: String, displayName: String): AppResult<UserId>
     suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): AppResult<UserId>
+    suspend fun sendPasswordResetEmail(email: String): AppResult<Unit> =
+        AppResult.Failure(AppError.Unknown("Password reset is not supported."))
     suspend fun reauthenticate(credential: ReauthCredential): AppResult<Unit> =
         AppResult.Failure(AppError.Unknown("Re-authentication is not supported."))
     suspend fun deleteUserDataAndAuthAccount(): AppResult<Unit> =

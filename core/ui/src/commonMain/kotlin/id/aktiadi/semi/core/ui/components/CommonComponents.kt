@@ -2,9 +2,14 @@ package id.aktiadi.semi.core.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,9 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -263,14 +274,70 @@ fun PhotoViewerDialog(
                             Text("Retry")
                         }
                     }
-                    bitmap != null -> Image(
-                        bitmap = bitmap!!,
-                        contentDescription = title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp)),
-                    )
+                    bitmap != null -> {
+                        var scale by remember(bitmap) { mutableFloatStateOf(1f) }
+                        var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+                        var containerSize by remember(bitmap) { mutableStateOf(IntSize.Zero) }
+                        val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+                            val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+                            scale = nextScale
+                            offset = if (nextScale > 1f) {
+                                val maxX = (containerSize.width * (nextScale - 1f)) / 2f
+                                val maxY = (containerSize.height * (nextScale - 1f)) / 2f
+                                Offset(
+                                    x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + panChange.y).coerceIn(-maxY, maxY),
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 160.dp, max = 380.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .onSizeChanged { containerSize = it }
+                                    .pointerInput(bitmap) {
+                                        detectTapGestures(
+                                            onDoubleTap = {
+                                                if (scale > 1f) {
+                                                    scale = 1f
+                                                    offset = Offset.Zero
+                                                } else {
+                                                    scale = 2.5f
+                                                }
+                                            },
+                                        )
+                                    }
+                                    .transformable(state = transformState, canPan = { scale > 1f }),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    bitmap = bitmap!!,
+                                    contentDescription = title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer(
+                                            scaleX = scale,
+                                            scaleY = scale,
+                                            translationX = offset.x,
+                                            translationY = offset.y,
+                                        ),
+                                )
+                            }
+                            Text(
+                                text = "Pinch or double-tap to zoom",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -357,7 +424,7 @@ fun NutritionSummaryCard(
                 text = if (estimate.isPartial) {
                     "Estimated from ${estimate.coveredIngredients} of ${estimate.totalIngredients} ingredients. General guidance (Kemenkes RI G4-G1-L5 & WHO limits), not medical advice."
                 } else {
-                    "General guidance based on Kemenkes RI G4-G1-L5 & WHO daily limits (sugar 50g, sodium 2,000mg), not medical advice."
+                    "General guidance based on Kemenkes RI G4-G1-L5 & WHO daily limits (sugar 50g, sodium 2,000mg, fat 67g), not medical advice."
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -366,6 +433,7 @@ fun NutritionSummaryCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LeftoverMealCard(
     meal: PreparedMeal,
@@ -414,10 +482,11 @@ fun LeftoverMealCard(
                 }
                 gglBadge?.let { GglNutritionBadge(it) }
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 ExpiryBadge(label = freshnessLabel, status = freshness)
                 if (canEdit) {
