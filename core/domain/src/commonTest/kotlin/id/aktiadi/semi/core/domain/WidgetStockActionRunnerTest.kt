@@ -93,12 +93,29 @@ class WidgetStockActionRunnerTest {
             adjustedDeltas.add(ingredientId to signedDeltaQty)
             return AppResult.Success(Unit)
         }
-        override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> {
+        override suspend fun setStapleLevel(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            level: StapleLevel,
+        ): AppResult<StapleLevelChangeResult> {
             failNext?.let {
                 failNext = null
                 return AppResult.Failure(it)
             }
             stapleUpdates.add(ingredientId to level)
+            val result = nextStapleResult ?: StapleLevelChangeResult(appliedLevel = level)
+            nextStapleResult = null
+            return AppResult.Success(result)
+        }
+        var nextStapleResult: StapleLevelChangeResult? = null
+        val restoredContainers = mutableListOf<Triple<IngredientId, BatchId, StapleLevel>>()
+        override suspend fun restoreStapleContainer(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            batchId: BatchId,
+            previousLevel: StapleLevel,
+        ): AppResult<Unit> {
+            restoredContainers.add(Triple(ingredientId, batchId, previousLevel))
             return AppResult.Success(Unit)
         }
     }
@@ -283,5 +300,76 @@ class WidgetStockActionRunnerTest {
         val afterFailure = runner.refreshFromFirestore()
         assertEquals("h1", afterFailure?.householdId)
         assertEquals("h1", store.snapshot?.householdId)
+    }
+
+    @Test
+    fun levelAutoOpenBackupRefinesSnapshotAndUndoRestoresContainer() = runTest {
+        val invRepo = FakeInventoryRepo()
+        invRepo.ingredients.value = listOf(
+            Ingredient(
+                id = IngredientId("oil"),
+                name = "Oil",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.LEVEL,
+                baseUnit = UnitType.MILLILITER,
+                cachedTotalQty = 2000.0,
+                activeBatchCount = 2,
+                stapleLevel = StapleLevel.LOW,
+            ),
+        )
+        invRepo.nextStapleResult = StapleLevelChangeResult(
+            appliedLevel = StapleLevel.FULL,
+            openedNextBackup = true,
+            remainingBatchCount = 1,
+            remainingTotalBaseQty = 1000.0,
+            consumedBatchId = BatchId("b-oil-1"),
+        )
+        val store = InMemoryWidgetStore()
+        val runner = WidgetStockActionRunner(
+            FakeAuthRepo(UserId("u1")),
+            FakeHouseholdRepo(),
+            invRepo,
+            store,
+            todayProvider = { today },
+        )
+        val initial = assertNotNull(runner.refreshFromFirestore())
+        val initialItem = initial.items.single()
+        assertEquals("Low • +1 backup (2 L)", initialItem.formattedQty)
+        assertEquals("Open next", initialItem.stepLabel)
+
+        val sub = runner.subtract("oil", "android")
+        assertTrue(sub.success)
+        assertEquals("Updated Oil → Opened last backup", sub.message)
+        val updatedItem = sub.snapshot!!.items.single()
+        assertEquals(StapleLevel.FULL, updatedItem.stapleLevel)
+        assertEquals(1, updatedItem.activeBatchCount)
+        assertEquals(1000.0, updatedItem.cachedTotalQty)
+        assertEquals("Full • 1 L", updatedItem.formattedQty)
+        assertEquals("b-oil-1", sub.snapshot.lastAction?.consumedBatchId)
+
+        val undo = runner.undoLast("android")
+        assertTrue(undo.success)
+        assertEquals(listOf(Triple(IngredientId("oil"), BatchId("b-oil-1"), StapleLevel.LOW)), invRepo.restoredContainers)
+        val revertedItem = undo.snapshot!!.items.single()
+        assertEquals(StapleLevel.LOW, revertedItem.stapleLevel)
+        assertEquals(2, revertedItem.activeBatchCount)
+        assertEquals(2000.0, revertedItem.cachedTotalQty)
+
+        // Failure rollback preserves backup count and qty; Undo with null consumedBatchId falls back to setStapleLevel.
+        invRepo.failNext = AppError.OfflineRequired("Offline")
+        val failed = runner.subtract("oil", "android")
+        assertEquals(false, failed.success)
+        val failedSnap = assertNotNull(failed.snapshot)
+        assertEquals(2, failedSnap.items.single().activeBatchCount)
+        assertEquals(StapleLevel.LOW, failedSnap.items.single().stapleLevel)
+
+        val fallbackSnap = store.snapshot!!.copy(
+            items = listOf(updatedItem),
+            lastAction = sub.snapshot.lastAction!!.copy(consumedBatchId = null),
+        )
+        store.saveSnapshot(fallbackSnap)
+        val fallbackUndo = runner.undoLast("android")
+        assertTrue(fallbackUndo.success)
+        assertEquals(IngredientId("oil") to StapleLevel.LOW, invRepo.stapleUpdates.last())
     }
 }

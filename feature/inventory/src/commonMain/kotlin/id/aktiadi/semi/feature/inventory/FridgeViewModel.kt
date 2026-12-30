@@ -422,8 +422,16 @@ class FridgeViewModel(
         viewModelScope.launch {
             when (val res = inventoryRepository.setStapleLevel(hid, ingredient.id, level)) {
                 is AppResult.Success -> {
-                    analyticsTracker.logEvent("staple_level_changed", mapOf("level" to level.name))
-                    updateState { it.copy(isBusy = false) }
+                    val result = res.data
+                    analyticsTracker.logEvent("staple_level_changed", mapOf("level" to result.appliedLevel.name))
+                    val msg = if (result.openedNextBackup) {
+                        val left = result.remainingBatchCount - 1
+                        val tail = if (left <= 0) "last container" else "$left backup${if (left == 1) "" else "s"} left"
+                        "Finished open ${ingredient.name} — opened next backup ($tail)."
+                    } else {
+                        null
+                    }
+                    updateState { it.copy(isBusy = false, infoMessage = msg) }
                 }
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "fridge_set_staple_level")

@@ -502,14 +502,23 @@ internal fun AddPurchaseItemSheet(
                     }
                 }
                 val parsedCount = packCountText.toIntOrNull() ?: 1
+                val isLevelStaple = selectedIngredient?.trackingMode == TrackingMode.LEVEL
                 if (parsedCount > 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Create separate batches per pack", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = splitBatches, onCheckedChange = { splitBatches = it })
+                    if (isLevelStaple) {
+                        Text(
+                            "Each pack is stored as a separate container (1 open + backups).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Create separate batches per pack", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = splitBatches, onCheckedChange = { splitBatches = it })
+                        }
                     }
                 }
                 previewText?.let {
@@ -627,7 +636,7 @@ internal fun AddPurchaseItemSheet(
                                 packQty = packQty,
                                 unit = unit,
                                 packCount = count,
-                                splitBatches = splitBatches && count > 1,
+                                splitBatches = (splitBatches || isLevelStaple) && count > 1,
                                 expiryDate = expiry,
                                 zone = zone,
                                 barcodePhotoId = if (barcodeBytes == null) keepBarcodePhotoId else null,

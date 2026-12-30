@@ -15,6 +15,7 @@ data class WidgetStockItem(
     val isExpiringSoon: Boolean,
     val formattedQty: String,
     val stepLabel: String,
+    val activeBatchCount: Int = 0,
 )
 
 @Serializable
@@ -27,6 +28,9 @@ data class WidgetLastAction(
     val subtractedQty: Double = 0.0,
     val previousStapleLevel: StapleLevel? = null,
     val summaryLabel: String,
+    val previousActiveBatchCount: Int? = null,
+    val previousCachedTotalQty: Double? = null,
+    val consumedBatchId: String? = null,
 )
 
 @Serializable
@@ -86,6 +90,7 @@ object WidgetStockSelector {
             val isPinned = ing.id in pinnedIds
             val expiring = ExpiryEvaluator.isExpiringOrExpired(ing.nearestExpiry, today)
             val safeQty = if (ing.cachedTotalQty.isFinite()) ing.cachedTotalQty.coerceAtLeast(0.0) else 0.0
+            val safeBatchCount = ing.activeBatchCount.coerceAtLeast(0)
             WidgetStockItem(
                 ingredientId = ing.id.value,
                 name = ing.name,
@@ -95,8 +100,9 @@ object WidgetStockSelector {
                 stapleLevel = ing.stapleLevel,
                 isPinned = isPinned,
                 isExpiringSoon = expiring,
-                formattedQty = formatStockQty(ing.trackingMode, safeQty, ing.baseUnit, ing.stapleLevel),
-                stepLabel = formatStepLabel(ing.trackingMode, ing.baseUnit, ing.stapleLevel),
+                formattedQty = formatStockQty(ing.trackingMode, safeQty, ing.baseUnit, ing.stapleLevel, safeBatchCount),
+                stepLabel = formatStepLabel(ing.trackingMode, ing.baseUnit, ing.stapleLevel, safeBatchCount),
+                activeBatchCount = safeBatchCount,
             )
         }
     }
@@ -141,11 +147,40 @@ object WidgetStockSelector {
             }
             TrackingMode.LEVEL -> {
                 val nextLevel = nextStapleStepDown(target.stapleLevel) ?: return null
-                val nextItem = target.copy(
-                    stapleLevel = nextLevel,
-                    formattedQty = formatStockQty(target.trackingMode, 0.0, target.baseUnit, nextLevel),
-                    stepLabel = formatStepLabel(target.trackingMode, target.baseUnit, nextLevel),
-                )
+                val (nextItem, summary) = if (nextLevel == StapleLevel.OUT && target.activeBatchCount > 1) {
+                    val nextCount = target.activeBatchCount - 1
+                    val estNextQty = (target.cachedTotalQty * nextCount.toDouble() / target.activeBatchCount.toDouble())
+                        .takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    val item = target.copy(
+                        stapleLevel = StapleLevel.FULL,
+                        activeBatchCount = nextCount,
+                        cachedTotalQty = estNextQty,
+                        formattedQty = formatStockQty(target.trackingMode, estNextQty, target.baseUnit, StapleLevel.FULL, nextCount),
+                        stepLabel = formatStepLabel(target.trackingMode, target.baseUnit, StapleLevel.FULL, nextCount),
+                    )
+                    val label = if (nextCount == 1) {
+                        "${target.name} → Opened last backup"
+                    } else {
+                        "${target.name} → Opened backup (${nextCount - 1} left)"
+                    }
+                    item to label
+                } else if (nextLevel == StapleLevel.OUT) {
+                    val item = target.copy(
+                        stapleLevel = StapleLevel.OUT,
+                        activeBatchCount = 0,
+                        cachedTotalQty = 0.0,
+                        formattedQty = "Out",
+                        stepLabel = "Out",
+                    )
+                    item to "${target.name} → Out"
+                } else {
+                    val item = target.copy(
+                        stapleLevel = nextLevel,
+                        formattedQty = formatStockQty(target.trackingMode, target.cachedTotalQty, target.baseUnit, nextLevel, target.activeBatchCount),
+                        stepLabel = formatStepLabel(target.trackingMode, target.baseUnit, nextLevel, target.activeBatchCount),
+                    )
+                    item to "${target.name} → ${levelLabel(nextLevel)}"
+                }
                 nextItem to WidgetLastAction(
                     householdId = snapshot.householdId,
                     ingredientId = target.ingredientId,
@@ -153,7 +188,9 @@ object WidgetStockSelector {
                     trackingMode = TrackingMode.LEVEL,
                     unit = target.baseUnit,
                     previousStapleLevel = target.stapleLevel ?: StapleLevel.FULL,
-                    summaryLabel = "${target.name} → ${levelLabel(nextLevel)}",
+                    summaryLabel = summary,
+                    previousActiveBatchCount = target.activeBatchCount,
+                    previousCachedTotalQty = target.cachedTotalQty,
                 )
             }
         }
@@ -180,10 +217,14 @@ object WidgetStockSelector {
                 }
                 TrackingMode.LEVEL -> {
                     val prev = action.previousStapleLevel ?: StapleLevel.FULL
+                    val prevCount = action.previousActiveBatchCount ?: target.activeBatchCount
+                    val prevQty = action.previousCachedTotalQty ?: target.cachedTotalQty
                     target.copy(
                         stapleLevel = prev,
-                        formattedQty = formatStockQty(target.trackingMode, 0.0, target.baseUnit, prev),
-                        stepLabel = formatStepLabel(target.trackingMode, target.baseUnit, prev),
+                        activeBatchCount = prevCount,
+                        cachedTotalQty = prevQty,
+                        formattedQty = formatStockQty(target.trackingMode, prevQty, target.baseUnit, prev, prevCount),
+                        stepLabel = formatStepLabel(target.trackingMode, target.baseUnit, prev, prevCount),
                     )
                 }
             }
@@ -199,20 +240,22 @@ object WidgetStockSelector {
         qty: Double,
         baseUnit: UnitType,
         stapleLevel: StapleLevel?,
+        activeBatchCount: Int = 0,
     ): String = when (trackingMode) {
         TrackingMode.EXACT -> QuantityFormatter.formatPretty(qty.coerceAtLeast(0.0), baseUnit)
-        TrackingMode.LEVEL -> levelLabel(stapleLevel)
+        TrackingMode.LEVEL -> formatLevelStockSummary(stapleLevel, qty, baseUnit, activeBatchCount)
     }
 
     fun formatStepLabel(
         trackingMode: TrackingMode,
         baseUnit: UnitType,
         stapleLevel: StapleLevel?,
+        activeBatchCount: Int = 0,
     ): String = when (trackingMode) {
         TrackingMode.EXACT -> "−${QuantityFormatter.formatCompactNumber(baseUnit.quickAdjustStepBaseQty)} ${baseUnit.label}"
         TrackingMode.LEVEL -> when (nextStapleStepDown(stapleLevel)) {
             StapleLevel.LOW -> "→ Low"
-            StapleLevel.OUT -> "→ Out"
+            StapleLevel.OUT -> if (activeBatchCount > 1) "Open next" else "→ Out"
             StapleLevel.FULL -> "→ Full"
             null -> "Out"
         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +45,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -211,7 +213,7 @@ fun IngredientDetailScreen(
             )
         },
         floatingActionButton = {
-            if (state.canEdit && ingredient?.trackingMode == TrackingMode.EXACT) {
+            if (state.canEdit && ingredient != null) {
                 FloatingActionButton(
                     onClick = {
                         editingBatchId = null
@@ -219,7 +221,10 @@ fun IngredientDetailScreen(
                         showBatchSheet = true
                     },
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add batch")
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = if (ingredient.trackingMode == TrackingMode.LEVEL) "Add container" else "Add batch",
+                    )
                 }
             }
         },
@@ -244,6 +249,9 @@ fun IngredientDetailScreen(
             return@Scaffold
         }
 
+        val openRealBatchId = remember(state.batches) {
+            state.batches.firstOrNull { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }?.id
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -300,14 +308,52 @@ fun IngredientDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (ingredient.usualPackQty != null && ingredient.usualPackUnit != null) {
+                            val pQty = ingredient.usualPackQty
+                            val pUnit = ingredient.usualPackUnit
+                            if (pQty != null && pUnit != null) {
                                 Text(
-                                    text = "Usual pack: ${QuantityFormatter.formatCompactNumber(ingredient.usualPackQty!!)} ${ingredient.usualPackUnit!!.label}",
+                                    text = "Usual pack: ${QuantityFormatter.formatCompactNumber(pQty)} ${pUnit.label}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         } else {
+                            val realBatches = remember(state.batches) {
+                                state.batches.filter { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
+                            }
+                            if (ingredient.stapleLevel != StapleLevel.OUT && ingredient.cachedTotalQty > 1e-9) {
+                                Text(
+                                    text = "Total: ${QuantityFormatter.formatPretty(ingredient.cachedTotalQty, ingredient.baseUnit)}",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            if (realBatches.isNotEmpty() && ingredient.stapleLevel != StapleLevel.OUT) {
+                                val backups = realBatches.size - 1
+                                val summaryText = if (backups > 0) {
+                                    "1 open container • +$backups unopened ${if (backups == 1) "backup" else "backups"}"
+                                } else {
+                                    "1 open container"
+                                }
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            val pQty = ingredient.usualPackQty
+                            val pUnit = ingredient.usualPackUnit
+                            if (pQty != null && pUnit != null) {
+                                Text(
+                                    text = "Usual pack: ${QuantityFormatter.formatCompactNumber(pQty)} ${pUnit.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "Open container level",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 StapleLevel.entries.forEach { lvl ->
                                     FilterChip(
@@ -317,6 +363,13 @@ fun IngredientDetailScreen(
                                         label = { Text(lvl.name.lowercase().replaceFirstChar(Char::uppercase)) },
                                     )
                                 }
+                            }
+                            if (realBatches.size > 1 && ingredient.stapleLevel != StapleLevel.OUT) {
+                                Text(
+                                    text = "Marking Out finishes the open container and opens the next backup as Full.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         val n = ingredient.nutritionPer100Unit
@@ -362,49 +415,70 @@ fun IngredientDetailScreen(
                 }
             }
 
-            if (ingredient.trackingMode == TrackingMode.EXACT) {
+            item {
+                Text(
+                    text = if (ingredient.trackingMode == TrackingMode.LEVEL) {
+                        "Containers (${state.batches.size}) — Earliest Expiry First"
+                    } else {
+                        "Batches (${state.batches.size}) — Earliest Expiry First"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            if (state.batches.isEmpty()) {
                 item {
-                    Text(
-                        text = "Batches (${state.batches.size}) — Earliest Expiry First",
-                        style = MaterialTheme.typography.titleMedium,
+                    EmptyStateView(
+                        title = if (ingredient.trackingMode == TrackingMode.LEVEL) "No containers recorded" else "No active batches",
+                        subtitle = if (ingredient.trackingMode == TrackingMode.LEVEL) {
+                            "Tap + to record a bottle or pack with size and expiry date."
+                        } else {
+                            "Tap + to add stock with an optional expiry date and barcode/expiry photos."
+                        },
                     )
                 }
-
-                if (state.batches.isEmpty()) {
-                    item {
-                        EmptyStateView(
-                            title = "No active batches",
-                            subtitle = "Tap + to add stock with an optional expiry date and barcode/expiry photos.",
-                        )
+            } else {
+                itemsIndexed(state.batches, key = { _, b -> b.id.value }) { _, batch ->
+                    val containerBadge = if (ingredient.trackingMode == TrackingMode.LEVEL) {
+                        when {
+                            batch.remainingQty <= 1e-9 || !batch.remainingQty.isFinite() -> "Empty"
+                            ingredient.stapleLevel == StapleLevel.OUT -> "Unopened backup"
+                            batch.id == openRealBatchId -> {
+                                val levelLabel = ingredient.stapleLevel?.name?.lowercase()?.replaceFirstChar(Char::uppercase) ?: "Unknown"
+                                "Open • $levelLabel"
+                            }
+                            else -> "Unopened backup"
+                        }
+                    } else {
+                        null
                     }
-                } else {
-                    items(state.batches, key = { it.id.value }) { batch ->
-                        BatchCard(
-                            batch = batch,
-                            currencyCode = state.currencyCode,
-                            today = state.today,
-                            canEdit = state.canEdit,
-                            isBusy = state.isBusy,
-                            onEdit = {
-                                editingBatchId = batch.id.value
-                                viewModel.onIntent(IngredientDetailIntent.ClearMessages)
-                                showBatchSheet = true
-                            },
-                            onAdjust = {
-                                viewModel.onIntent(IngredientDetailIntent.ClearMessages)
-                                adjustTarget = batch to false
-                            },
-                            onWaste = {
-                                viewModel.onIntent(IngredientDetailIntent.ClearMessages)
-                                adjustTarget = batch to true
-                            },
-                            onDelete = { deleteBatchTarget = batch },
-                            onViewPhoto = { title, photoId, kind ->
-                                viewModel.onIntent(IngredientDetailIntent.PhotoViewed(kind))
-                                viewingPhoto = title to photoId
-                            },
-                        )
-                    }
+                    BatchCard(
+                        batch = batch,
+                        currencyCode = state.currencyCode,
+                        today = state.today,
+                        canEdit = state.canEdit,
+                        isBusy = state.isBusy,
+                        containerBadge = containerBadge,
+                        showQuantityAdjustActions = ingredient.trackingMode == TrackingMode.EXACT,
+                        onEdit = {
+                            editingBatchId = batch.id.value
+                            viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                            showBatchSheet = true
+                        },
+                        onAdjust = {
+                            viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                            adjustTarget = batch to false
+                        },
+                        onWaste = {
+                            viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                            adjustTarget = batch to true
+                        },
+                        onDelete = { deleteBatchTarget = batch },
+                        onViewPhoto = { title, photoId, kind ->
+                            viewModel.onIntent(IngredientDetailIntent.PhotoViewed(kind))
+                            viewingPhoto = title to photoId
+                        },
+                    )
                 }
             }
             item {
@@ -564,6 +638,8 @@ private fun BatchCard(
     today: LocalDate,
     canEdit: Boolean,
     isBusy: Boolean,
+    containerBadge: String? = null,
+    showQuantityAdjustActions: Boolean = true,
     onEdit: () -> Unit,
     onAdjust: () -> Unit,
     onWaste: () -> Unit,
@@ -581,7 +657,7 @@ private fun BatchCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = QuantityFormatter.formatPretty(batch.remainingQty, batch.unit),
                         style = MaterialTheme.typography.titleMedium,
@@ -591,6 +667,21 @@ private fun BatchCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    containerBadge?.let { badge ->
+                        val isOpen = badge.startsWith("Open")
+                        val badgeColor = if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = badgeColor.copy(alpha = 0.14f),
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
                 if (batch.unitCostMinor > 0L) {
                     MoneyText(Money(batch.unitCostMinor, currencyCode))
@@ -621,8 +712,10 @@ private fun BatchCard(
 
             if (canEdit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onAdjust, enabled = !isBusy) { Text("Adjust") }
-                    TextButton(onClick = onWaste, enabled = !isBusy) { Text("Log Waste") }
+                    if (showQuantityAdjustActions) {
+                        TextButton(onClick = onAdjust, enabled = !isBusy) { Text("Adjust") }
+                        TextButton(onClick = onWaste, enabled = !isBusy) { Text("Log Waste") }
+                    }
                     TextButton(onClick = onEdit, enabled = !isBusy) { Text("Edit") }
                     TextButton(onClick = onDelete, enabled = !isBusy) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)

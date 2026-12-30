@@ -67,6 +67,7 @@ data class Ingredient(
     val canonicalIngredientId: CanonicalIngredientId? = null,
     val form: IngredientForm = IngredientForm.OTHER,
     val cachedTotalQty: Double = 0.0,
+    val activeBatchCount: Int = 0,
     val stapleLevel: StapleLevel? = null,
     val lowStockThreshold: Double? = null,
     val nearestExpiry: LocalDate? = null,

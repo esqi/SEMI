@@ -1,5 +1,6 @@
 package id.aktiadi.semi.core.domain
 
+import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
@@ -133,11 +134,59 @@ class WatchActionRunner(
 
         return when (res) {
             is AppResult.Success -> {
+                val finalSnapshot = if (action.trackingMode == TrackingMode.LEVEL && res.data is StapleLevelChangeResult) {
+                    val change = res.data
+                    val updatedItems = optimistic.stockItems.map { item ->
+                        if (item.ingredientId == action.ingredientId) {
+                            item.copy(
+                                stapleLevel = change.appliedLevel,
+                                activeBatchCount = change.remainingBatchCount,
+                                cachedTotalQty = change.remainingTotalBaseQty,
+                                formattedQty = WidgetStockSelector.formatStockQty(
+                                    TrackingMode.LEVEL,
+                                    change.remainingTotalBaseQty,
+                                    item.baseUnit,
+                                    change.appliedLevel,
+                                    change.remainingBatchCount,
+                                ),
+                                stepLabel = WidgetStockSelector.formatStepLabel(
+                                    TrackingMode.LEVEL,
+                                    item.baseUnit,
+                                    change.appliedLevel,
+                                    change.remainingBatchCount,
+                                ),
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    val updatedSummary = if (change.openedNextBackup) {
+                        if (change.remainingBatchCount <= 1) {
+                            "${action.ingredientName} → Opened last backup"
+                        } else {
+                            "${action.ingredientName} → Opened backup (${change.remainingBatchCount - 1} left)"
+                        }
+                    } else {
+                        action.summaryLabel
+                    }
+                    val updatedAction = action.copy(
+                        summaryLabel = updatedSummary,
+                        consumedBatchId = change.consumedBatchId?.value,
+                    )
+                    optimistic.copy(
+                        stockItems = updatedItems,
+                        lastStockAction = updatedAction,
+                        updatedAtEpochMillis = clockMillis(),
+                    ).also { watchSnapshotStore.saveSnapshot(it) }
+                } else {
+                    optimistic
+                }
+                val finalSummary = finalSnapshot.lastStockAction?.summaryLabel ?: action.summaryLabel
                 analyticsTracker.logEvent(
                     "watch_stock_subtract",
                     mapOf("platform" to platform, "mode" to action.trackingMode.name),
                 )
-                WatchActionAck(command.requestId, true, "Updated ${action.summaryLabel}", optimistic)
+                WatchActionAck(command.requestId, true, "Updated $finalSummary", finalSnapshot)
             }
             is AppResult.Failure -> {
                 val rolledBack = snapshot.copy(updatedAtEpochMillis = clockMillis())
@@ -176,7 +225,12 @@ class WatchActionRunner(
             )
             TrackingMode.LEVEL -> {
                 val prev = action.previousStapleLevel ?: StapleLevel.FULL
-                inventoryRepository.setStapleLevel(hid, iid, prev)
+                val consumedId = action.consumedBatchId?.takeIf { it.isNotBlank() }?.let(::BatchId)
+                if (consumedId != null) {
+                    inventoryRepository.restoreStapleContainer(hid, iid, consumedId, prev)
+                } else {
+                    inventoryRepository.setStapleLevel(hid, iid, prev)
+                }
             }
         }
 

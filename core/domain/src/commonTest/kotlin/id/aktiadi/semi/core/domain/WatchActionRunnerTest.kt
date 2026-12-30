@@ -95,12 +95,29 @@ class WatchActionRunnerTest {
             deltas.add(ingredientId to signedDeltaQty)
             return AppResult.Success(Unit)
         }
-        override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> {
+        var nextStapleResult: StapleLevelChangeResult? = null
+        val restoredContainers = mutableListOf<Triple<IngredientId, BatchId, StapleLevel>>()
+        override suspend fun setStapleLevel(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            level: StapleLevel,
+        ): AppResult<StapleLevelChangeResult> {
             failNext?.let {
                 failNext = null
                 return AppResult.Failure(it)
             }
             levels.add(ingredientId to level)
+            val result = nextStapleResult ?: StapleLevelChangeResult(appliedLevel = level)
+            nextStapleResult = null
+            return AppResult.Success(result)
+        }
+        override suspend fun restoreStapleContainer(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            batchId: BatchId,
+            previousLevel: StapleLevel,
+        ): AppResult<Unit> {
+            restoredContainers.add(Triple(ingredientId, batchId, previousLevel))
             return AppResult.Success(Unit)
         }
     }
@@ -321,5 +338,74 @@ class WatchActionRunnerTest {
         val afterFailure = runner.refreshFromFirestore()
         assertEquals("h1", afterFailure?.householdId)
         assertEquals("h1", store.snapshot?.householdId)
+    }
+
+    @Test
+    fun levelBackupAutoOpensAndUndoRestoresContainerOnWatch() = runTest {
+        val invRepo = FakeInventoryRepo()
+        invRepo.ingredients.value = listOf(
+            Ingredient(
+                id = IngredientId("soy"),
+                name = "Soy Sauce",
+                defaultZone = StorageZone.PANTRY,
+                trackingMode = TrackingMode.LEVEL,
+                baseUnit = UnitType.MILLILITER,
+                cachedTotalQty = 1500.0,
+                activeBatchCount = 3,
+                stapleLevel = StapleLevel.LOW,
+            ),
+        )
+        invRepo.nextStapleResult = StapleLevelChangeResult(
+            appliedLevel = StapleLevel.FULL,
+            openedNextBackup = true,
+            remainingBatchCount = 2,
+            remainingTotalBaseQty = 1000.0,
+            consumedBatchId = BatchId("b-soy-1"),
+        )
+        val store = InMemoryWatchStore()
+        val runner = WatchActionRunner(
+            FakeAuthRepo(UserId("u1")),
+            FakeHouseholdRepo(),
+            invRepo,
+            FakeShoppingRepo(),
+            FakePurchaseRepo(),
+            NoOpWidgetSnapshotStore,
+            store,
+            todayProvider = { today },
+            clockMillis = { 900L },
+        )
+        val refreshed = runner.handleCommand(WatchCommand("r1", WatchCommandType.REQUEST_REFRESH), "watch_os")
+        assertEquals("Low • +2 backups (1.5 L)", refreshed.snapshot?.stockItems?.single()?.formattedQty)
+
+        val sub = runner.handleCommand(WatchCommand("c1", WatchCommandType.SUBTRACT_STOCK, ingredientId = "soy"), "wear_os")
+        assertTrue(sub.success)
+        assertEquals("Updated Soy Sauce → Opened backup (1 left)", sub.message)
+        val updatedItem = sub.snapshot!!.stockItems.single()
+        assertEquals(StapleLevel.FULL, updatedItem.stapleLevel)
+        assertEquals(2, updatedItem.activeBatchCount)
+        assertEquals("Full • +1 backup (1 L)", updatedItem.formattedQty)
+        assertEquals("b-soy-1", sub.snapshot!!.lastStockAction?.consumedBatchId)
+
+        val undo = runner.handleCommand(WatchCommand("c2", WatchCommandType.UNDO_LAST_STOCK), "wear_os")
+        assertTrue(undo.success)
+        assertEquals(listOf(Triple(IngredientId("soy"), BatchId("b-soy-1"), StapleLevel.LOW)), invRepo.restoredContainers)
+        assertEquals(3, undo.snapshot!!.stockItems.single().activeBatchCount)
+        assertEquals(StapleLevel.LOW, undo.snapshot!!.stockItems.single().stapleLevel)
+
+        // Failure rollback preserves backup count and qty; Undo with null consumedBatchId falls back to setStapleLevel.
+        invRepo.failNext = AppError.OfflineRequired("Offline")
+        val failed = runner.handleCommand(WatchCommand("c3", WatchCommandType.SUBTRACT_STOCK, ingredientId = "soy"), "wear_os")
+        assertEquals(false, failed.success)
+        assertEquals(3, failed.snapshot!!.stockItems.single().activeBatchCount)
+        assertEquals(StapleLevel.LOW, failed.snapshot!!.stockItems.single().stapleLevel)
+
+        store.saveSnapshot(
+            sub.snapshot!!.copy(
+                lastStockAction = sub.snapshot!!.lastStockAction!!.copy(consumedBatchId = null),
+            ),
+        )
+        val fallbackUndo = runner.handleCommand(WatchCommand("c4", WatchCommandType.UNDO_LAST_STOCK), "wear_os")
+        assertTrue(fallbackUndo.success)
+        assertEquals(IngredientId("soy") to StapleLevel.LOW, invRepo.levels.last())
     }
 }

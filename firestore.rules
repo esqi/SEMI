@@ -782,7 +782,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'name', 'category', 'canonicalIngredientId', 'form',
           'trackingMode', 'baseUnit', 'unitFamily', 'defaultZone',
-          'cachedTotalQty', 'stapleLevel', 'lowStockThreshold', 'nearestExpiry',
+          'cachedTotalQty', 'activeBatchCount', 'stapleLevel', 'lowStockThreshold', 'nearestExpiry',
           'bestKnownStoreId', 'bestKnownUnitPriceMinor', 'latestUnitPriceMinor',
           'lastPurchasedAt', 'usualPackQty', 'usualPackUnit', 'nutritionPer100Unit',
           'needsReconciliation', 'createdAt', 'updatedAt', 'deletedAt'
@@ -796,6 +796,7 @@ service cloud.firestore {
         && (!('unitFamily' in data) || data.unitFamily == null || data.unitFamily in ['MASS', 'VOLUME', 'COUNT'])
         && (!('defaultZone' in data) || data.defaultZone == null || data.defaultZone in ['FRIDGE', 'FREEZER', 'PANTRY'])
         && isOptionalNumberRange(data, 'cachedTotalQty', 0, 1000000000)
+        && isOptionalIntMin(data, 'activeBatchCount', 0)
         && (!('stapleLevel' in data) || data.stapleLevel == null || data.stapleLevel in ['FULL', 'LOW', 'OUT'])
         && isOptionalNumberMin(data, 'lowStockThreshold', 0)
         && (!('nearestExpiry' in data) || data.nearestExpiry == null || data.nearestExpiry is timestamp || isValidString(data.nearestExpiry, 8, 32))

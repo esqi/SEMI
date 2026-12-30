@@ -267,4 +267,32 @@ class UseCasesTest {
         assertEquals(0, mismatchEst.coveredIngredients)
         assertTrue(mismatchEst.isPartial)
     }
+
+    @Test
+    fun recipeMatcherTreatsLevelStapleWithUnopenedBackupAsAvailableAndOutAsMissing() {
+        val soyId = IngredientId("soy-backup")
+        val soyLowWithBackup = Ingredient(
+            id = soyId,
+            name = "Soy Sauce",
+            defaultZone = StorageZone.PANTRY,
+            trackingMode = TrackingMode.LEVEL,
+            baseUnit = UnitType.MILLILITER,
+            stapleLevel = StapleLevel.LOW,
+            activeBatchCount = 2,
+        )
+        val recipe = Recipe(
+            id = RecipeId("r-backup"),
+            title = "Fried Rice",
+            servings = 1,
+            ingredients = listOf(RecipeIngredient(soyId, 1.0, UnitType.TABLESPOON)),
+        )
+        val matchLow = CalculateRecipeMatchUseCase()(recipe, mapOf(soyId to soyLowWithBackup), LocalDate(2026, 12, 25))
+        assertEquals(RecipeMatchBucket.READY_TO_COOK, matchLow.bucket)
+        assertTrue(matchLow.missingDeficits.isEmpty())
+
+        val soyOut = soyLowWithBackup.copy(stapleLevel = StapleLevel.OUT)
+        val matchOut = CalculateRecipeMatchUseCase()(recipe, mapOf(soyId to soyOut), LocalDate(2026, 12, 25))
+        assertEquals(RecipeMatchBucket.ALMOST_READY, matchOut.bucket)
+        assertTrue(matchOut.missingDeficits.containsKey(soyId))
+    }
 }

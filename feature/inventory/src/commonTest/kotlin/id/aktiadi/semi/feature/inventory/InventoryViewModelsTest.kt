@@ -17,6 +17,7 @@ import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.StapleLevelChangeResult
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.Household
@@ -144,10 +145,27 @@ class InventoryViewModelsTest {
             lastUpdatedIngredient = input
             return AppResult.Success(Unit)
         }
-        override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> {
+        var nextStapleResult: StapleLevelChangeResult? = null
+        override suspend fun setStapleLevel(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            level: StapleLevel,
+        ): AppResult<StapleLevelChangeResult> {
             lastLevel = level
-            ingredientsFlow.value = ingredientsFlow.value.map { if (it.id == ingredientId) it.copy(stapleLevel = level) else it }
-            return AppResult.Success(Unit)
+            val result = nextStapleResult ?: StapleLevelChangeResult(appliedLevel = level)
+            nextStapleResult = null
+            ingredientsFlow.value = ingredientsFlow.value.map {
+                if (it.id == ingredientId) {
+                    it.copy(
+                        stapleLevel = result.appliedLevel,
+                        activeBatchCount = result.remainingBatchCount,
+                        cachedTotalQty = result.remainingTotalBaseQty,
+                    )
+                } else {
+                    it
+                }
+            }
+            return AppResult.Success(result)
         }
         override suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit> {
             deletedIngredientId = ingredientId
@@ -797,5 +815,55 @@ class InventoryViewModelsTest {
         )
         advanceUntilIdle()
         assertTrue(vm.state.value.errorMessage?.contains("Bawang putih") == true)
+    }
+
+    @Test
+    fun setStapleLevelAutoOpenBackupShowsInfoMessageOnFridgeAndDetail() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val oil = Ingredient(
+            id = IngredientId("oil"),
+            name = "Olive Oil",
+            defaultZone = StorageZone.PANTRY,
+            trackingMode = TrackingMode.LEVEL,
+            baseUnit = UnitType.MILLILITER,
+            cachedTotalQty = 2000.0,
+            activeBatchCount = 2,
+            stapleLevel = StapleLevel.LOW,
+        )
+        inventory.ingredientsFlow.value = listOf(oil)
+        inventory.nextStapleResult = StapleLevelChangeResult(
+            appliedLevel = StapleLevel.FULL,
+            openedNextBackup = true,
+            remainingBatchCount = 1,
+            remainingTotalBaseQty = 1000.0,
+            consumedBatchId = BatchId("b-1"),
+        )
+        val fridgeVm = FridgeViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+        fridgeVm.onIntent(FridgeIntent.SetStapleLevel(oil, StapleLevel.OUT))
+        advanceUntilIdle()
+        assertEquals(
+            "Finished open Olive Oil — opened next backup (last container).",
+            fridgeVm.state.value.infoMessage,
+        )
+
+        inventory.nextStapleResult = StapleLevelChangeResult(
+            appliedLevel = StapleLevel.FULL,
+            openedNextBackup = true,
+            remainingBatchCount = 2,
+            remainingTotalBaseQty = 1000.0,
+            consumedBatchId = BatchId("b-2"),
+        )
+        val detailVm = IngredientDetailViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+        detailVm.onIntent(IngredientDetailIntent.Load(IngredientId("oil")))
+        advanceUntilIdle()
+        detailVm.onIntent(IngredientDetailIntent.SetStapleLevel(StapleLevel.OUT))
+        advanceUntilIdle()
+        assertEquals(
+            "Finished open container — opened next backup (1 backup left).",
+            detailVm.state.value.message,
+        )
     }
 }

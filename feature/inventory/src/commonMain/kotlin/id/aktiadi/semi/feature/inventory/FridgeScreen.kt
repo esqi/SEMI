@@ -100,6 +100,7 @@ import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.displayLabel
 import id.aktiadi.semi.core.model.isLowOrOut
 import id.aktiadi.semi.core.model.todayLocalDate
+import id.aktiadi.semi.core.model.unopenedBackupCount
 import id.aktiadi.semi.core.ui.components.CoachMarkEffect
 import id.aktiadi.semi.core.ui.components.EmptyStateView
 import id.aktiadi.semi.core.ui.components.ErrorBanner
@@ -441,7 +442,9 @@ private fun IngredientCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (ingredient.trackingMode == TrackingMode.EXACT) {
+                val showQty = ingredient.trackingMode == TrackingMode.EXACT ||
+                    (ingredient.stapleLevel != StapleLevel.OUT && ingredient.cachedTotalQty > 1e-9)
+                if (showQty) {
                     Text(
                         text = QuantityFormatter.formatPretty(ingredient.cachedTotalQty, ingredient.baseUnit),
                         style = MaterialTheme.typography.titleMedium,
@@ -477,6 +480,20 @@ private fun IngredientCard(
                         isError = ingredient.cachedTotalQty <= 1e-9,
                     )
                 }
+                if (ingredient.unopenedBackupCount > 0) {
+                    val b = ingredient.unopenedBackupCount
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    ) {
+                        Text(
+                            text = "+$b ${if (b == 1) "backup" else "backups"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
 
             if (ingredient.trackingMode == TrackingMode.EXACT && canEdit) {
@@ -498,6 +515,19 @@ private fun IngredientCard(
                     }
                 }
             } else if (ingredient.trackingMode == TrackingMode.LEVEL) {
+                val backupCount = ingredient.unopenedBackupCount
+                val levelHint = when {
+                    backupCount > 0 -> "Open container • tap Out to open next backup"
+                    ingredient.activeBatchCount == 1 && ingredient.stapleLevel != StapleLevel.OUT -> "Open container"
+                    else -> null
+                }
+                levelHint?.let { hint ->
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     modifier = adjustModifier,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
