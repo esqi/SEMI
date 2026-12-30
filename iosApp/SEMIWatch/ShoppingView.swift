@@ -3,6 +3,11 @@ import SwiftUI
 struct ShoppingView: View {
     @ObservedObject var store: PhoneSyncStore
 
+    private var hasHousehold: Bool {
+        guard let snapshot = store.snapshot, snapshot.signedIn else { return false }
+        return !snapshot.householdId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -13,7 +18,7 @@ struct ShoppingView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
 
-                if let snapshot = store.snapshot, snapshot.signedIn {
+                if let snapshot = store.snapshot, snapshot.signedIn, !snapshot.householdId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     HStack {
                         Button(store.hideChecked ? "Show done" : "Hide done") {
                             store.hideChecked.toggle()
@@ -56,6 +61,19 @@ struct ShoppingView: View {
                             .disabled(!snapshot.canEdit || store.isSyncing)
                         }
                     }
+                } else if let snapshot = store.snapshot, snapshot.signedIn {
+                    VStack(spacing: 6) {
+                        Text("No home yet")
+                            .font(.headline)
+                        Text("Open SEMI on your iPhone to create or join a home.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Refresh") { store.requestRefresh() }
+                            .disabled(store.isSyncing)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 } else {
                     VStack(spacing: 6) {
                         Text(store.snapshot == nil ? "Waiting for iPhone" : "Sign in on iPhone")
@@ -71,7 +89,7 @@ struct ShoppingView: View {
                     .padding(.vertical, 8)
                 }
             }
-            .navigationTitle(store.snapshot?.signedIn == true ? "Shopping (\(store.uncheckedCount))" : "Shopping")
+            .navigationTitle(hasHousehold ? "Shopping (\(store.uncheckedCount))" : "Shopping")
         }
     }
 }

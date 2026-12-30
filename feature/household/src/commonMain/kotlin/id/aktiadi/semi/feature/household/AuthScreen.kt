@@ -2,8 +2,10 @@ package id.aktiadi.semi.feature.household
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +40,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -277,6 +281,7 @@ fun AuthScreen(
             text = "Your shared kitchen, recipes & grocery ledger",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
 
@@ -288,15 +293,22 @@ fun AuthScreen(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                ) {
                     AuthMode.entries.forEachIndexed { index, mode ->
                         SegmentedButton(
+                            modifier = Modifier.fillMaxHeight(),
                             shape = SegmentedButtonDefaults.itemShape(index, AuthMode.entries.size),
                             selected = state.mode == mode,
                             enabled = !state.isLoading,
                             onClick = { viewModel.onIntent(AuthIntent.ModeChanged(mode)) },
                         ) {
-                            Text(if (mode == AuthMode.SIGN_IN) "Sign In" else "Create Account")
+                            Text(
+                                text = if (mode == AuthMode.SIGN_IN) "Sign In" else "Sign Up",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

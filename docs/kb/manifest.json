@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Ship-Readiness Hardening (SEMI-6..34)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening (SEMI-6..35)",
     "platforms": [
       "android",
       "wear-os",
@@ -497,6 +497,11 @@
       "path": "households/{householdId}/budgets/{budgetId}",
       "scope": "member-rw",
       "notes": "Shared household budgets."
+    },
+    {
+      "path": "households/{householdId}/recurringItems/{recurringId}",
+      "scope": "member-rw",
+      "notes": "Shared recurring grocery/household items."
     }
   ],
   "commands": {
