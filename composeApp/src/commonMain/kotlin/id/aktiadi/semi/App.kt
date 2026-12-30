@@ -1,7 +1,9 @@
 package id.aktiadi.semi
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,11 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -69,6 +75,7 @@ import id.aktiadi.semi.core.model.WidgetStockSnapshot
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.ui.components.AppLockOverlay
 import id.aktiadi.semi.core.ui.components.CoachMarkHost
+import id.aktiadi.semi.core.ui.components.ErrorBanner
 import id.aktiadi.semi.core.ui.components.SemiIcons
 import id.aktiadi.semi.core.ui.platform.AppLockController
 import id.aktiadi.semi.core.ui.platform.DeepLinkHandler
@@ -232,11 +239,24 @@ fun SemiApp() {
                                 var households by remember(current.userId) {
                                     mutableStateOf<List<Household>?>(null)
                                 }
-                                LaunchedEffect(current.userId) {
+                                var householdsError by remember(current.userId) {
+                                    mutableStateOf<String?>(null)
+                                }
+                                var householdsRetryKey by remember(current.userId) {
+                                    mutableIntStateOf(0)
+                                }
+                                LaunchedEffect(current.userId, householdsRetryKey) {
+                                    householdsError = null
                                     householdRepository.observeHouseholdsResult(current.userId)
                                         .collect { res ->
-                                            if (res is AppResult.Success) {
-                                                households = res.data
+                                            when (res) {
+                                                is AppResult.Success -> {
+                                                    households = res.data
+                                                    householdsError = null
+                                                }
+                                                is AppResult.Failure -> {
+                                                    householdsError = res.error.message
+                                                }
                                             }
                                         }
                                 }
@@ -263,6 +283,40 @@ fun SemiApp() {
                                 }
 
                                 when {
+                                    currentHouseholds == null && householdsError != null -> {
+                                        var isSigningOut by remember { mutableStateOf(false) }
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            ErrorBanner(householdsError ?: "Could not load your homes.")
+                                            Button(
+                                                enabled = !isSigningOut,
+                                                onClick = { householdsRetryKey++ },
+                                            ) {
+                                                Text("Retry")
+                                            }
+                                            OutlinedButton(
+                                                enabled = !isSigningOut,
+                                                onClick = {
+                                                    isSigningOut = true
+                                                    scope.launch {
+                                                        try {
+                                                            authRepository.signOut()
+                                                            DeepLinkHandler.consume()
+                                                            sessionManager.clearSession()
+                                                            AppLockController.resetOnSignOut()
+                                                        } finally {
+                                                            isSigningOut = false
+                                                        }
+                                                    }
+                                                },
+                                            ) {
+                                                Text("Sign Out")
+                                            }
+                                        }
+                                    }
                                     currentHouseholds == null -> {
                                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             CircularProgressIndicator()

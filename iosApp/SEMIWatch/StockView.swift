@@ -3,6 +3,20 @@ import SwiftUI
 struct StockView: View {
     @ObservedObject var store: PhoneSyncStore
 
+    private var hasHousehold: Bool {
+        guard let snapshot = store.snapshot, snapshot.signedIn else { return false }
+        return !snapshot.householdId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var titleText: String {
+        guard hasHousehold,
+              let name = store.snapshot?.householdName.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else {
+            return "Stock"
+        }
+        return name
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -13,7 +27,7 @@ struct StockView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
 
-                if let snapshot = store.snapshot, snapshot.signedIn {
+                if let snapshot = store.snapshot, snapshot.signedIn, !snapshot.householdId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     HStack {
                         Button(store.isSyncing ? "..." : "Sync") {
                             store.requestRefresh()
@@ -63,6 +77,19 @@ struct StockView: View {
                             }
                         }
                     }
+                } else if let snapshot = store.snapshot, snapshot.signedIn {
+                    VStack(spacing: 6) {
+                        Text("No home yet")
+                            .font(.headline)
+                        Text("Open SEMI on your iPhone to create or join a home.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Refresh") { store.requestRefresh() }
+                            .disabled(store.isSyncing)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 } else {
                     VStack(spacing: 6) {
                         Text(store.snapshot == nil ? "Waiting for iPhone" : "Sign in on iPhone")
@@ -78,11 +105,7 @@ struct StockView: View {
                     .padding(.vertical, 8)
                 }
             }
-            .navigationTitle(
-                store.snapshot?.signedIn == true && store.snapshot?.householdName.isEmpty == false
-                    ? (store.snapshot?.householdName ?? "Stock")
-                    : "Stock"
-            )
+            .navigationTitle(titleText)
         }
     }
 }

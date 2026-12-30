@@ -573,11 +573,25 @@ class FirestoreHouseholdRepository(
                 inviteBatch.commit()
             }
 
-            // Purge deletable household subcollections in <= 450-op batches before removing the parent doc.
-            // stockEvents are deleted atomically in finalBatch below when total ops fit within 490 writes.
+            // Mark household as tearing down (once — idempotent on retry) so firestore.rules
+            // freezes writes and permits chunked deletion of stockEvents before removing the parent doc.
+            val householdSnap = householdRef.get()
+            val alreadyDeleting = householdSnap.exists &&
+                householdSnap.getOrNull<Timestamp>("deletingAt") != null
+            if (!alreadyDeleting) {
+                householdRef.update(
+                    mapOf(
+                        "deletingAt" to FieldValue.serverTimestamp,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+            }
+
+            // Purge deletable household subcollections (including stockEvents) in <= 450-op batches.
             val deletableSubcollections = listOf(
                 "ingredients",
                 "stockBatches",
+                "stockEvents",
                 "stores",
                 "purchases",
                 "photoBlobs",
@@ -599,20 +613,9 @@ class FirestoreHouseholdRepository(
                 }
             }
 
-            // Delete all member docs (max 50), stockEvents (when total ops fit in Firestore's 500-op
-            // atomic batch limit — required by firestore.rules !existsAfter(householdDocPath)),
-            // household doc, and caller's householdRef atomically.
+            // Delete all member docs (max 50), household doc, and caller's householdRef atomically.
             val memberDocs = householdRef.collection("members").get().documents
-            val maxEvents = (490 - memberDocs.size - 2).coerceAtLeast(0)
-            val stockEventDocs = householdRef.collection("stockEvents")
-                .limit(maxEvents + 1)
-                .get()
-                .documents
-            val canDeleteEventsAtomically = stockEventDocs.size <= maxEvents
             val finalBatch = firestore.batch()
-            if (canDeleteEventsAtomically) {
-                stockEventDocs.forEach { eventDoc -> finalBatch.delete(eventDoc.reference) }
-            }
             memberDocs.forEach { memberDoc -> finalBatch.delete(memberDoc.reference) }
             finalBatch.delete(householdRef)
             finalBatch.delete(refDoc)

@@ -130,12 +130,16 @@ private fun WearStockScreen(
                 ListHeader {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = snapshot?.householdName?.takeIf { it.isNotBlank() } ?: "SEMI Stock",
+                            text = if (snapshot?.householdId?.isNotBlank() == true) {
+                                snapshot.householdName.takeIf { it.isNotBlank() } ?: "SEMI Stock"
+                            } else {
+                                "SEMI Stock"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (snapshot?.signedIn == true && !snapshot.canEdit) {
+                        if (snapshot?.signedIn == true && snapshot.householdId.isNotBlank() && !snapshot.canEdit) {
                             Text(
                                 text = "View only",
                                 style = MaterialTheme.typography.labelSmall,
@@ -151,6 +155,15 @@ private fun WearStockScreen(
                     EmptyWatchMessage(
                         title = if (snapshot == null) "Waiting for phone" else "Sign in on phone",
                         subtitle = "Open SEMI on your phone to sync your kitchen.",
+                        isSyncing = state.isSyncing,
+                        onRefresh = onRefresh,
+                    )
+                }
+            } else if (snapshot.householdId.isBlank()) {
+                item(key = "empty_no_home") {
+                    EmptyWatchMessage(
+                        title = "No home yet",
+                        subtitle = "Open SEMI on your phone to create or join a home.",
                         isSyncing = state.isSyncing,
                         onRefresh = onRefresh,
                     )
@@ -270,7 +283,7 @@ private fun WearShoppingScreen(
                 ListHeader {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (snapshot?.signedIn == true) {
+                            text = if (snapshot?.signedIn == true && snapshot.householdId.isNotBlank()) {
                                 "Shopping (${state.uncheckedCount})"
                             } else {
                                 "Shopping"
@@ -288,6 +301,15 @@ private fun WearShoppingScreen(
                     EmptyWatchMessage(
                         title = if (snapshot == null) "Waiting for phone" else "Sign in on phone",
                         subtitle = "Open SEMI on your phone to sync your list.",
+                        isSyncing = state.isSyncing,
+                        onRefresh = onRefresh,
+                    )
+                }
+            } else if (snapshot.householdId.isBlank()) {
+                item(key = "shopping_no_home") {
+                    EmptyWatchMessage(
+                        title = "No home yet",
+                        subtitle = "Open SEMI on your phone to create or join a home.",
                         isSyncing = state.isSyncing,
                         onRefresh = onRefresh,
                     )

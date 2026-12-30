@@ -191,8 +191,21 @@ class FirestoreAuthRepository(
 
     override suspend fun sendPasswordResetEmail(email: String): AppResult<Unit> {
         HouseholdValidation.validateEmail(email)?.let { return AppResult.Failure(it) }
-        return runFirebaseCall {
+        return try {
             auth.sendPasswordResetEmail(email.trim())
+            AppResult.Success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Avoid leaking account existence (or showing password errors) when Enumeration Protection is off.
+            val msg = e.message.orEmpty()
+            if (msg.contains("USER_NOT_FOUND", ignoreCase = true) ||
+                msg.contains("no user record", ignoreCase = true)
+            ) {
+                AppResult.Success(Unit)
+            } else {
+                AppResult.Failure(e.toAppError())
+            }
         }
     }
 

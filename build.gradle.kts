@@ -12,17 +12,21 @@ plugins {
 }
 
 subprojects {
-    if (subprojects.isEmpty() && name != "androidApp" && name != "wearApp") {
+    if (subprojects.isEmpty()) {
         apply(plugin = "dev.detekt")
         extensions.configure<dev.detekt.gradle.extensions.DetektExtension>("detekt") {
             buildUponDefaultConfig.set(true)
             config.setFrom(rootProject.file("config/detekt.yml"))
             ignoreFailures.set(false)
-            source.setFrom(
-                "src/commonMain/kotlin",
-                "src/androidMain/kotlin",
-                "src/iosMain/kotlin",
-            )
+            if (name == "androidApp" || name == "wearApp") {
+                source.setFrom("src/main/kotlin")
+            } else {
+                source.setFrom(
+                    "src/commonMain/kotlin",
+                    "src/androidMain/kotlin",
+                    "src/iosMain/kotlin",
+                )
+            }
         }
     }
 }

@@ -65,6 +65,7 @@ rules_version = '2';
 //   - plan: string (required, 'FREE' | 'PRO'; create == 'FREE', immutable by client)
 //   - memberIds: list<string> (required, 1..50; create == [request.auth.uid])
 //   - coOwnerWitnessId: string (optional, 1..128; absent/null on create; distinct surviving OWNER UID required on co-owner self-leave)
+//   - deletingAt: timestamp (optional, absent/null on create; one-way OWNER teardown marker == request.time)
 //   - createdAt: timestamp (optional, immutable)
 //   - updatedAt: timestamp (optional)
 //
@@ -457,6 +458,10 @@ service cloud.firestore {
       return isHouseholdMember(householdId) && getMemberRole(householdId) in ['OWNER', 'MEMBER'];
     }
 
+    function isHouseholdNotDeleting(householdId) {
+      return get(householdDocPath(householdId)).data.get('deletingAt', null) == null;
+    }
+
     // Verifies an invitee redeeming a valid, unexpired invite in the same batch/tx
     function isValidInviteJoinOnHousehold(householdId) {
       let afterMember = getAfter(memberDocPath(householdId, request.auth.uid));
@@ -613,7 +618,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['name', 'currencyCode', 'budgetCycleStartDay', 'plan', 'memberIds'])
         && hasOnlyAllowedFields(data, [
           'name', 'currencyCode', 'monthlyGroceryBudgetMinor', 'budgetCycleStartDay',
-          'plan', 'memberIds', 'coOwnerWitnessId', 'createdAt', 'updatedAt'
+          'plan', 'memberIds', 'coOwnerWitnessId', 'deletingAt', 'createdAt', 'updatedAt'
         ])
         && isValidString(data.name, 1, 120)
         && isValidCurrencyCode(data.currencyCode)
@@ -623,6 +628,7 @@ service cloud.firestore {
         && isValidList(data.memberIds, 50)
         && data.memberIds.size() >= 1
         && isOptionalString(data, 'coOwnerWitnessId', 1, 128)
+        && isOptionalTimestamp(data, 'deletingAt')
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt');
     }
@@ -1151,19 +1157,30 @@ service cloud.firestore {
       allow list: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
 
       // Creator only; must start with memberIds == [uid], plan == 'FREE' (no client self-upgrade),
-      // and no coOwnerWitnessId
+      // no coOwnerWitnessId, and no deletingAt
       allow create: if isAuthenticated()
         && isValidHousehold(request.resource.data)
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.plan == 'FREE'
-        && (!('coOwnerWitnessId' in request.resource.data) || request.resource.data.coOwnerWitnessId == null);
+        && (!('coOwnerWitnessId' in request.resource.data) || request.resource.data.coOwnerWitnessId == null)
+        && (!('deletingAt' in request.resource.data) || request.resource.data.deletingAt == null);
 
-      // OWNER updates (plan immutable by client; may not drop self from memberIds without atomic co-owner self-leave),
-      // OR invitee redeeming a valid invite, OR non-owner self-leave
+      // Once deletingAt is set (non-null), forbid ALL further updates (only OWNER delete is allowed).
+      // Otherwise allow:
+      // 1. OWNER one-way teardown setting deletingAt == request.time & updatedAt == request.time
+      // 2. Normal OWNER updates (cannot touch plan, createdAt, or deletingAt; may not drop self from memberIds without atomic co-owner self-leave)
+      // 3. Invitee redeeming a valid invite
+      // 4. Non-owner self-leave
       allow update: if isValidHousehold(request.resource.data)
         && areImmutableFieldsUnchanged(['plan', 'createdAt'])
+        && resource.data.get('deletingAt', null) == null
         && (
           (isHouseholdOwner(householdId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletingAt', 'updatedAt'])
+            && request.resource.data.deletingAt == request.time
+            && request.resource.data.updatedAt == request.time)
+          || (isHouseholdOwner(householdId)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deletingAt'])
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds'])
               || request.auth.uid in request.resource.data.memberIds
               || isValidCoOwnerSelfLeaveOnHousehold(householdId)))
@@ -1184,6 +1201,7 @@ service cloud.firestore {
         // 3. Invitee redeeming a valid, unexpired invite for MEMBER or VIEWER only (never OWNER)
         allow create: if isAuthenticated()
           && isValidMember(request.resource.data)
+          && (!exists(householdDocPath(householdId)) || isHouseholdNotDeleting(householdId))
           && (
             (
               request.auth.uid == memberUid
@@ -1232,6 +1250,7 @@ service cloud.firestore {
         allow list: if isHouseholdOwner(householdId);
 
         allow create: if isHouseholdOwner(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidInvite(request.resource.data)
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.code == inviteCode;
@@ -1248,8 +1267,11 @@ service cloud.firestore {
       // ----------------------------------------------------------------------
       match /ingredients/{ingredientId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidIngredient(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidIngredient(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidIngredient(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1257,8 +1279,11 @@ service cloud.firestore {
 
       match /stockBatches/{batchId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidStockBatch(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidStockBatch(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidStockBatch(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1266,8 +1291,11 @@ service cloud.firestore {
 
       match /stores/{storeId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidStore(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidStore(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidStore(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1276,11 +1304,13 @@ service cloud.firestore {
       match /purchases/{purchaseId} {
         allow read: if isHouseholdMember(householdId);
         allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidPurchase(request.resource.data)
           && (!('createdBy' in request.resource.data)
             || request.resource.data.createdBy == null
             || request.resource.data.createdBy == request.auth.uid);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidPurchase(request.resource.data)
           && areImmutableFieldsUnchanged(['createdBy', 'createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1291,15 +1321,20 @@ service cloud.firestore {
       // ----------------------------------------------------------------------
       match /photoBlobs/{photoId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidPhotoBlob(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidPhotoBlob(request.resource.data);
         allow update: if false;
         allow delete: if canWriteHousehold(householdId);
       }
 
       match /priceHistory/{priceId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidPriceHistory(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidPriceHistory(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidPriceHistory(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1307,8 +1342,11 @@ service cloud.firestore {
 
       match /recipes/{recipeId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidRecipe(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidRecipe(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidRecipe(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1316,8 +1354,11 @@ service cloud.firestore {
 
       match /preparedMeals/{mealId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidPreparedMeal(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidPreparedMeal(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidPreparedMeal(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1325,29 +1366,41 @@ service cloud.firestore {
 
       match /shoppingListConfig/{configId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidShoppingListConfig(request.resource.data);
-        allow update: if canWriteHousehold(householdId) && isValidShoppingListConfig(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidShoppingListConfig(request.resource.data);
+        allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidShoppingListConfig(request.resource.data);
         allow delete: if canWriteHousehold(householdId);
       }
 
       match /shoppingListItems/{itemId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidShoppingListItem(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidShoppingListItem(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidShoppingListItem(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
       }
 
       // ----------------------------------------------------------------------
-      // Immutable Stock Audit Log (append-only; deletable only in the same
-      // atomic batch as household deletion by an OWNER)
+      // Immutable Stock Audit Log (append-only; new writes blocked once
+      // deletingAt is set; deletable by OWNER only atomically with household
+      // deletion OR in chunked teardown batches while deletingAt != null)
       // ----------------------------------------------------------------------
       match /stockEvents/{eventId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidStockEvent(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isValidStockEvent(request.resource.data)
+          && get(householdDocPath(householdId)).data.get('deletingAt', null) == null;
         allow update: if false;
-        allow delete: if isHouseholdOwner(householdId) && !existsAfter(householdDocPath(householdId));
+        allow delete: if isHouseholdOwner(householdId)
+          && (!existsAfter(householdDocPath(householdId))
+            || get(householdDocPath(householdId)).data.get('deletingAt', null) != null);
       }
 
       // ----------------------------------------------------------------------
@@ -1356,11 +1409,13 @@ service cloud.firestore {
       match /financeTransactions/{txId} {
         allow read: if isHouseholdMember(householdId);
         allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidFinanceTransaction(request.resource.data)
           && (!('createdBy' in request.resource.data)
             || request.resource.data.createdBy == null
             || request.resource.data.createdBy == request.auth.uid);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidFinanceTransaction(request.resource.data)
           && areImmutableFieldsUnchanged(['createdBy', 'createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1368,8 +1423,11 @@ service cloud.firestore {
 
       match /budgets/{budgetId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidBudgetDoc(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidBudgetDoc(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidBudgetDoc(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);
@@ -1377,8 +1435,11 @@ service cloud.firestore {
 
       match /recurringItems/{recurringId} {
         allow read: if isHouseholdMember(householdId);
-        allow create: if canWriteHousehold(householdId) && isValidRecurringItem(request.resource.data);
+        allow create: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidRecurringItem(request.resource.data);
         allow update: if canWriteHousehold(householdId)
+          && isHouseholdNotDeleting(householdId)
           && isValidRecurringItem(request.resource.data)
           && areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if canWriteHousehold(householdId);

@@ -1829,3 +1829,228 @@ test("F7: co-OWNER self-leave requires surviving OWNER witness while sole-OWNER 
   // Last remaining OWNER (o3) also cannot delete member doc alone while household survives
   await assertFails(deleteDoc(doc(o3Db, "households/hCo/members/o3")));
 });
+
+test("F4: deletingAt teardown marker freezes household, blocks new stockEvents, and enables chunked OWNER delete", async () => {
+  const aliceDb = testEnv.authenticatedContext("alice").firestore();
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  const ownerDb = testEnv.authenticatedContext("ownerA").firestore();
+  const joinerDb = testEnv.authenticatedContext("joiner").firestore();
+
+  // Seed an unexpired invite and two stockEvents
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "households/hA/invites/JOINF4"), {
+      code: "JOINF4",
+      role: "MEMBER",
+      expiresAt: futureTs(),
+      createdBy: "ownerA",
+      createdAt: nowTs(),
+    });
+  });
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/stockEvents/evChunk1"), {
+      ingredientId: "milk",
+      type: "ADJUST",
+      deltaQty: -10,
+      unit: "ML",
+      createdBy: "memberA",
+      createdAt: nowTs(),
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/stockEvents/evChunk2"), {
+      ingredientId: "milk",
+      type: "ADJUST",
+      deltaQty: -20,
+      unit: "ML",
+      createdBy: "memberA",
+      createdAt: nowTs(),
+    }),
+  );
+
+  // Household create with non-null deletingAt is denied; explicit null is allowed
+  await assertFails(
+    setDoc(doc(aliceDb, "households/hBadDeleting"), {
+      name: "Bad Teardown Home",
+      currencyCode: "USD",
+      budgetCycleStartDay: 1,
+      plan: "FREE",
+      memberIds: ["alice"],
+      deletingAt: nowTs(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(aliceDb, "households/hNullDeleting"), {
+      name: "Null Teardown Home",
+      currencyCode: "USD",
+      budgetCycleStartDay: 1,
+      plan: "FREE",
+      memberIds: ["alice"],
+      deletingAt: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Non-owner (MEMBER) cannot set deletingAt
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA"), {
+      deletingAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Standalone stockEvents delete remains denied when deletingAt is absent or null
+  await assertFails(deleteDoc(doc(ownerDb, "households/hA/stockEvents/evChunk1")));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "households/hNullDeleting/members/alice"), {
+      role: "OWNER",
+      joinedAt: nowTs(),
+    });
+    await setDoc(doc(db, "households/hNullDeleting/stockEvents/evNull1"), {
+      ingredientId: "milk",
+      type: "ADJUST",
+      deltaQty: -5,
+      createdBy: "alice",
+      createdAt: nowTs(),
+    });
+  });
+  await assertFails(deleteDoc(doc(aliceDb, "households/hNullDeleting/stockEvents/evNull1")));
+
+  // OWNER cannot sneak deletingAt into a normal update or use client-supplied timestamps
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      name: "Renamed During Teardown",
+      deletingAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      deletingAt: futureTs(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      deletingAt: serverTimestamp(),
+      updatedAt: futureTs(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      deletingAt: null,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // OWNER sets deletingAt == request.time with updatedAt == request.time
+  await assertSucceeds(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      deletingAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Once deletingAt != null, ALL household updates are denied (unset, mutate, rename, self-leave, invite join)
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      deletingAt: null,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      deletingAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(ownerDb, "households/hA"), {
+      name: "Post-Teardown Rename",
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  const memberLeaveAfterDelete = writeBatch(memberDb);
+  memberLeaveAfterDelete.delete(doc(memberDb, "households/hA/members/memberA"));
+  memberLeaveAfterDelete.update(doc(memberDb, "households/hA"), {
+    memberIds: arrayRemove("memberA"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(memberLeaveAfterDelete.commit());
+
+  const inviteJoinAfterDelete = writeBatch(joinerDb);
+  inviteJoinAfterDelete.set(doc(joinerDb, "households/hA/members/joiner"), {
+    role: "MEMBER",
+    inviteCode: "JOINF4",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  inviteJoinAfterDelete.update(doc(joinerDb, "households/hA"), {
+    memberIds: arrayUnion("joiner"),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(inviteJoinAfterDelete.commit());
+
+  // stockEvents create is denied once deletingAt != null (for both MEMBER and OWNER)
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/stockEvents/evBlockedMember"), {
+      ingredientId: "milk",
+      type: "ADJUST",
+      deltaQty: -5,
+      createdBy: "memberA",
+      createdAt: nowTs(),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(ownerDb, "households/hA/stockEvents/evBlockedOwner"), {
+      ingredientId: "milk",
+      type: "ADJUST",
+      deltaQty: -5,
+      createdBy: "ownerA",
+      createdAt: nowTs(),
+    }),
+  );
+
+  // Other subcollection writes are also frozen once deletingAt != null
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/blockedIng"), {
+      name: "Blocked Bread",
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      name: "Mutated Milk",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(ownerDb, "households/hA/invites/BLKF4"), {
+      code: "BLKF4",
+      role: "MEMBER",
+      expiresAt: futureTs(),
+      createdBy: "ownerA",
+      createdAt: nowTs(),
+    }),
+  );
+
+  // MEMBER cannot delete stockEvents even when deletingAt != null
+  await assertFails(deleteDoc(doc(memberDb, "households/hA/stockEvents/evChunk1")));
+
+  // OWNER can still delete ingredients and stockEvents in separate batches while household doc exists
+  await assertSucceeds(deleteDoc(doc(ownerDb, "households/hA/ingredients/milk")));
+  const chunkBatch = writeBatch(ownerDb);
+  chunkBatch.delete(doc(ownerDb, "households/hA/stockEvents/evChunk1"));
+  chunkBatch.delete(doc(ownerDb, "households/hA/stockEvents/evChunk2"));
+  await assertSucceeds(chunkBatch.commit());
+
+  // OWNER then deletes members and the household doc in the final batch
+  const finalBatch = writeBatch(ownerDb);
+  finalBatch.delete(doc(ownerDb, "households/hA/members/memberA"));
+  finalBatch.delete(doc(ownerDb, "households/hA/members/viewerA"));
+  finalBatch.delete(doc(ownerDb, "households/hA/members/ownerA"));
+  finalBatch.delete(doc(ownerDb, "households/hA"));
+  await assertSucceeds(finalBatch.commit());
+});
