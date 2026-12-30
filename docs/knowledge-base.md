@@ -221,6 +221,7 @@ npx -y firebase-tools@16.0.1 deploy --only hosting --non-interactive
     - `FIREBASE_ANDROID_APP_ID` — Firebase Android App ID.
     - `FIREBASE_SERVICE_ACCOUNT_JSON` — service account JSON with Firebase App Distribution Admin role.
     - Release builds only: `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
-- **iOS Firebase App Distribution Limitation:**
-  - Distributing an `.ipa` via Firebase App Distribution requires a paid **Apple Developer Program ($99/yr)** to register tester UDIDs and sign Ad Hoc provisioning profiles.
-  - Without a paid Apple Developer account, installing SEMI onto a physical iPhone is limited to local **Xcode sideloading** using a free Apple ID (7-day expiry, requires rebuilding from Xcode on macOS).
+- **iOS & watchOS Distribution Constraint (Permanent — Free Apple ID Only):**
+  - Assume a paid **Apple Developer Program Team ID** will **never** exist for SEMI. Both `iosApp` and `SEMIWatch` are installed directly onto devices via **Xcode sideloading** using a free personal Apple ID (7-day expiry, rebuilt from Xcode on macOS).
+  - Do **not** add or require App Store Connect distribution, Firebase App Distribution for iOS (Ad Hoc provisioning), Sign in with Apple, App Groups (`group.*`), APNs / Push Notifications, or HTTPS iOS Universal Links (`apple-app-site-association` / `applinks:` Associated Domains).
+  - Supported free-Apple-ID capabilities: `Email/Password` Auth, custom `semi://join/{code}` URL scheme, `UserDefaults.standard`, `AppIntents` Shortcuts, and `WatchConnectivity`.
