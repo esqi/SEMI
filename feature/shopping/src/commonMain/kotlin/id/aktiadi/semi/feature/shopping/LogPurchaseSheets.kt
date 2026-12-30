@@ -1,6 +1,8 @@
 package id.aktiadi.semi.feature.shopping
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -189,6 +191,9 @@ internal fun AddPurchaseItemSheet(
     var splitBatches by rememberSaveable(editingLine) {
         mutableStateOf(editingLine?.splitBatches ?: false)
     }
+    var isTaxExempt by rememberSaveable(editingLine) {
+        mutableStateOf(editingLine?.isTaxExempt ?: false)
+    }
     var expiryText by rememberSaveable(editingLine) {
         mutableStateOf(editingLine?.expiryDate?.toString().orEmpty())
     }
@@ -246,6 +251,7 @@ internal fun AddPurchaseItemSheet(
             priceText = ""
             packCountText = "1"
             splitBatches = false
+            isTaxExempt = false
             expiryText = ""
             barcodeBytes = null
             expiryPhotoBytes = null
@@ -371,6 +377,7 @@ internal fun AddPurchaseItemSheet(
                                 priceText = ""
                                 packCountText = "1"
                                 splitBatches = false
+                                isTaxExempt = false
                                 expiryText = ""
                                 barcodeBytes = null
                                 expiryPhotoBytes = null
@@ -439,6 +446,33 @@ internal fun AddPurchaseItemSheet(
                             label = { Text(chipLabel) },
                         )
                     }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = isTaxExempt,
+                            enabled = !isBusy,
+                            role = Role.Switch,
+                            onValueChange = { isTaxExempt = it },
+                        )
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tax-exempt / tax included", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Exclude this item from purchase-wide tax",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = isTaxExempt,
+                        onCheckedChange = null,
+                        enabled = !isBusy,
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -598,6 +632,7 @@ internal fun AddPurchaseItemSheet(
                                 zone = zone,
                                 barcodePhotoId = if (barcodeBytes == null) keepBarcodePhotoId else null,
                                 expiryPhotoId = if (expiryPhotoBytes == null) keepExpiryPhotoId else null,
+                                isTaxExempt = isTaxExempt,
                             ),
                             barcodeBytes,
                             expiryPhotoBytes,

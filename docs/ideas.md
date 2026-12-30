@@ -41,6 +41,7 @@ Pick whichever way is easiest for you:
 | **Global Recipes & Dish Variants** | Share recipes globally across languages, group variants under one Dish card showing your best-matching version, plus an optional Private (Household only) toggle. | Shipped (`SEMI-21`) |
 | **Quick-Subtract Home Screen Widgets** | One-tap `-` / `Full → Low → Out` Home Screen widget on Android (Jetpack Glance) and iOS App Intents / Shortcuts (free Apple ID compatible, pinned-first + Undo). | Shipped (`SEMI-22`) |
 | **Theme Selector (Auto / Light / Dark)** | Switch the app appearance between **Auto (System)**, **Light**, and **Dark** themes from settings. | Shipped (`SEMI-23`) |
+| **Purchase-Wide Tax on Log Purchase** | Enter pre-tax shelf prices per item, optionally mark tax-exempt/tax-included items, apply `%` (with quick `8%` / `10%` / `11%` presets) or fixed receipt tax across the whole trip, and recalculate exact per-item prices on save. | Shipped (`SEMI-37`) |
 | **Invite Landing Page & App Links** | Static Firebase Hosting page at `semi.aktiadi.id/join/{code}` with verified Android App Links (`assetlinks.json`), Copy Code, and Firebase App Distribution beta download fallback. | Backlog (`SEMI-24`, awaiting domain) |
 
 ### Later Ideas (Phases 2–4)

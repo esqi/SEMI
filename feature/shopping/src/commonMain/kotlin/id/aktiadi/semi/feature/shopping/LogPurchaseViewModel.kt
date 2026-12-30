@@ -100,6 +100,9 @@ import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.PurchaseTaxAllocation
+import id.aktiadi.semi.core.model.PurchaseTaxCalculator
+import id.aktiadi.semi.core.model.PurchaseTaxMode
 import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.ShoppingItemId
@@ -108,6 +111,7 @@ import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
+import id.aktiadi.semi.core.model.TaxAllocationLineInput
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
@@ -176,6 +180,11 @@ data class DraftLinePhotos(
     }
 }
 
+data class TaxCalculationPreview(
+    val allocation: PurchaseTaxAllocation,
+    val inputError: String? = null,
+)
+
 data class LogPurchaseState(
     val activeHouseholdId: HouseholdId? = null,
     val currencyCode: String = CurrencySpec.IDR.code,
@@ -194,21 +203,68 @@ data class LogPurchaseState(
     val isLoadingPurchase: Boolean = false,
     val editLoadFailed: Boolean = false,
     val syncLinkedBatches: Boolean = false,
+    val taxMode: PurchaseTaxMode = PurchaseTaxMode.NONE,
+    val taxInputText: String = "",
     val completedShoppingItemIds: List<ShoppingItemId> = emptyList(),
     val isBusy: Boolean = false,
     val infoMessage: String? = null,
     val errorMessage: String? = null,
 ) {
+    val taxCalculation: TaxCalculationPreview
+        get() = computeTaxCalculation(draftLines, taxMode, taxInputText, currencyCode)
+
+    val subtotalMinor: Long
+        get() = taxCalculation.allocation.subtotalMinor
+
+    val taxMinor: Long
+        get() = taxCalculation.allocation.totalTaxMinor
+
     val totalMinor: Long
-        get() = draftLines.fold(0L) { acc, item ->
-            if (acc > Long.MAX_VALUE - item.totalPriceMinor) Long.MAX_VALUE else acc + item.totalPriceMinor
-        }
+        get() = taxCalculation.allocation.grandTotalMinor
 
     val totalReceiptPhotoCount: Int
         get() = existingReceiptPhotoIds.size + draftPhotos.size
 
     fun photosForLine(index: Int): DraftLinePhotos =
         draftLinePhotos.getOrElse(index) { DraftLinePhotos() }
+}
+
+private fun computeTaxCalculation(
+    draftLines: List<LogPurchaseLineInput>,
+    taxMode: PurchaseTaxMode,
+    taxInputText: String,
+    currencyCode: String,
+): TaxCalculationPreview {
+    val inputs = draftLines.map {
+        TaxAllocationLineInput(
+            basePriceMinor = it.totalPriceMinor,
+            isTaxExempt = it.isTaxExempt,
+        )
+    }
+    return try {
+        val allocation = when (taxMode) {
+            PurchaseTaxMode.NONE -> PurchaseTaxCalculator.allocateNone(inputs)
+            PurchaseTaxMode.PERCENTAGE -> {
+                val rate = PurchaseTaxCalculator.parseTaxRatePercent(taxInputText) ?: 0.0
+                PurchaseTaxCalculator.allocateByPercent(inputs, rate)
+            }
+            PurchaseTaxMode.FIXED_AMOUNT -> {
+                val fixedMinor = CurrencySpec.fromCode(currencyCode).parseMajorToMinor(taxInputText) ?: 0L
+                PurchaseTaxCalculator.allocateByFixedAmount(inputs, fixedMinor)
+            }
+        }
+        val unallocatedError = if (allocation.hasUnallocatedTax && draftLines.isNotEmpty()) {
+            "Mark at least one priced item as taxable to apply fixed tax."
+        } else {
+            null
+        }
+        TaxCalculationPreview(allocation = allocation, inputError = unallocatedError)
+    } catch (e: IllegalArgumentException) {
+        TaxCalculationPreview(
+            allocation = PurchaseTaxCalculator.allocateNone(inputs),
+            inputError = e.message ?: "Invalid tax value.",
+        )
+    }
 }
 
 sealed interface LogPurchaseIntent {
@@ -250,6 +306,9 @@ sealed interface LogPurchaseIntent {
     data class RemoveReceiptPhoto(val localId: Int) : LogPurchaseIntent
     data class RemoveExistingReceiptPhoto(val photoId: PhotoId) : LogPurchaseIntent
     data class SetSyncLinkedBatches(val enabled: Boolean) : LogPurchaseIntent
+    data class SetTaxMode(val mode: PurchaseTaxMode) : LogPurchaseIntent
+    data class TaxInputChanged(val value: String) : LogPurchaseIntent
+    data class SelectQuickTaxPercent(val percent: Int) : LogPurchaseIntent
     data class LoadForEdit(val purchaseId: PurchaseId) : LogPurchaseIntent
     data class PhotoPickerError(val message: String) : LogPurchaseIntent
     data object LoadFromShoppingTrip : LogPurchaseIntent
@@ -379,6 +438,8 @@ class LogPurchaseViewModel(
                         isLoadingPurchase = if (householdSwitched) false else state.isLoadingPurchase,
                         editLoadFailed = if (householdSwitched) false else state.editLoadFailed,
                         syncLinkedBatches = if (householdSwitched) false else state.syncLinkedBatches,
+                        taxMode = if (householdSwitched) PurchaseTaxMode.NONE else state.taxMode,
+                        taxInputText = if (householdSwitched) "" else state.taxInputText,
                         completedShoppingItemIds = if (householdSwitched) emptyList() else state.completedShoppingItemIds,
                         infoMessage = if (householdSwitched) null else state.infoMessage,
                         errorMessage = if (householdSwitched) null else state.errorMessage,
@@ -462,6 +523,26 @@ class LogPurchaseViewModel(
             existingReceiptPhotoIds = state.existingReceiptPhotoIds.filterNot { it == intent.photoId },
         )
         is LogPurchaseIntent.SetSyncLinkedBatches -> state.copy(syncLinkedBatches = intent.enabled)
+        is LogPurchaseIntent.SetTaxMode -> {
+            if (intent.mode == state.taxMode) {
+                state
+            } else {
+                state.copy(
+                    taxMode = intent.mode,
+                    taxInputText = "",
+                    errorMessage = null,
+                )
+            }
+        }
+        is LogPurchaseIntent.TaxInputChanged -> state.copy(
+            taxInputText = intent.value,
+            errorMessage = null,
+        )
+        is LogPurchaseIntent.SelectQuickTaxPercent -> state.copy(
+            taxMode = PurchaseTaxMode.PERCENTAGE,
+            taxInputText = intent.percent.toString(),
+            errorMessage = null,
+        )
         is LogPurchaseIntent.PhotoPickerError -> state.copy(errorMessage = intent.message)
         LogPurchaseIntent.ClearError -> state.copy(errorMessage = null)
         else -> state
@@ -555,6 +636,8 @@ class LogPurchaseViewModel(
                     existingReceiptPhotoIds = purchase.receiptPhotoIds,
                     draftPhotos = emptyList(),
                     syncLinkedBatches = false,
+                    taxMode = PurchaseTaxMode.NONE,
+                    taxInputText = "",
                     errorMessage = null,
                 )
             }
@@ -889,7 +972,20 @@ class LogPurchaseViewModel(
                 return
             }
         }
-        PurchaseValidation.validatePurchaseLines(current.draftLines)?.let {
+        if (current.draftLines.isEmpty()) {
+            updateState { s -> s.copy(errorMessage = "Add at least one item before saving.") }
+            return
+        }
+        val taxCalc = current.taxCalculation
+        taxCalc.inputError?.let {
+            updateState { s -> s.copy(errorMessage = it) }
+            return
+        }
+        val allocation = taxCalc.allocation
+        val taxAdjustedLines = current.draftLines.mapIndexed { index, line ->
+            line.copy(totalPriceMinor = allocation.lines[index].finalPriceMinor)
+        }
+        PurchaseValidation.validatePurchaseLines(taxAdjustedLines)?.let {
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
@@ -934,7 +1030,7 @@ class LogPurchaseViewModel(
                 }
 
                 val enrichedLines = mutableListOf<LogPurchaseLineInput>()
-                for ((index, line) in current.draftLines.withIndex()) {
+                for ((index, line) in taxAdjustedLines.withIndex()) {
                     val linePhotos = current.photosForLine(index)
                     val lineOwnerKey = "$uploadOwnerKey-line-$index"
                     var barcodePhotoId = line.barcodePhotoId
@@ -1024,6 +1120,8 @@ class LogPurchaseViewModel(
                                     "item_count" to current.draftLines.size.toString(),
                                     "receipt_count" to allReceiptPhotoIds.size.toString(),
                                     "has_store" to (storeName.isNotEmpty()).toString(),
+                                    "tax_mode" to current.taxMode.name,
+                                    "has_tax" to (allocation.totalTaxMinor > 0L).toString(),
                                 ),
                             )
                         } else {
@@ -1034,6 +1132,8 @@ class LogPurchaseViewModel(
                                     "receipt_count" to allReceiptPhotoIds.size.toString(),
                                     "sync_batches" to current.syncLinkedBatches.toString(),
                                     "has_store" to (storeName.isNotEmpty()).toString(),
+                                    "tax_mode" to current.taxMode.name,
+                                    "has_tax" to (allocation.totalTaxMinor > 0L).toString(),
                                 ),
                             )
                         }
@@ -1045,6 +1145,8 @@ class LogPurchaseViewModel(
                                 draftPhotos = emptyList(),
                                 existingReceiptPhotoIds = emptyList(),
                                 completedShoppingItemIds = emptyList(),
+                                taxMode = PurchaseTaxMode.NONE,
+                                taxInputText = "",
                                 infoMessage = null,
                                 errorMessage = null,
                             )
