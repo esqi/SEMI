@@ -19,6 +19,7 @@ import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.displayLabel
+import id.aktiadi.semi.core.model.unopenedBackupCount
 
 data class ResolvedShoppingItem(
     val item: ShoppingListItem,
@@ -187,7 +188,9 @@ class ShoppingListPlannerUseCase {
                     }
                 }
                 TrackingMode.LEVEL -> {
-                    if (ing.stapleLevel == StapleLevel.LOW || ing.stapleLevel == StapleLevel.OUT) {
+                    if (ing.unopenedBackupCount == 0 &&
+                        (ing.stapleLevel == StapleLevel.LOW || ing.stapleLevel == StapleLevel.OUT)
+                    ) {
                         defaultPackBaseQty(ing)
                     } else {
                         null

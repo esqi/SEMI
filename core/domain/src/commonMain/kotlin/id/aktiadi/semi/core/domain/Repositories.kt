@@ -192,12 +192,26 @@ data class CookRecipeResult(
     val reconciledIngredientNames: List<String> = emptyList(),
 )
 
+data class StapleLevelChangeResult(
+    val appliedLevel: StapleLevel,
+    val openedNextBackup: Boolean = false,
+    val remainingBatchCount: Int = 0,
+    val remainingTotalBaseQty: Double = 0.0,
+    val consumedBatchId: BatchId? = null,
+)
+
 interface InventoryRepository {
     fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>>
     fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>>
     suspend fun createIngredient(householdId: HouseholdId, input: CreateIngredientInput): AppResult<Ingredient>
     suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput): AppResult<Unit>
-    suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit>
+    suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<StapleLevelChangeResult>
+    suspend fun restoreStapleContainer(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId,
+        previousLevel: StapleLevel,
+    ): AppResult<Unit> = AppResult.Success(Unit)
     suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit>
     suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch>
     suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput): AppResult<Unit>
@@ -230,8 +244,12 @@ object NoOpInventoryRepository : InventoryRepository {
         AppResult.Failure(AppError.Unknown("InventoryRepository not configured"))
     override suspend fun updateIngredient(householdId: HouseholdId, ingredientId: IngredientId, input: UpdateIngredientInput): AppResult<Unit> =
         AppResult.Success(Unit)
-    override suspend fun setStapleLevel(householdId: HouseholdId, ingredientId: IngredientId, level: StapleLevel): AppResult<Unit> =
-        AppResult.Success(Unit)
+    override suspend fun setStapleLevel(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        level: StapleLevel,
+    ): AppResult<StapleLevelChangeResult> =
+        AppResult.Success(StapleLevelChangeResult(appliedLevel = level))
     override suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit> =
         AppResult.Success(Unit)
     override suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch> =

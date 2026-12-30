@@ -239,7 +239,7 @@ class FirestorePurchaseRepository(
                 totalPurchaseMinor = saturatingAdd(totalPurchaseMinor, line.totalPriceMinor)
                 val displayName = line.ingredientName.trim().ifEmpty { meta.name }
 
-                val isSplit = line.splitBatches && line.packCount > 1
+                val isSplit = (line.splitBatches || meta.trackingMode == TrackingMode.LEVEL) && line.packCount > 1
                 modelLines.add(
                     PurchaseLineItem(
                         ingredientId = line.ingredientId,
@@ -275,8 +275,8 @@ class FirestorePurchaseRepository(
                 line.expiryPhotoId?.let { lineMap["expiryPhotoId"] = it.value }
                 serializedLines.add(lineMap)
 
-                // Create combined or separate batches
-                val batchCount = if (line.splitBatches && line.packCount > 1) line.packCount else 1
+                // Create combined or separate batches (LEVEL staples always store one batch per pack as backup containers).
+                val batchCount = if (isSplit) line.packCount else 1
                 val perBatchQty = if (batchCount == 1) totalQty else line.packQty
                 var firstBatchId: BatchId? = null
                 repeat(batchCount) {
@@ -388,6 +388,7 @@ class FirestorePurchaseRepository(
 
                 val updateData = mutableMapOf<String, Any?>(
                     "cachedTotalQty" to newTotalBase,
+                    "activeBatchCount" to countActiveBatches(allBatches),
                     "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
                     "updatedAt" to FieldValue.serverTimestamp,
                     "bestKnownStoreId" to (summary.bestKnownStoreId?.value ?: FieldValue.delete),
@@ -395,7 +396,10 @@ class FirestorePurchaseRepository(
                     "latestUnitPriceMinor" to (summary.latestUnitPriceMinor ?: FieldValue.delete),
                     "lastPurchasedAt" to (summary.lastPurchasedAtEpochMillis?.let(::epochMillisToTimestamp) ?: FieldValue.delete),
                 )
-                if (meta.trackingMode == TrackingMode.LEVEL) {
+                val existingForIng = existingBatchesByIng[ingId].orEmpty()
+                if (meta.trackingMode == TrackingMode.LEVEL &&
+                    (countActiveBatches(existingForIng) == 0 || meta.stapleLevel == null || meta.stapleLevel == StapleLevel.OUT)
+                ) {
                     updateData["stapleLevel"] = StapleLevel.FULL.name
                 }
                 lastPackByIng[ingId]?.let { (pQty, pUnit) ->
@@ -405,6 +409,14 @@ class FirestorePurchaseRepository(
                 ops.add(BatchOp.UpdateDoc(ingredientsRef(householdId).document(ingId.value), updateData))
             }
 
+            if (ops.size > PurchaseValidation.MAX_ATOMIC_BATCH_OPS) {
+                throw PurchaseValidationException(
+                    AppError.Validation(
+                        "Too many containers in a single purchase. Split into two trips and try again.",
+                        field = "lineItems",
+                    ),
+                )
+            }
             // Single atomic WriteBatch guaranteed by PurchaseValidation.MAX_ATOMIC_BATCH_OPS (<= 450).
             commitOpsAtomic(ops)
 
@@ -532,7 +544,7 @@ class FirestorePurchaseRepository(
                 )
                 val zone = line.zone ?: meta?.defaultZone ?: StorageZone.FRIDGE
                 val displayName = line.ingredientName.trim().ifEmpty { meta?.name.orEmpty() }
-                val isSplit = line.splitBatches && line.packCount > 1
+                val isSplit = (line.splitBatches || meta?.trackingMode == TrackingMode.LEVEL) && line.packCount > 1
                 totalPurchaseMinor = saturatingAdd(totalPurchaseMinor, line.totalPriceMinor)
 
                 modelLines.add(
@@ -651,11 +663,20 @@ class FirestorePurchaseRepository(
                 if (syncLinkedBatches) {
                     val remaining = existingBatchesByIng[ingId].orEmpty().filterNot { it.id in removedBatchIds }
                     val nextBatches = remaining + addedBatchesByIng[ingId].orEmpty()
+                    val nextCount = countActiveBatches(nextBatches)
                     updateData["cachedTotalQty"] = computeTotalBaseQty(nextBatches)
+                    updateData["activeBatchCount"] = nextCount
                     updateData["nearestExpiry"] = computeNearestExpiry(nextBatches)?.toString() ?: FieldValue.delete
                     val wasInOldPurchase = oldPurchase.lineItems.any { it.ingredientId == ingId }
-                    if (meta.trackingMode == TrackingMode.LEVEL && ingId in newIngIdSet && !wasInOldPurchase) {
-                        updateData["stapleLevel"] = StapleLevel.FULL.name
+                    if (meta.trackingMode == TrackingMode.LEVEL) {
+                        if (nextCount == 0) {
+                            updateData["stapleLevel"] = StapleLevel.OUT.name
+                        } else if (meta.stapleLevel == null ||
+                            meta.stapleLevel == StapleLevel.OUT ||
+                            (ingId in newIngIdSet && !wasInOldPurchase && countActiveBatches(remaining) == 0)
+                        ) {
+                            updateData["stapleLevel"] = StapleLevel.FULL.name
+                        }
                     }
                     val lastPurchasedAt = summary.lastPurchasedAtEpochMillis
                     val isLatestPurchase = lastPurchasedAt == null ||
@@ -747,7 +768,11 @@ class FirestorePurchaseRepository(
         unitPriceMinor: Long,
         ops: MutableList<BatchOp>,
     ): List<StockBatch> {
-        val batchCount = if (line.splitBatches && line.packCount > 1) line.packCount else 1
+        val batchCount = if ((line.splitBatches || meta.trackingMode == TrackingMode.LEVEL) && line.packCount > 1) {
+            line.packCount
+        } else {
+            1
+        }
         val perBatchQty = if (batchCount == 1) totalQty else line.packQty
         val created = mutableListOf<StockBatch>()
         repeat(batchCount) {
@@ -953,8 +978,14 @@ class FirestorePurchaseRepository(
                 if (removeLinkedBatches) {
                     val remainingBatches = fetchActiveBatches(householdId, ingId)
                         .filterNot { it.id in removedBatchIds }
+                    val remainingCount = countActiveBatches(remainingBatches)
                     ingUpdate["cachedTotalQty"] = computeTotalBaseQty(remainingBatches)
+                    ingUpdate["activeBatchCount"] = remainingCount
                     ingUpdate["nearestExpiry"] = computeNearestExpiry(remainingBatches)?.toString() ?: FieldValue.delete
+                    val mode = ingSnap.getOrNull<String>("trackingMode")
+                    if (mode == TrackingMode.LEVEL.name && remainingCount == 0) {
+                        ingUpdate["stapleLevel"] = StapleLevel.OUT.name
+                    }
                 }
 
                 ops.add(BatchOp.UpdateDoc(ingRef, ingUpdate))
@@ -1132,12 +1163,16 @@ class FirestorePurchaseRepository(
         )
     }
 
+    private fun countActiveBatches(batches: List<StockBatch>): Int =
+        batches.count { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
+
     private data class IngredientMeta(
         val id: IngredientId,
         val name: String,
         val baseUnit: UnitType,
         val defaultZone: StorageZone,
         val trackingMode: TrackingMode,
+        val stapleLevel: StapleLevel? = null,
     )
 
     private fun DocumentSnapshot.toIngredientMetaOrNull(): IngredientMeta? {
@@ -1150,7 +1185,9 @@ class FirestorePurchaseRepository(
         val mode = getOrNull<String>("trackingMode")
             ?.let { raw -> TrackingMode.entries.firstOrNull { it.name == raw } }
             ?: TrackingMode.EXACT
-        return IngredientMeta(IngredientId(id), name, baseUnit, zone, mode)
+        val level = getOrNull<String>("stapleLevel")
+            ?.let { raw -> StapleLevel.entries.firstOrNull { it.name == raw } }
+        return IngredientMeta(IngredientId(id), name, baseUnit, zone, mode, level)
     }
 
     private fun DocumentSnapshot.toActiveBatchOrNull(): StockBatch? {

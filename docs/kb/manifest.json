@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-30",
+  "updatedAt": "2026-12-31",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening (SEMI-6..36)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups (SEMI-6..38)",
     "platforms": [
       "android",
       "wear-os",
@@ -789,6 +789,21 @@
         "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/WidgetModels.kt",
         "androidApp/src/main/kotlin/id/aktiadi/semi/widget/QuickSubtractWidget.kt",
         "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/WidgetStockBridge.kt"
+      ]
+    },
+    {
+      "id": "KB-020",
+      "category": "inventory",
+      "symptom": "Zero-quantity LEVEL staple batches trigger bogus auto-open backup messages, unsplit programmatic LEVEL purchases can exceed 500 WriteBatch ops, or older watch snapshots fail decoding activeBatchCount.",
+      "rootCause": "updateBatch allows qty = 0 while fetchActiveBatches/observeBatches return all non-deleted batches; PurchaseValidation cannot inspect ingredient trackingMode; Swift Codable fails on missing non-optional fields without decodeIfPresent.",
+      "fix": "Filter LEVEL container selection/counts by remainingQty > 1e-9 && isFinite(), guard ops.size <= MAX_ATOMIC_BATCH_OPS in both logPurchase and updatePurchase, clear deleted photoBlobs refs on soft-deleted containers while keeping remainingQty for restoreStapleContainer Undo, and use decodeIfPresent for activeBatchCount/consumedBatchId in WatchModels.swift.",
+      "files": [
+        "firestore.rules",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/DateAndTextHelpers.kt",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/WidgetModels.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt",
+        "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt",
+        "iosApp/SEMIWatch/WatchModels.swift"
       ]
     }
   ]

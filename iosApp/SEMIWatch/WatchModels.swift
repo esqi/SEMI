@@ -28,12 +28,54 @@ struct WatchStockItem: Codable, Identifiable, Equatable {
     let isExpiringSoon: Bool
     var formattedQty: String
     var stepLabel: String
+    var activeBatchCount: Int = 0
 
     var isOut: Bool {
         if trackingMode == "LEVEL" {
             return stapleLevel == "OUT"
         }
         return cachedTotalQty <= 1e-9
+    }
+
+    init(
+        ingredientId: String,
+        name: String,
+        trackingMode: String,
+        cachedTotalQty: Double,
+        baseUnit: String,
+        stapleLevel: String?,
+        isPinned: Bool,
+        isExpiringSoon: Bool,
+        formattedQty: String,
+        stepLabel: String,
+        activeBatchCount: Int = 0
+    ) {
+        self.ingredientId = ingredientId
+        self.name = name
+        self.trackingMode = trackingMode
+        self.cachedTotalQty = cachedTotalQty
+        self.baseUnit = baseUnit
+        self.stapleLevel = stapleLevel
+        self.isPinned = isPinned
+        self.isExpiringSoon = isExpiringSoon
+        self.formattedQty = formattedQty
+        self.stepLabel = stepLabel
+        self.activeBatchCount = activeBatchCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ingredientId = try c.decode(String.self, forKey: .ingredientId)
+        name = try c.decode(String.self, forKey: .name)
+        trackingMode = try c.decode(String.self, forKey: .trackingMode)
+        cachedTotalQty = try c.decode(Double.self, forKey: .cachedTotalQty)
+        baseUnit = try c.decode(String.self, forKey: .baseUnit)
+        stapleLevel = try c.decodeIfPresent(String.self, forKey: .stapleLevel)
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        isExpiringSoon = try c.decodeIfPresent(Bool.self, forKey: .isExpiringSoon) ?? false
+        formattedQty = try c.decode(String.self, forKey: .formattedQty)
+        stepLabel = try c.decode(String.self, forKey: .stepLabel)
+        activeBatchCount = try c.decodeIfPresent(Int.self, forKey: .activeBatchCount) ?? 0
     }
 }
 
@@ -46,6 +88,9 @@ struct WatchLastAction: Codable, Equatable {
     var subtractedQty: Double = 0.0
     var previousStapleLevel: String? = nil
     let summaryLabel: String
+    var previousActiveBatchCount: Int? = nil
+    var previousCachedTotalQty: Double? = nil
+    var consumedBatchId: String? = nil
 
     init(
         householdId: String,
@@ -55,7 +100,10 @@ struct WatchLastAction: Codable, Equatable {
         unit: String,
         subtractedQty: Double = 0.0,
         previousStapleLevel: String? = nil,
-        summaryLabel: String
+        summaryLabel: String,
+        previousActiveBatchCount: Int? = nil,
+        previousCachedTotalQty: Double? = nil,
+        consumedBatchId: String? = nil
     ) {
         self.householdId = householdId
         self.ingredientId = ingredientId
@@ -65,6 +113,9 @@ struct WatchLastAction: Codable, Equatable {
         self.subtractedQty = subtractedQty
         self.previousStapleLevel = previousStapleLevel
         self.summaryLabel = summaryLabel
+        self.previousActiveBatchCount = previousActiveBatchCount
+        self.previousCachedTotalQty = previousCachedTotalQty
+        self.consumedBatchId = consumedBatchId
     }
 
     init(from decoder: Decoder) throws {
@@ -77,6 +128,9 @@ struct WatchLastAction: Codable, Equatable {
         subtractedQty = try c.decodeIfPresent(Double.self, forKey: .subtractedQty) ?? 0.0
         previousStapleLevel = try c.decodeIfPresent(String.self, forKey: .previousStapleLevel)
         summaryLabel = try c.decode(String.self, forKey: .summaryLabel)
+        previousActiveBatchCount = try c.decodeIfPresent(Int.self, forKey: .previousActiveBatchCount)
+        previousCachedTotalQty = try c.decodeIfPresent(Double.self, forKey: .previousCachedTotalQty)
+        consumedBatchId = try c.decodeIfPresent(String.self, forKey: .consumedBatchId)
     }
 }
 
@@ -164,16 +218,44 @@ enum WatchOptimistic {
         }
     }
 
-    static func formatStepLabel(trackingMode: String, unit: String, stapleLevel: String?) -> String {
+    static func formatStepLabel(
+        trackingMode: String,
+        unit: String,
+        stapleLevel: String?,
+        activeBatchCount: Int = 0
+    ) -> String {
         if trackingMode == "LEVEL" {
             switch nextStapleStepDown(from: stapleLevel) {
             case "LOW": return "→ Low"
-            case "OUT": return "→ Out"
+            case "OUT": return activeBatchCount > 1 ? "Open next" : "→ Out"
             case "FULL": return "→ Full"
             default: return "Out"
             }
         }
         return "−\(compactNumber(quickAdjustStep(for: unit))) \(unitLabel(unit))"
+    }
+
+    static func formatLevelStockSummary(
+        stapleLevel: String?,
+        cachedTotalQty: Double,
+        unit: String,
+        activeBatchCount: Int
+    ) -> String {
+        if stapleLevel == "OUT" { return "Out" }
+        let level = levelLabel(stapleLevel)
+        let backups = activeBatchCount > 1 ? activeBatchCount - 1 : 0
+        let qtyText = (cachedTotalQty.isFinite && cachedTotalQty > 1e-9)
+            ? formatPretty(qty: cachedTotalQty, unit: unit)
+            : nil
+        let backupLabel = backups == 1 ? "backup" : "backups"
+        if backups > 0, let qtyText {
+            return "\(level) • +\(backups) \(backupLabel) (\(qtyText))"
+        } else if backups > 0 {
+            return "\(level) • +\(backups) \(backupLabel)"
+        } else if let qtyText {
+            return "\(level) • \(qtyText)"
+        }
+        return level
     }
 
     static func formatPretty(qty: Double, unit: String) -> String {
@@ -246,6 +328,54 @@ enum WatchOptimistic {
         var item = updated.stockItems[idx]
         if item.trackingMode == "LEVEL" {
             guard let nextLevel = nextStapleStepDown(from: item.stapleLevel) else { return nil }
+            let prevLevel = item.stapleLevel ?? "FULL"
+            let prevCount = item.activeBatchCount
+            let prevQty = item.cachedTotalQty
+            let summary: String
+            if nextLevel == "OUT", prevCount > 1 {
+                let nextCount = prevCount - 1
+                let estQty = max(0.0, prevQty * Double(nextCount) / Double(prevCount))
+                item.stapleLevel = "FULL"
+                item.activeBatchCount = nextCount
+                item.cachedTotalQty = estQty
+                item.formattedQty = formatLevelStockSummary(
+                    stapleLevel: "FULL",
+                    cachedTotalQty: estQty,
+                    unit: item.baseUnit,
+                    activeBatchCount: nextCount
+                )
+                item.stepLabel = formatStepLabel(
+                    trackingMode: "LEVEL",
+                    unit: item.baseUnit,
+                    stapleLevel: "FULL",
+                    activeBatchCount: nextCount
+                )
+                summary = nextCount == 1
+                    ? "\(item.name) → Opened last backup"
+                    : "\(item.name) → Opened backup (\(nextCount - 1) left)"
+            } else if nextLevel == "OUT" {
+                item.stapleLevel = "OUT"
+                item.activeBatchCount = 0
+                item.cachedTotalQty = 0.0
+                item.formattedQty = "Out"
+                item.stepLabel = "Out"
+                summary = "\(item.name) → Out"
+            } else {
+                item.stapleLevel = nextLevel
+                item.formattedQty = formatLevelStockSummary(
+                    stapleLevel: nextLevel,
+                    cachedTotalQty: prevQty,
+                    unit: item.baseUnit,
+                    activeBatchCount: prevCount
+                )
+                item.stepLabel = formatStepLabel(
+                    trackingMode: "LEVEL",
+                    unit: item.baseUnit,
+                    stapleLevel: nextLevel,
+                    activeBatchCount: prevCount
+                )
+                summary = "\(item.name) → \(levelLabel(nextLevel))"
+            }
             let action = WatchLastAction(
                 householdId: snapshot.householdId,
                 ingredientId: item.ingredientId,
@@ -253,12 +383,11 @@ enum WatchOptimistic {
                 trackingMode: "LEVEL",
                 unit: item.baseUnit,
                 subtractedQty: 0.0,
-                previousStapleLevel: item.stapleLevel ?? "FULL",
-                summaryLabel: "\(item.name) → \(levelLabel(nextLevel))"
+                previousStapleLevel: prevLevel,
+                summaryLabel: summary,
+                previousActiveBatchCount: prevCount,
+                previousCachedTotalQty: prevQty
             )
-            item.stapleLevel = nextLevel
-            item.formattedQty = levelLabel(nextLevel)
-            item.stepLabel = formatStepLabel(trackingMode: "LEVEL", unit: item.baseUnit, stapleLevel: nextLevel)
             updated.stockItems[idx] = item
             updated.lastStockAction = action
             return updated
@@ -297,9 +426,23 @@ enum WatchOptimistic {
             var item = updated.stockItems[idx]
             if action.trackingMode == "LEVEL" {
                 let prev = action.previousStapleLevel ?? "FULL"
+                let prevCount = action.previousActiveBatchCount ?? item.activeBatchCount
+                let prevQty = action.previousCachedTotalQty ?? item.cachedTotalQty
                 item.stapleLevel = prev
-                item.formattedQty = levelLabel(prev)
-                item.stepLabel = formatStepLabel(trackingMode: "LEVEL", unit: item.baseUnit, stapleLevel: prev)
+                item.activeBatchCount = prevCount
+                item.cachedTotalQty = prevQty
+                item.formattedQty = formatLevelStockSummary(
+                    stapleLevel: prev,
+                    cachedTotalQty: prevQty,
+                    unit: item.baseUnit,
+                    activeBatchCount: prevCount
+                )
+                item.stepLabel = formatStepLabel(
+                    trackingMode: "LEVEL",
+                    unit: item.baseUnit,
+                    stapleLevel: prev,
+                    activeBatchCount: prevCount
+                )
             } else {
                 let restored = max(0.0, item.cachedTotalQty + action.subtractedQty)
                 item.cachedTotalQty = restored

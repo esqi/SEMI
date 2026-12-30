@@ -247,6 +247,30 @@ class ShoppingListPlannerUseCaseTest {
         assertEquals(1, upserts.size)
         assertEquals("Pepper", upserts.single().label)
 
+        // LEVEL item at LOW with unopened backup containers must NOT be added as low-stock.
+        val lowWithBackup = outStaple.copy(
+            id = IngredientId("oil-backup"),
+            name = "Oil",
+            stapleLevel = StapleLevel.LOW,
+            activeBatchCount = 2,
+        )
+        val backupUpserts = planner.buildLowStockUpserts(
+            ingredients = listOf(lowWithBackup),
+            existingItems = emptyList(),
+            storesById = storesById,
+            priceMode = PriceMode.LOWEST,
+        )
+        assertEquals(0, backupUpserts.size)
+
+        // If a stale doc is explicitly marked OUT, unopenedBackupCount is 0 so shopping list still flags it.
+        val staleOutUpserts = planner.buildLowStockUpserts(
+            ingredients = listOf(lowWithBackup.copy(id = IngredientId("oil-out-backup"), stapleLevel = StapleLevel.OUT)),
+            existingItems = emptyList(),
+            storesById = storesById,
+            priceMode = PriceMode.LOWEST,
+        )
+        assertEquals(1, staleOutUpserts.size)
+
         // UnitFamily mismatch: existing item is GRAM, estimate is MILLILITER (while ing.baseUnit is GRAM)
         // -> must not merge deficit or reuse incompatible price
         val mismatchExisting = ShoppingListItem(

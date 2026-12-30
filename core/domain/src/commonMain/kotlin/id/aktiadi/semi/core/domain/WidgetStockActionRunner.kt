@@ -1,5 +1,6 @@
 package id.aktiadi.semi.core.domain
 
+import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
@@ -90,11 +91,57 @@ class WidgetStockActionRunner(
 
         when (res) {
             is AppResult.Success -> {
+                val finalSnapshot = if (action.trackingMode == TrackingMode.LEVEL && res.data is StapleLevelChangeResult) {
+                    val change = res.data
+                    val updatedItems = optimistic.items.map { item ->
+                        if (item.ingredientId == action.ingredientId) {
+                            item.copy(
+                                stapleLevel = change.appliedLevel,
+                                activeBatchCount = change.remainingBatchCount,
+                                cachedTotalQty = change.remainingTotalBaseQty,
+                                formattedQty = WidgetStockSelector.formatStockQty(
+                                    TrackingMode.LEVEL,
+                                    change.remainingTotalBaseQty,
+                                    item.baseUnit,
+                                    change.appliedLevel,
+                                    change.remainingBatchCount,
+                                ),
+                                stepLabel = WidgetStockSelector.formatStepLabel(
+                                    TrackingMode.LEVEL,
+                                    item.baseUnit,
+                                    change.appliedLevel,
+                                    change.remainingBatchCount,
+                                ),
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    val updatedSummary = if (change.openedNextBackup) {
+                        if (change.remainingBatchCount <= 1) {
+                            "${action.ingredientName} → Opened last backup"
+                        } else {
+                            "${action.ingredientName} → Opened backup (${change.remainingBatchCount - 1} left)"
+                        }
+                    } else {
+                        action.summaryLabel
+                    }
+                    val updatedAction = action.copy(
+                        summaryLabel = updatedSummary,
+                        consumedBatchId = change.consumedBatchId?.value,
+                    )
+                    optimistic.copy(items = updatedItems, lastAction = updatedAction).also {
+                        snapshotStore.saveSnapshot(it)
+                    }
+                } else {
+                    optimistic
+                }
+                val finalSummary = finalSnapshot.lastAction?.summaryLabel ?: action.summaryLabel
                 analyticsTracker.logEvent(
                     "widget_quick_subtract",
                     mapOf("platform" to platform, "mode" to action.trackingMode.name),
                 )
-                WidgetActionOutcome(true, "Updated ${action.summaryLabel}", optimistic)
+                WidgetActionOutcome(true, "Updated $finalSummary", finalSnapshot)
             }
             is AppResult.Failure -> {
                 snapshotStore.saveSnapshot(snapshot)
@@ -132,7 +179,12 @@ class WidgetStockActionRunner(
             )
             TrackingMode.LEVEL -> {
                 val prev = action.previousStapleLevel ?: StapleLevel.FULL
-                inventoryRepository.setStapleLevel(hid, iid, prev)
+                val consumedId = action.consumedBatchId?.takeIf { it.isNotBlank() }?.let(::BatchId)
+                if (consumedId != null) {
+                    inventoryRepository.restoreStapleContainer(hid, iid, consumedId, prev)
+                } else {
+                    inventoryRepository.setStapleLevel(hid, iid, prev)
+                }
             }
         }
 

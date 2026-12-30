@@ -170,4 +170,87 @@ class WatchModelsTest {
         assertNull(WatchSyncSelector.applyOptimisticSubtract(signedOut, "egg"))
         assertNull(WatchSyncSelector.applyOptimisticToggleShopping(signedOut, "s1", true))
     }
+
+    @Test
+    fun levelStapleSummaryBackupsLowCheckAndAutoOpenWorkAcrossModels() {
+        val oilWithBackup = Ingredient(
+            id = IngredientId("oil"),
+            name = "Oil",
+            defaultZone = StorageZone.PANTRY,
+            trackingMode = TrackingMode.LEVEL,
+            baseUnit = UnitType.MILLILITER,
+            cachedTotalQty = 2000.0,
+            activeBatchCount = 2,
+            stapleLevel = StapleLevel.LOW,
+        )
+        assertEquals(1, oilWithBackup.unopenedBackupCount)
+        assertEquals(false, oilWithBackup.isLowOrOut())
+        assertEquals(
+            "Low • +1 backup (2 L)",
+            formatLevelStockSummary(StapleLevel.LOW, 2000.0, UnitType.MILLILITER, 2),
+        )
+        assertEquals(
+            "Full • +2 backups",
+            formatLevelStockSummary(StapleLevel.FULL, 0.0, UnitType.MILLILITER, 3),
+        )
+        assertEquals(
+            "Low • 500 mL",
+            formatLevelStockSummary(StapleLevel.LOW, 500.0, UnitType.MILLILITER, 1),
+        )
+        assertEquals(
+            "Unknown",
+            formatLevelStockSummary(null, 0.0, UnitType.MILLILITER, 0),
+        )
+        assertEquals(
+            "Out",
+            formatLevelStockSummary(StapleLevel.OUT, 500.0, UnitType.MILLILITER, 2),
+        )
+
+        val oilNoBackup = oilWithBackup.copy(activeBatchCount = 1)
+        assertEquals(0, oilNoBackup.unopenedBackupCount)
+        assertTrue(oilNoBackup.isLowOrOut())
+
+        val selected = WidgetStockSelector.selectItems(listOf(oilWithBackup), emptySet(), today)
+        val item = selected.single()
+        assertEquals("Low • +1 backup (2 L)", item.formattedQty)
+        assertEquals("Open next", item.stepLabel)
+        assertEquals(2, item.activeBatchCount)
+
+        val widgetSnap = WidgetStockSnapshot("h1", "Home", true, listOf(item))
+        val (opened, openAction) = assertNotNull(WidgetStockSelector.applyOptimisticSubtract(widgetSnap, "oil"))
+        assertEquals(StapleLevel.FULL, opened.items.single().stapleLevel)
+        assertEquals(1, opened.items.single().activeBatchCount)
+        assertEquals("Oil → Opened last backup", openAction.summaryLabel)
+
+        val (undone, _) = assertNotNull(WidgetStockSelector.applyOptimisticUndo(opened))
+        assertEquals(StapleLevel.LOW, undone.items.single().stapleLevel)
+        assertEquals(2, undone.items.single().activeBatchCount)
+        assertEquals(2000.0, undone.items.single().cachedTotalQty)
+
+        // Last container reaching Out clears count and qty.
+        val lastItem = item.copy(activeBatchCount = 1, cachedTotalQty = 500.0)
+        val (outSnap, outAction) = assertNotNull(
+            WidgetStockSelector.applyOptimisticSubtract(WidgetStockSnapshot("h1", "Home", true, listOf(lastItem)), "oil"),
+        )
+        assertEquals(StapleLevel.OUT, outSnap.items.single().stapleLevel)
+        assertEquals(0, outSnap.items.single().activeBatchCount)
+        assertEquals(0.0, outSnap.items.single().cachedTotalQty)
+        assertEquals("Out", outSnap.items.single().formattedQty)
+        assertEquals("Oil → Out", outAction.summaryLabel)
+
+        // FULL -> LOW preserves activeBatchCount and cachedTotalQty; 3->2 decrements backups cleanly.
+        val threeFull = item.copy(stapleLevel = StapleLevel.FULL, activeBatchCount = 3, cachedTotalQty = 0.0)
+        val (lowThree, _) = assertNotNull(
+            WidgetStockSelector.applyOptimisticSubtract(WidgetStockSnapshot("h1", "Home", true, listOf(threeFull)), "oil"),
+        )
+        assertEquals(StapleLevel.LOW, lowThree.items.single().stapleLevel)
+        assertEquals(3, lowThree.items.single().activeBatchCount)
+        assertEquals("Low • +2 backups", lowThree.items.single().formattedQty)
+
+        val (openedTwo, openedTwoAction) = assertNotNull(WidgetStockSelector.applyOptimisticSubtract(lowThree, "oil"))
+        assertEquals(StapleLevel.FULL, openedTwo.items.single().stapleLevel)
+        assertEquals(2, openedTwo.items.single().activeBatchCount)
+        assertEquals("Full • +1 backup", openedTwo.items.single().formattedQty)
+        assertEquals("Oil → Opened backup (1 left)", openedTwoAction.summaryLabel)
+    }
 }

@@ -525,6 +525,104 @@ test("ingredients allow optional canonicalIngredientId and form, rejecting inval
   );
 });
 
+test("ingredients allow optional non-negative int activeBatchCount and reject invalid values or viewer writes", async () => {
+  const ownerDb = testEnv.authenticatedContext("ownerA").firestore();
+  const memberDb = testEnv.authenticatedContext("memberA").firestore();
+  const viewerDb = testEnv.authenticatedContext("viewerA").firestore();
+
+  // Valid creates: 0, 3, null, omitted
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/abc_zero"), {
+      name: "Oats",
+      activeBatchCount: 0,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(ownerDb, "households/hA/ingredients/abc_three"), {
+      name: "Rice",
+      activeBatchCount: 3,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/abc_null"), {
+      name: "Flour",
+      activeBatchCount: null,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(memberDb, "households/hA/ingredients/abc_omitted"), {
+      name: "Sugar",
+    }),
+  );
+
+  // Valid updates
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: 0,
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(ownerDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: 3,
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: null,
+    }),
+  );
+
+  // Invalid creates: -1, 1.5, "2"
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/abc_neg"), {
+      name: "Bad Neg",
+      activeBatchCount: -1,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/abc_float"), {
+      name: "Bad Float",
+      activeBatchCount: 1.5,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(memberDb, "households/hA/ingredients/abc_str"), {
+      name: "Bad String",
+      activeBatchCount: "2",
+    }),
+  );
+
+  // Invalid updates: -1, 1.5, "2"
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: -1,
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: 1.5,
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(memberDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: "2",
+    }),
+  );
+
+  // Viewer cannot create or update activeBatchCount
+  await assertFails(
+    setDoc(doc(viewerDb, "households/hA/ingredients/abc_viewer"), {
+      name: "Viewer Item",
+      activeBatchCount: 1,
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(viewerDb, "households/hA/ingredients/milk"), {
+      activeBatchCount: 2,
+    }),
+  );
+});
+
 test("shoppingListItems allow optional canonicalIngredientId and reject invalid values", async () => {
   const memberDb = testEnv.authenticatedContext("memberA").firestore();
   const baseItem = {

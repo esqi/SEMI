@@ -77,8 +77,44 @@ fun truncateUtf8(text: String, maxBytes: Int): String {
     return sb.toString()
 }
 
+val Ingredient.unopenedBackupCount: Int
+    get() = if (trackingMode == TrackingMode.LEVEL && stapleLevel != StapleLevel.OUT && activeBatchCount > 1) {
+        activeBatchCount - 1
+    } else {
+        0
+    }
+
+fun formatLevelStockSummary(
+    stapleLevel: StapleLevel?,
+    cachedTotalQty: Double,
+    baseUnit: UnitType,
+    activeBatchCount: Int,
+): String {
+    if (stapleLevel == StapleLevel.OUT) return "Out"
+    val level = when (stapleLevel) {
+        StapleLevel.FULL -> "Full"
+        StapleLevel.LOW -> "Low"
+        StapleLevel.OUT -> "Out"
+        null -> "Unknown"
+    }
+    val backups = if (activeBatchCount > 1) activeBatchCount - 1 else 0
+    val qtyText = if (cachedTotalQty.isFinite() && cachedTotalQty > 1e-9) {
+        QuantityFormatter.formatPretty(cachedTotalQty, baseUnit)
+    } else {
+        null
+    }
+    val backupLabel = if (backups == 1) "backup" else "backups"
+    return when {
+        backups > 0 && qtyText != null -> "$level • +$backups $backupLabel ($qtyText)"
+        backups > 0 -> "$level • +$backups $backupLabel"
+        qtyText != null -> "$level • $qtyText"
+        else -> level
+    }
+}
+
 fun Ingredient.isLowOrOut(): Boolean = when (trackingMode) {
-    TrackingMode.LEVEL -> stapleLevel == null || stapleLevel == StapleLevel.LOW || stapleLevel == StapleLevel.OUT
+    TrackingMode.LEVEL -> unopenedBackupCount == 0 &&
+        (stapleLevel == null || stapleLevel == StapleLevel.LOW || stapleLevel == StapleLevel.OUT)
     TrackingMode.EXACT -> {
         val threshold = lowStockThreshold
         if (threshold != null) cachedTotalQty <= threshold else cachedTotalQty <= 1e-9

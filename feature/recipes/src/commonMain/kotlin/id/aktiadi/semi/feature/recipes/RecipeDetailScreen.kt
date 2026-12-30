@@ -105,6 +105,7 @@ import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
+import id.aktiadi.semi.core.model.formatLevelStockSummary
 import id.aktiadi.semi.core.model.todayLocalDate
 import id.aktiadi.semi.core.model.truncateUtf8
 import id.aktiadi.semi.core.ui.components.EmptyStateView
@@ -383,7 +384,8 @@ fun RecipeDetailScreen(
                     val isMissing = !req.isOptional && (match?.missingDeficits?.containsKey(matchKey) == true || isIncompatible)
                     val availText = when {
                         linked == null -> "Not in fridge"
-                        linked.trackingMode == TrackingMode.LEVEL -> "Staple: ${linked.stapleLevel?.name?.lowercase() ?: "unknown"}"
+                        linked.trackingMode == TrackingMode.LEVEL ->
+                            "Staple: ${formatLevelStockSummary(linked.stapleLevel, linked.cachedTotalQty, linked.baseUnit, linked.activeBatchCount)}"
                         else -> "Have ${QuantityFormatter.formatPretty(linked.cachedTotalQty, linked.baseUnit)}"
                     }
                     Card(

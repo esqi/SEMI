@@ -23,6 +23,7 @@ import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitFamily
 import id.aktiadi.semi.core.model.UnitPriceCalculator
 import id.aktiadi.semi.core.model.UnitType
+import id.aktiadi.semi.core.model.unopenedBackupCount
 import kotlinx.datetime.LocalDate
 import org.koin.dsl.module
 
@@ -125,7 +126,7 @@ class CalculateRecipeMatchUseCase {
             if (anyLevel) {
                 val anyAvailable = resolved.any {
                     it.trackingMode == TrackingMode.LEVEL &&
-                        (it.stapleLevel == StapleLevel.FULL || it.stapleLevel == StapleLevel.LOW)
+                        (it.unopenedBackupCount > 0 || it.stapleLevel == StapleLevel.FULL || it.stapleLevel == StapleLevel.LOW)
                 }
                 if (!anyAvailable) {
                     levelMissing.add(key)

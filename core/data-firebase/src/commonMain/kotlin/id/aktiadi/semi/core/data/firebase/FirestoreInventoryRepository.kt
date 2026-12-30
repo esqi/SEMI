@@ -17,6 +17,7 @@ import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.RecipeValidation
+import id.aktiadi.semi.core.domain.StapleLevelChangeResult
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.CanonicalIngredientId
@@ -132,6 +133,7 @@ class FirestoreInventoryRepository(
             val initialBaseQty = initial?.let { UnitConverter.toBase(Quantity(it.qty, it.unit)) } ?: 0.0
             val initialStaple = if (input.trackingMode == TrackingMode.LEVEL) (input.stapleLevel ?: StapleLevel.FULL) else null
 
+            val initialActiveCount = if (initial != null && initialBaseQty > 1e-9) 1 else 0
             val ingData = mutableMapOf<String, Any>(
                 "name" to cleanName,
                 "category" to input.category.name,
@@ -141,6 +143,7 @@ class FirestoreInventoryRepository(
                 "unitFamily" to baseUnit.family.name,
                 "defaultZone" to input.defaultZone.name,
                 "cachedTotalQty" to initialBaseQty,
+                "activeBatchCount" to initialActiveCount,
                 "needsReconciliation" to false,
                 "createdAt" to FieldValue.serverTimestamp,
                 "updatedAt" to FieldValue.serverTimestamp,
@@ -191,6 +194,7 @@ class FirestoreInventoryRepository(
                 canonicalIngredientId = input.canonicalIngredientId,
                 form = input.form,
                 cachedTotalQty = initialBaseQty,
+                activeBatchCount = initialActiveCount,
                 stapleLevel = initialStaple,
                 lowStockThreshold = input.lowStockThreshold,
                 nearestExpiry = initial?.expiryDate,
@@ -264,17 +268,185 @@ class FirestoreInventoryRepository(
         householdId: HouseholdId,
         ingredientId: IngredientId,
         level: StapleLevel,
-    ): AppResult<Unit> {
-        if (auth.currentUser == null) {
-            return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
-        }
-        return runFirebaseCall {
-            ingredientsRef(householdId).document(ingredientId.value).update(
+    ): AppResult<StapleLevelChangeResult> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val realBatches = activeBatches.filter { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
+            if (level != StapleLevel.OUT) {
+                val count = realBatches.size
+                val totalBase = computeTotalBaseQty(realBatches)
+                ingRef.update(
+                    mapOf<String, Any?>(
+                        "stapleLevel" to level.name,
+                        "activeBatchCount" to count,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+                return@runInventoryCall StapleLevelChangeResult(
+                    appliedLevel = level,
+                    openedNextBackup = false,
+                    remainingBatchCount = count,
+                    remainingTotalBaseQty = totalBase,
+                )
+            }
+
+            if (realBatches.isEmpty()) {
+                ingRef.update(
+                    mapOf<String, Any?>(
+                        "stapleLevel" to StapleLevel.OUT.name,
+                        "cachedTotalQty" to 0.0,
+                        "activeBatchCount" to 0,
+                        "nearestExpiry" to FieldValue.delete,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+                return@runInventoryCall StapleLevelChangeResult(
+                    appliedLevel = StapleLevel.OUT,
+                    openedNextBackup = false,
+                    remainingBatchCount = 0,
+                    remainingTotalBaseQty = 0.0,
+                )
+            }
+
+            val target = realBatches.first()
+            val remainingReal = realBatches.drop(1)
+            val remainingAll = activeBatches.filterNot { it.id == target.id }
+            val openedNext = remainingReal.isNotEmpty()
+            val nextLevel = if (openedNext) StapleLevel.FULL else StapleLevel.OUT
+            val newTotalBase = computeTotalBaseQty(remainingAll)
+            val newNearestExpiry = computeNearestExpiry(remainingAll)
+            val nextCount = remainingReal.size
+            val removedBase = UnitConverter.toBase(Quantity(target.remainingQty, target.unit))
+
+            val wb = firestore.batch()
+            val batchUpdate = mutableMapOf<String, Any?>(
+                "deletedAt" to FieldValue.serverTimestamp,
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            // Keep remainingQty intact for exact Undo; delete unreferenced photoBlobs and clear dangling refs.
+            val targetBarcode = target.barcodePhotoId
+            if (targetBarcode != null && remainingAll.none { it.barcodePhotoId == targetBarcode || it.expiryPhotoId == targetBarcode }) {
+                wb.delete(photoBlobsRef(householdId).document(targetBarcode.value))
+                batchUpdate["barcodePhotoId"] = FieldValue.delete
+            }
+            val targetExpiry = target.expiryPhotoId
+            if (targetExpiry != null && targetExpiry != targetBarcode &&
+                remainingAll.none { it.barcodePhotoId == targetExpiry || it.expiryPhotoId == targetExpiry }
+            ) {
+                wb.delete(photoBlobsRef(householdId).document(targetExpiry.value))
+                batchUpdate["expiryPhotoId"] = FieldValue.delete
+            } else if (targetExpiry != null && targetExpiry == targetBarcode && batchUpdate.containsKey("barcodePhotoId")) {
+                batchUpdate["expiryPhotoId"] = FieldValue.delete
+            }
+            wb.update(batchesRef(householdId).document(target.id.value), batchUpdate)
+
+            if (removedBase > 1e-9) {
+                wb.set(
+                    eventsRef(householdId).document,
+                    buildStockEventData(
+                        ingredientId = ingredientId,
+                        batchId = target.id,
+                        type = StockEventType.ADJUST,
+                        deltaQty = -removedBase,
+                        unit = target.unit.baseUnit,
+                        unitCostMinor = target.unitCostMinor,
+                        note = if (openedNext) "Finished open container (opened backup)" else "Finished open container",
+                        createdBy = uid,
+                    ),
+                )
+            }
+            wb.update(
+                ingRef,
                 mapOf<String, Any?>(
-                    "stapleLevel" to level.name,
+                    "stapleLevel" to nextLevel.name,
+                    "cachedTotalQty" to newTotalBase,
+                    "activeBatchCount" to nextCount,
+                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
                     "updatedAt" to FieldValue.serverTimestamp,
                 ),
             )
+            wb.commit()
+
+            StapleLevelChangeResult(
+                appliedLevel = nextLevel,
+                openedNextBackup = openedNext,
+                remainingBatchCount = nextCount,
+                remainingTotalBaseQty = newTotalBase,
+                consumedBatchId = target.id,
+            )
+        }
+    }
+
+    override suspend fun restoreStapleContainer(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId,
+        previousLevel: StapleLevel,
+    ): AppResult<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            val batchRef = batchesRef(householdId).document(batchId.value)
+            val batchSnap = batchRef.get()
+            val deletedAt = if (batchSnap.exists) batchSnap.getOrNull<Timestamp>("deletedAt") else null
+            val batchIngId = if (batchSnap.exists) batchSnap.getOrNull<String>("ingredientId") else null
+            val restoredBatch = if (deletedAt != null && batchIngId == ingredientId.value) {
+                batchSnap.toBatchIgnoringDeletedOrNull()
+            } else {
+                null
+            }
+            if (restoredBatch == null || restoredBatch.remainingQty <= 1e-9) {
+                ingRef.update(
+                    mapOf<String, Any?>(
+                        "stapleLevel" to previousLevel.name,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                )
+                return@runInventoryCall
+            }
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val allBatches = if (activeBatches.any { it.id == batchId }) activeBatches else activeBatches + restoredBatch
+            val restoredBase = UnitConverter.toBase(Quantity(restoredBatch.remainingQty, restoredBatch.unit))
+            val wb = firestore.batch()
+            wb.update(
+                batchRef,
+                mapOf<String, Any?>(
+                    "deletedAt" to FieldValue.delete,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            wb.set(
+                eventsRef(householdId).document,
+                buildStockEventData(
+                    ingredientId = ingredientId,
+                    batchId = batchId,
+                    type = StockEventType.ADJUST,
+                    deltaQty = restoredBase,
+                    unit = ing.baseUnit,
+                    unitCostMinor = restoredBatch.unitCostMinor,
+                    note = "Undo finished container",
+                    createdBy = uid,
+                ),
+            )
+            wb.update(
+                ingRef,
+                mapOf<String, Any?>(
+                    "stapleLevel" to previousLevel.name,
+                    "cachedTotalQty" to computeTotalBaseQty(allBatches),
+                    "activeBatchCount" to countActiveBatches(allBatches),
+                    "nearestExpiry" to (computeNearestExpiry(allBatches)?.toString() ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+            wb.commit()
         }
     }
 
@@ -367,14 +539,18 @@ class FirestoreInventoryRepository(
                     createdBy = uid,
                 ),
             )
-            wb.update(
-                ingRef,
-                mapOf<String, Any?>(
-                    "cachedTotalQty" to newTotalBase,
-                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
-                    "updatedAt" to FieldValue.serverTimestamp,
-                ),
+            val addIngUpdate = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to newTotalBase,
+                "activeBatchCount" to countActiveBatches(allBatches),
+                "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
+                "updatedAt" to FieldValue.serverTimestamp,
             )
+            if (ing.trackingMode == TrackingMode.LEVEL &&
+                (countActiveBatches(existingBatches) == 0 || ing.stapleLevel == null || ing.stapleLevel == StapleLevel.OUT)
+            ) {
+                addIngUpdate["stapleLevel"] = StapleLevel.FULL.name
+            }
+            wb.update(ingRef, addIngUpdate)
             wb.commit()
             newBatch
         }
@@ -449,14 +625,21 @@ class FirestoreInventoryRepository(
                     ),
                 )
             }
-            wb.update(
-                ingRef,
-                mapOf<String, Any?>(
-                    "cachedTotalQty" to newTotalBase,
-                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
-                    "updatedAt" to FieldValue.serverTimestamp,
-                ),
+            val nextActiveCount = countActiveBatches(nextBatches)
+            val updateIngPayload = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to newTotalBase,
+                "activeBatchCount" to nextActiveCount,
+                "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
+                "updatedAt" to FieldValue.serverTimestamp,
             )
+            if (ing.trackingMode == TrackingMode.LEVEL) {
+                if (nextActiveCount == 0) {
+                    updateIngPayload["stapleLevel"] = StapleLevel.OUT.name
+                } else if (ing.stapleLevel == StapleLevel.OUT) {
+                    updateIngPayload["stapleLevel"] = StapleLevel.FULL.name
+                }
+            }
+            wb.update(ingRef, updateIngPayload)
             // Delete replaced or removed photo blobs atomically only if no sibling batch still references them.
             val stalePhotoIds = buildSet {
                 oldBatch.barcodePhotoId?.takeIf { it != input.barcodePhotoId }?.let(::add)
@@ -631,6 +814,7 @@ class FirestoreInventoryRepository(
                 ingRef,
                 mapOf<String, Any?>(
                     "cachedTotalQty" to newTotalBase,
+                    "activeBatchCount" to countActiveBatches(updatedBatches),
                     "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
                     "needsReconciliation" to needsReconciliation,
                     "updatedAt" to FieldValue.serverTimestamp,
@@ -734,6 +918,7 @@ class FirestoreInventoryRepository(
                 ingRef,
                 mapOf<String, Any?>(
                     "cachedTotalQty" to computeTotalBaseQty(nextBatches),
+                    "activeBatchCount" to countActiveBatches(nextBatches),
                     "nearestExpiry" to (computeNearestExpiry(nextBatches)?.toString() ?: FieldValue.delete),
                     "needsReconciliation" to false,
                     "updatedAt" to FieldValue.serverTimestamp,
@@ -784,14 +969,22 @@ class FirestoreInventoryRepository(
                     ),
                 )
             }
-            wb.update(
-                ingRef,
-                mapOf<String, Any?>(
-                    "cachedTotalQty" to computeTotalBaseQty(remainingBatches),
-                    "nearestExpiry" to (computeNearestExpiry(remainingBatches)?.toString() ?: FieldValue.delete),
-                    "updatedAt" to FieldValue.serverTimestamp,
-                ),
+            val remainingActiveCount = countActiveBatches(remainingBatches)
+            val delIngUpdate = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to computeTotalBaseQty(remainingBatches),
+                "activeBatchCount" to remainingActiveCount,
+                "nearestExpiry" to (computeNearestExpiry(remainingBatches)?.toString() ?: FieldValue.delete),
+                "updatedAt" to FieldValue.serverTimestamp,
             )
+            if (ing.trackingMode == TrackingMode.LEVEL) {
+                val firstRealId = activeBatches.firstOrNull { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }?.id
+                if (remainingActiveCount == 0) {
+                    delIngUpdate["stapleLevel"] = StapleLevel.OUT.name
+                } else if (firstRealId == batchId) {
+                    delIngUpdate["stapleLevel"] = StapleLevel.FULL.name
+                }
+            }
+            wb.update(ingRef, delIngUpdate)
             val targetPhotoIds = setOfNotNull(target.barcodePhotoId, target.expiryPhotoId)
             for (photoId in targetPhotoIds) {
                 val stillReferenced = remainingBatches.any { it.barcodePhotoId == photoId || it.expiryPhotoId == photoId }
@@ -930,6 +1123,7 @@ class FirestoreInventoryRepository(
                 updates.add(
                     ingredientsRef(householdId).document(ingId.value) to mapOf<String, Any?>(
                         "cachedTotalQty" to computeTotalBaseQty(updatedBatches),
+                        "activeBatchCount" to countActiveBatches(updatedBatches),
                         "nearestExpiry" to (computeNearestExpiry(updatedBatches)?.toString() ?: FieldValue.delete),
                         "needsReconciliation" to (ing.needsReconciliation || plan.needsReconciliation || ingId in mismatchedIngIds),
                         "updatedAt" to FieldValue.serverTimestamp,
@@ -1062,6 +1256,9 @@ class FirestoreInventoryRepository(
         return data
     }
 
+    private fun countActiveBatches(batches: List<StockBatch>): Int =
+        batches.count { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
+
     private fun computeTotalBaseQty(batches: List<StockBatch>): Double =
         batches
             .filter { it.remainingQty > 0.0 && it.remainingQty.isFinite() }
@@ -1130,6 +1327,7 @@ class FirestoreInventoryRepository(
         val stapleLevel = getOrNull<String>("stapleLevel")
             ?.let { raw -> StapleLevel.entries.firstOrNull { it.name == raw } }
         val cachedTotal = getOrNull<Double>("cachedTotalQty")?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val activeBatchCount = getOrNull<Long>("activeBatchCount")?.toInt()?.coerceAtLeast(0) ?: 0
         val lowThreshold = getOrNull<Double>("lowStockThreshold")?.takeIf { it.isFinite() && it >= 0.0 }
         val nearestExpiry = parseOptionalDate(this, "nearestExpiry")
         val packQty = getOrNull<Double>("usualPackQty")?.takeIf { it.isFinite() && it > 0.0 }
@@ -1157,6 +1355,7 @@ class FirestoreInventoryRepository(
             canonicalIngredientId = canonicalId,
             form = form,
             cachedTotalQty = cachedTotal,
+            activeBatchCount = activeBatchCount,
             stapleLevel = stapleLevel,
             lowStockThreshold = lowThreshold,
             nearestExpiry = nearestExpiry,
@@ -1174,6 +1373,11 @@ class FirestoreInventoryRepository(
     private fun DocumentSnapshot.toActiveBatchOrNull(): StockBatch? {
         if (!exists) return null
         if (getOrNull<Timestamp>("deletedAt") != null) return null
+        return toBatchIgnoringDeletedOrNull()
+    }
+
+    private fun DocumentSnapshot.toBatchIgnoringDeletedOrNull(): StockBatch? {
+        if (!exists) return null
         val ingIdRaw = getOrNull<String>("ingredientId")?.takeIf { it.isNotBlank() } ?: return null
         val zone = getOrNull<String>("zone")
             ?.let { raw -> StorageZone.entries.firstOrNull { it.name == raw } }

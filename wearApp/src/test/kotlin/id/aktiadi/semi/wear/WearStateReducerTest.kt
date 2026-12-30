@@ -1,6 +1,7 @@
 package id.aktiadi.semi.wear
 
 import id.aktiadi.semi.core.model.ShoppingPriority
+import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.WatchActionAck
@@ -90,5 +91,44 @@ class WearStateReducerTest {
         val viewer = WearUiState(snapshot = sampleSnapshot(canEdit = false))
         val (_, viewerRollback) = WearStateReducer.applyOptimisticToggleShopping(viewer, "s1", true)
         assertEquals(null, viewerRollback)
+    }
+
+    @Test
+    fun levelItemWithBackupsAutoOpensOptimisticallyAndUndoes() {
+        val snap = WatchSyncSnapshot(
+            signedIn = true,
+            householdId = "h1",
+            householdName = "Kitchen",
+            canEdit = true,
+            updatedAtEpochMillis = 100L,
+            stockItems = listOf(
+                WidgetStockItem(
+                    ingredientId = "oil",
+                    name = "Oil",
+                    trackingMode = TrackingMode.LEVEL,
+                    cachedTotalQty = 2000.0,
+                    baseUnit = UnitType.MILLILITER,
+                    stapleLevel = StapleLevel.LOW,
+                    isPinned = false,
+                    isExpiringSoon = false,
+                    formattedQty = "Low • +1 backup (2 L)",
+                    stepLabel = "Open next",
+                    activeBatchCount = 2,
+                ),
+            ),
+        )
+        val (afterSub, rollback) = WearStateReducer.applyOptimisticSubtract(WearUiState(snapshot = snap), "oil")
+        assertNotNull(rollback)
+        val item = afterSub.snapshot!!.stockItems.single()
+        assertEquals(StapleLevel.FULL, item.stapleLevel)
+        assertEquals(1, item.activeBatchCount)
+        assertEquals("Full • 1 L", item.formattedQty)
+
+        val (afterUndo, undoRollback) = WearStateReducer.applyOptimisticUndo(afterSub)
+        assertNotNull(undoRollback)
+        val reverted = afterUndo.snapshot!!.stockItems.single()
+        assertEquals(StapleLevel.LOW, reverted.stapleLevel)
+        assertEquals(2, reverted.activeBatchCount)
+        assertEquals("Low • +1 backup (2 L)", reverted.formattedQty)
     }
 }
