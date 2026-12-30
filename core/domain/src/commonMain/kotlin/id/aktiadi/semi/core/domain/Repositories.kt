@@ -272,6 +272,7 @@ data class LogPurchaseLineInput(
     val zone: StorageZone? = null,
     val barcodePhotoId: PhotoId? = null,
     val expiryPhotoId: PhotoId? = null,
+    val isTaxExempt: Boolean = false,
 )
 
 data class LogPurchaseInput(

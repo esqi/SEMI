@@ -33,6 +33,7 @@ import id.aktiadi.semi.core.model.PriceMode
 import id.aktiadi.semi.core.model.Purchase
 import id.aktiadi.semi.core.model.PurchaseId
 import id.aktiadi.semi.core.model.PurchaseLineItem
+import id.aktiadi.semi.core.model.PurchaseTaxMode
 import id.aktiadi.semi.core.model.ShoppingItemId
 import id.aktiadi.semi.core.model.ShoppingListConfig
 import id.aktiadi.semi.core.model.ShoppingListItem
@@ -1121,5 +1122,275 @@ class ShoppingAndPurchaseViewModelsTest {
         assertEquals(1, vm.state.value.draftLines.size)
         assertEquals(IngredientId("ing-bw"), vm.state.value.draftLines.first().ingredientId)
         assertEquals("Bawang putih", vm.state.value.draftLines.first().ingredientName)
+    }
+
+    @Test
+    fun logPurchasePercentageTaxQuickChipPreviewsRecalculatesOnSaveAndResets() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo()
+        val analytics = FakeAnalytics()
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = FakeHouseholdRepo(),
+            inventoryRepository = FakeInventoryRepo(),
+            purchaseRepository = purchases,
+            photoStorage = FakePhotoStorage(),
+            analyticsTracker = analytics,
+        ) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i1"), "Milk", 198L, 1.0, UnitType.LITER)))
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i2"), "Eggs", 258L, 10.0, UnitType.PIECE)))
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i3"), "Bread", 158L, 1.0, UnitType.PIECE)))
+
+        vm.onIntent(LogPurchaseIntent.SelectQuickTaxPercent(8))
+        val previewState = vm.state.value
+        assertEquals(PurchaseTaxMode.PERCENTAGE, previewState.taxMode)
+        assertEquals("8", previewState.taxInputText)
+        assertEquals(614L, previewState.subtotalMinor)
+        assertEquals(49L, previewState.taxMinor)
+        assertEquals(663L, previewState.totalMinor)
+        assertEquals(null, previewState.taxCalculation.inputError)
+
+        // Re-selecting same mode preserves input text.
+        vm.onIntent(LogPurchaseIntent.SetTaxMode(PurchaseTaxMode.PERCENTAGE))
+        assertEquals("8", vm.state.value.taxInputText)
+
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        val saved = assertNotNull(purchases.lastLogged)
+        assertEquals(listOf(214L, 278L, 171L), saved.lineItems.map { it.totalPriceMinor })
+        assertEquals(663L, saved.lineItems.sumOf { it.totalPriceMinor })
+        assertEquals(PurchaseTaxMode.NONE, vm.state.value.taxMode)
+        assertEquals("", vm.state.value.taxInputText)
+        val loggedEvent = analytics.events.lastOrNull { it.first == "purchase_logged" }
+        assertNotNull(loggedEvent)
+        assertEquals("PERCENTAGE", loggedEvent.second["tax_mode"])
+        assertEquals("true", loggedEvent.second["has_tax"])
+    }
+
+    @Test
+    fun logPurchaseFixedTaxSkipsExemptItemsAndAllocatesExactly() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo()
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = FakeHouseholdRepo(),
+            inventoryRepository = FakeInventoryRepo(),
+            purchaseRepository = purchases,
+            photoStorage = FakePhotoStorage(),
+        ) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i1"), "Soap", 100L, 1.0, UnitType.PIECE)))
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i2"), "Shampoo", 100L, 1.0, UnitType.PIECE)))
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i3"), "Voucher", 500L, 1.0, UnitType.PIECE, isTaxExempt = true)))
+
+        vm.onIntent(LogPurchaseIntent.SetTaxMode(PurchaseTaxMode.FIXED_AMOUNT))
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("50"))
+
+        assertEquals(700L, vm.state.value.subtotalMinor)
+        assertEquals(50L, vm.state.value.taxMinor)
+        assertEquals(750L, vm.state.value.totalMinor)
+
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        val saved = assertNotNull(purchases.lastLogged)
+        assertEquals(listOf(125L, 125L, 500L), saved.lineItems.map { it.totalPriceMinor })
+        assertEquals(750L, saved.lineItems.sumOf { it.totalPriceMinor })
+    }
+
+    @Test
+    fun logPurchaseBlocksInvalidTaxAndAllExemptFixedTax() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo()
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = FakeHouseholdRepo(),
+            inventoryRepository = FakeInventoryRepo(),
+            purchaseRepository = purchases,
+            photoStorage = FakePhotoStorage(),
+        ) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i1"), "Item", 500L, 1.0, UnitType.PIECE, isTaxExempt = true)))
+
+        // Out-of-range percentage
+        vm.onIntent(LogPurchaseIntent.SetTaxMode(PurchaseTaxMode.PERCENTAGE))
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("150"))
+        assertNotNull(vm.state.value.taxCalculation.inputError)
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.errorMessage)
+        assertEquals(null, purchases.lastLogged)
+
+        // Non-numeric percentage
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("abc"))
+        assertNotNull(vm.state.value.taxCalculation.inputError)
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.errorMessage)
+        assertEquals(null, purchases.lastLogged)
+
+        // Fixed tax when all items are tax-exempt
+        vm.onIntent(LogPurchaseIntent.SetTaxMode(PurchaseTaxMode.FIXED_AMOUNT))
+        assertEquals("", vm.state.value.taxInputText)
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("50"))
+        assertEquals("Mark at least one priced item as taxable to apply fixed tax.", vm.state.value.taxCalculation.inputError)
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        assertEquals("Mark at least one priced item as taxable to apply fixed tax.", vm.state.value.errorMessage)
+        assertEquals(null, purchases.lastLogged)
+    }
+
+    @Test
+    fun logPurchaseLoadForEditResetsTaxToAvoidDoubleTaxAndCanApplyTaxOnUpdate() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val purchases = FakePurchaseRepo()
+        val analytics = FakeAnalytics()
+        purchases.purchasesFlow.value = listOf(
+            Purchase(
+                id = PurchaseId("p-edit"),
+                storeName = "Market",
+                purchasedAtEpochMillis = 1_766_620_800_000L,
+                totalMinor = 1000L,
+                currencyCode = "JPY",
+                lineItems = listOf(
+                    PurchaseLineItem(
+                        ingredientId = IngredientId("i1"),
+                        totalPriceMinor = 1000L,
+                        quantity = 1.0,
+                        unit = UnitType.PIECE,
+                        packCount = 1,
+                        unitCostMinor = 1000L,
+                        ingredientName = "Rice",
+                        packQty = 1.0,
+                    ),
+                ),
+            ),
+        )
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = FakeHouseholdRepo(),
+            inventoryRepository = FakeInventoryRepo(),
+            purchaseRepository = purchases,
+            photoStorage = FakePhotoStorage(),
+            analyticsTracker = analytics,
+        ) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(LogPurchaseIntent.SelectQuickTaxPercent(10))
+        vm.onIntent(LogPurchaseIntent.LoadForEdit(PurchaseId("p-edit")))
+        advanceUntilIdle()
+
+        assertEquals(PurchaseTaxMode.NONE, vm.state.value.taxMode)
+        assertEquals("", vm.state.value.taxInputText)
+        assertEquals(1000L, vm.state.value.totalMinor)
+
+        // Apply tax intentionally during edit.
+        vm.onIntent(LogPurchaseIntent.SelectQuickTaxPercent(10))
+        assertEquals(100L, vm.state.value.taxMinor)
+        assertEquals(1100L, vm.state.value.totalMinor)
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+
+        val updated = assertNotNull(purchases.lastUpdated)
+        assertEquals(PurchaseId("p-edit"), updated.first)
+        assertEquals(listOf(1100L), updated.second.lineItems.map { it.totalPriceMinor })
+        assertEquals(PurchaseTaxMode.NONE, vm.state.value.taxMode)
+        val updatedEvent = analytics.events.lastOrNull { it.first == "purchase_updated" }
+        assertNotNull(updatedEvent)
+        assertEquals("PERCENTAGE", updatedEvent.second["tax_mode"])
+        assertEquals("true", updatedEvent.second["has_tax"])
+    }
+
+    @Test
+    fun logPurchaseHouseholdSwitchResetsTaxState() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo()
+        households.homes.value = listOf(
+            Household(HouseholdId("h1"), "Home 1", "JPY", memberIds = listOf("u1")),
+            Household(HouseholdId("h2"), "Home 2", "USD", memberIds = listOf("u1")),
+        )
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = households,
+            inventoryRepository = FakeInventoryRepo(),
+            purchaseRepository = FakePurchaseRepo(),
+            photoStorage = FakePhotoStorage(),
+        ) { today }
+        advanceUntilIdle()
+
+        vm.onIntent(LogPurchaseIntent.SelectQuickTaxPercent(10))
+        assertEquals(PurchaseTaxMode.PERCENTAGE, vm.state.value.taxMode)
+        assertEquals("10", vm.state.value.taxInputText)
+
+        session.setActiveHousehold(HouseholdId("h2"))
+        advanceUntilIdle()
+
+        assertEquals(PurchaseTaxMode.NONE, vm.state.value.taxMode)
+        assertEquals("", vm.state.value.taxInputText)
+    }
+
+    @Test
+    fun logPurchaseFixedTaxDecimalCurrencyInvalidInputEmptyLinesAndRetrySafety() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val households = FakeHouseholdRepo()
+        households.homes.value = listOf(Household(HouseholdId("h1"), "US Home", "USD", memberIds = listOf("u1")))
+        val purchases = FakePurchaseRepo()
+        val analytics = FakeAnalytics()
+        val vm = LogPurchaseViewModel(
+            sessionManager = session,
+            householdRepository = households,
+            inventoryRepository = FakeInventoryRepo(),
+            purchaseRepository = purchases,
+            photoStorage = FakePhotoStorage(),
+            analyticsTracker = analytics,
+        ) { today }
+        advanceUntilIdle()
+
+        // Empty lines + fixed tax suppresses preview error, savePurchase reports empty items error first.
+        vm.onIntent(LogPurchaseIntent.SetTaxMode(PurchaseTaxMode.FIXED_AMOUNT))
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("1.25"))
+        assertEquals(null, vm.state.value.taxCalculation.inputError)
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        assertEquals("Add at least one item before saving.", vm.state.value.errorMessage)
+
+        // Add USD items and verify decimal tax parsing + invalid input handling + retry safety.
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i1"), "Coffee", 10_00L, 1.0, UnitType.PIECE)))
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i2"), "Tea", 10_00L, 1.0, UnitType.PIECE)))
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("-5"))
+        assertNotNull(vm.state.value.taxCalculation.inputError)
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("1.25"))
+        assertEquals(125L, vm.state.value.taxMinor)
+        assertEquals(21_25L, vm.state.value.totalMinor)
+
+        // Failed save must not mutate draftLines to post-tax (no double-tax on retry).
+        purchases.failLog = AppError.OfflineRequired("Offline")
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        assertEquals(listOf(10_00L, 10_00L), vm.state.value.draftLines.map { it.totalPriceMinor })
+        assertEquals(21_25L, vm.state.value.totalMinor)
+
+        purchases.failLog = null
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        val saved = assertNotNull(purchases.lastLogged)
+        assertEquals(listOf(10_63L, 10_62L), saved.lineItems.map { it.totalPriceMinor })
+        assertEquals(21_25L, saved.lineItems.sumOf { it.totalPriceMinor })
+
+        // Verify 0% tax logs has_tax = false
+        vm.onIntent(LogPurchaseIntent.AddLineItem(LogPurchaseLineInput(IngredientId("i1"), "Water", 2_00L, 1.0, UnitType.PIECE)))
+        vm.onIntent(LogPurchaseIntent.SetTaxMode(PurchaseTaxMode.PERCENTAGE))
+        vm.onIntent(LogPurchaseIntent.TaxInputChanged("0"))
+        vm.onIntent(LogPurchaseIntent.SavePurchase)
+        advanceUntilIdle()
+        val zeroEvent = analytics.events.lastOrNull { it.first == "purchase_logged" }
+        assertNotNull(zeroEvent)
+        assertEquals("PERCENTAGE", zeroEvent.second["tax_mode"])
+        assertEquals("false", zeroEvent.second["has_tax"])
     }
 }

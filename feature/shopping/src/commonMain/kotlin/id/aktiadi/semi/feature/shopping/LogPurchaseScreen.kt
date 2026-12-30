@@ -94,6 +94,8 @@ import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.PurchaseTaxCalculator
+import id.aktiadi.semi.core.model.PurchaseTaxMode
 import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.ShoppingItemId
@@ -147,6 +149,10 @@ fun LogPurchaseScreen(
     viewModel: LogPurchaseViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val taxCalc = remember(state.draftLines, state.taxMode, state.taxInputText, state.currencyCode) {
+        state.taxCalculation
+    }
+    val allocation = taxCalc.allocation
     val isEditMode = editPurchaseId != null || state.editingPurchaseId != null
     var showStoreSheet by rememberSaveable { mutableStateOf(false) }
     var showNewStoreDialog by rememberSaveable { mutableStateOf(false) }
@@ -220,13 +226,26 @@ fun LogPurchaseScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (allocation.totalTaxMinor > 0L) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Subtotal ${Money(allocation.subtotalMinor, state.currencyCode).format()} + Tax ${Money(allocation.totalTaxMinor, state.currencyCode).format()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Total (${state.draftLines.size} items)", style = MaterialTheme.typography.titleMedium)
-                    MoneyText(Money(state.totalMinor, state.currencyCode))
+                    MoneyText(Money(allocation.grandTotalMinor, state.currencyCode))
                 }
                 Button(
                     onClick = { viewModel.onIntent(LogPurchaseIntent.SavePurchase) },
@@ -430,10 +449,12 @@ fun LogPurchaseScreen(
                 }
             } else {
                 itemsIndexed(state.draftLines) { index, line ->
+                    val taxLine = allocation.lines.getOrNull(index)
+                    val effectivePriceMinor = taxLine?.finalPriceMinor ?: line.totalPriceMinor
                     val totalQty = line.packQty * line.packCount
                     val totalBase = UnitConverter.toBase(Quantity(totalQty, line.unit))
                     val unitPrice = UnitPriceCalculator.computeUnitPriceMinor(
-                        totalPriceMinor = line.totalPriceMinor,
+                        totalPriceMinor = effectivePriceMinor,
                         totalBaseQty = totalBase,
                         family = line.unit.family,
                     )
@@ -471,12 +492,20 @@ fun LogPurchaseScreen(
                                         append(qtyText)
                                         line.expiryDate?.let { append(" • Exp $it") }
                                         line.zone?.let { append(" • ${it.name.lowercase().replaceFirstChar { c -> c.uppercase() }}") }
+                                        if (state.taxMode != PurchaseTaxMode.NONE && line.isTaxExempt) append(" • Tax-exempt")
                                         if (linePhotos.barcodeBytes != null || line.barcodePhotoId != null) append(" • Barcode photo")
                                         if (linePhotos.expiryBytes != null || line.expiryPhotoId != null) append(" • Expiry photo")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (state.taxMode != PurchaseTaxMode.NONE && !line.isTaxExempt && taxLine != null && taxLine.taxMinor > 0L) {
+                                    Text(
+                                        text = "Pre-tax ${Money(line.totalPriceMinor, state.currencyCode).format()} + ${Money(taxLine.taxMinor, state.currencyCode).format()} tax",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Text(
                                     text = "${Money(unitPrice, state.currencyCode).format()} / $refLabel",
                                     style = MaterialTheme.typography.labelSmall,
@@ -487,7 +516,7 @@ fun LogPurchaseScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                MoneyText(Money(line.totalPriceMinor, state.currencyCode))
+                                MoneyText(Money(effectivePriceMinor, state.currencyCode))
                                 IconButton(
                                     onClick = {
                                         editingLineIndex = index
@@ -521,6 +550,17 @@ fun LogPurchaseScreen(
                         }
                     }
                 }
+            }
+
+            // Purchase-wide tax card
+            item {
+                PurchaseTaxCard(
+                    state = state,
+                    taxCalc = taxCalc,
+                    onSelectMode = { viewModel.onIntent(LogPurchaseIntent.SetTaxMode(it)) },
+                    onSelectQuickPercent = { viewModel.onIntent(LogPurchaseIntent.SelectQuickTaxPercent(it)) },
+                    onTaxInputChanged = { viewModel.onIntent(LogPurchaseIntent.TaxInputChanged(it)) },
+                )
             }
 
             // Receipt photos card
@@ -767,5 +807,115 @@ fun LogPurchaseScreen(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PurchaseTaxCard(
+    state: LogPurchaseState,
+    taxCalc: TaxCalculationPreview,
+    onSelectMode: (PurchaseTaxMode) -> Unit,
+    onSelectQuickPercent: (Int) -> Unit,
+    onTaxInputChanged: (String) -> Unit,
+) {
+    val spec = CurrencySpec.fromCode(state.currencyCode)
+    val enabled = state.canEdit && !state.isBusy
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Purchase-Wide Tax", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Apply tax across all taxable items. Item prices recalculate on save.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.taxMode == PurchaseTaxMode.NONE,
+                    onClick = { onSelectMode(PurchaseTaxMode.NONE) },
+                    enabled = enabled,
+                    label = { Text("None") },
+                )
+                FilterChip(
+                    selected = state.taxMode == PurchaseTaxMode.PERCENTAGE,
+                    onClick = { onSelectMode(PurchaseTaxMode.PERCENTAGE) },
+                    enabled = enabled,
+                    label = { Text("% Rate") },
+                )
+                FilterChip(
+                    selected = state.taxMode == PurchaseTaxMode.FIXED_AMOUNT,
+                    onClick = { onSelectMode(PurchaseTaxMode.FIXED_AMOUNT) },
+                    enabled = enabled,
+                    label = { Text("Fixed Amount") },
+                )
+            }
+            when (state.taxMode) {
+                PurchaseTaxMode.NONE -> Unit
+                PurchaseTaxMode.PERCENTAGE -> {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PurchaseTaxCalculator.QUICK_PERCENT_RATES.forEach { pct ->
+                            FilterChip(
+                                selected = state.taxInputText.trim().removeSuffix("%").trim() == pct.toString(),
+                                onClick = { onSelectQuickPercent(pct) },
+                                enabled = enabled,
+                                label = { Text("$pct%") },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = state.taxInputText,
+                        onValueChange = onTaxInputChanged,
+                        label = { Text("Tax rate (%)") },
+                        suffix = { Text("%") },
+                        singleLine = true,
+                        enabled = enabled,
+                        isError = taxCalc.inputError != null,
+                        supportingText = {
+                            val helper = taxCalc.inputError
+                                ?: if (taxCalc.allocation.totalTaxMinor > 0L) {
+                                    "Tax: ${Money(taxCalc.allocation.totalTaxMinor, state.currencyCode).format()}"
+                                } else {
+                                    "Enter custom rate or pick a quick preset"
+                                }
+                            Text(helper)
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                PurchaseTaxMode.FIXED_AMOUNT -> {
+                    OutlinedTextField(
+                        value = state.taxInputText,
+                        onValueChange = onTaxInputChanged,
+                        label = { Text("Tax amount (${spec.symbol})") },
+                        singleLine = true,
+                        enabled = enabled,
+                        isError = taxCalc.inputError != null,
+                        supportingText = {
+                            val helper = taxCalc.inputError
+                                ?: if (taxCalc.allocation.totalTaxMinor > 0L) {
+                                    "Tax: ${Money(taxCalc.allocation.totalTaxMinor, state.currencyCode).format()} (distributed proportionally)"
+                                } else {
+                                    "Distributed proportionally across taxable items"
+                                }
+                            Text(helper)
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (spec.minorDigits == 0) KeyboardType.Number else KeyboardType.Decimal,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }
