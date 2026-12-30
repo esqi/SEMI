@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-29",
+  "updatedAt": "2026-12-30",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening (SEMI-6..35)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening (SEMI-6..36)",
     "platforms": [
       "android",
       "wear-os",
@@ -65,7 +65,25 @@
         "private *.atlassian.net URLs"
       ]
     },
-    "firestoreRulesAuthoring": "Always delegate firestore.rules edits to firestore-rules-author and dry-run validate before deploying."
+    "firestoreRulesAuthoring": "Always delegate firestore.rules edits to firestore-rules-author and dry-run validate before deploying.",
+    "iosDistribution": {
+      "mode": "direct-xcode-sideload-only",
+      "paidAppleDeveloperTeamId": false,
+      "forbiddenCapabilities": [
+        "App Store Connect",
+        "Sign in with Apple",
+        "App Groups",
+        "APNs Push Notifications",
+        "iOS Universal Links (AASA / applinks)"
+      ],
+      "supportedCapabilities": [
+        "Email/Password Auth",
+        "semi://join/{code} custom URL scheme",
+        "UserDefaults.standard",
+        "AppIntents Shortcuts",
+        "WatchConnectivity"
+      ]
+    }
   },
   "toolchain": {
     "jdk": "25",
