@@ -110,6 +110,7 @@ import id.aktiadi.semi.core.ui.components.ExpiryBadge
 import id.aktiadi.semi.core.ui.components.MoneyText
 import id.aktiadi.semi.core.ui.components.PhotoAttachmentRow
 import id.aktiadi.semi.core.ui.components.PhotoViewerDialog
+import id.aktiadi.semi.core.ui.components.SemiIcons
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberPhotoPickerLauncher
 import kotlinx.coroutines.CancellationException
@@ -135,6 +136,8 @@ import kotlin.time.Instant
 fun IngredientDetailScreen(
     ingredientId: IngredientId,
     onBack: () -> Unit,
+    initialMergeTargetId: IngredientId? = null,
+    onMergedInto: (IngredientId) -> Unit = { onBack() },
     modifier: Modifier = Modifier,
     viewModel: IngredientDetailViewModel = koinViewModel(),
     photoStorage: PhotoStorage = koinInject(),
@@ -144,6 +147,9 @@ fun IngredientDetailScreen(
 
     var showEditIngredient by remember { mutableStateOf(false) }
     var showDeleteIngredient by remember { mutableStateOf(false) }
+    var showMergeSheet by rememberSaveable { mutableStateOf(false) }
+    var mergeSheetInitialPartnerId by rememberSaveable(ingredientId.value) { mutableStateOf<String?>(null) }
+    var consumedInitialMerge by rememberSaveable(ingredientId.value, initialMergeTargetId?.value) { mutableStateOf(false) }
     var showBatchSheet by rememberSaveable { mutableStateOf(false) }
     var editingBatchId by rememberSaveable { mutableStateOf<String?>(null) }
     val editingBatch = editingBatchId?.let { id -> state.batches.firstOrNull { it.id.value == id } }
@@ -156,10 +162,25 @@ fun IngredientDetailScreen(
         viewModel.onIntent(IngredientDetailIntent.Load(ingredientId))
     }
 
+    LaunchedEffect(initialMergeTargetId, state.canEdit, ingredient?.id, state.mergeableIngredients.size) {
+        if (!consumedInitialMerge && initialMergeTargetId != null && state.canEdit && ingredient != null &&
+            state.mergeableIngredients.any { it.id == initialMergeTargetId }
+        ) {
+            consumedInitialMerge = true
+            mergeSheetInitialPartnerId = initialMergeTargetId.value
+            showMergeSheet = true
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 IngredientDetailEffect.NavigateBack -> onBack()
+                is IngredientDetailEffect.MergedIntoTarget -> {
+                    showMergeSheet = false
+                    onMergedInto(effect.targetId)
+                }
+                IngredientDetailEffect.MergeCompletedInPlace -> showMergeSheet = false
                 IngredientDetailEffect.IngredientUpdated -> showEditIngredient = false
                 IngredientDetailEffect.BatchSaved -> {
                     showBatchSheet = false
@@ -199,6 +220,19 @@ fun IngredientDetailScreen(
                         }
                     }
                     if (state.canEdit && ingredient != null) {
+                        if (state.mergeableIngredients.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                                    viewModel.onIntent(IngredientDetailIntent.ClearMergePreview)
+                                    mergeSheetInitialPartnerId = null
+                                    showMergeSheet = true
+                                },
+                                enabled = !state.isBusy,
+                            ) {
+                                Icon(SemiIcons.Merge, contentDescription = "Merge ingredient")
+                            }
+                        }
                         IconButton(onClick = { showEditIngredient = true }, enabled = !state.isBusy) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit ingredient")
                         }
@@ -510,6 +544,35 @@ fun IngredientDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteIngredient = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showMergeSheet && ingredient != null) {
+        MergeIngredientSheet(
+            currentIngredient = ingredient,
+            candidates = state.mergeableIngredients,
+            initialPartnerId = mergeSheetInitialPartnerId?.let(::IngredientId),
+            preview = state.mergePreview,
+            isLoadingPreview = state.isLoadingMergePreview,
+            isBusy = state.isBusy,
+            errorMessage = state.errorMessage,
+            onRequestPreview = { targetId, sourceId ->
+                viewModel.onIntent(IngredientDetailIntent.LoadMergePreview(targetId, sourceId))
+            },
+            onClearPreview = {
+                viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                viewModel.onIntent(IngredientDetailIntent.ClearMergePreview)
+            },
+            onConfirmMerge = { targetId, sourceId ->
+                viewModel.onIntent(IngredientDetailIntent.MergeIngredients(targetId, sourceId))
+            },
+            onDismiss = {
+                if (!state.isBusy) {
+                    viewModel.onIntent(IngredientDetailIntent.ClearMergePreview)
+                    mergeSheetInitialPartnerId = null
+                    showMergeSheet = false
+                }
             },
         )
     }

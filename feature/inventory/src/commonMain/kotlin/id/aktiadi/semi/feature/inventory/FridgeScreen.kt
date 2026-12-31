@@ -130,6 +130,7 @@ import org.koin.dsl.module
 @Composable
 fun FridgeScreen(
     onOpenIngredient: (IngredientId) -> Unit = {},
+    onOpenMerge: (IngredientId, IngredientId) -> Unit = { id, _ -> onOpenIngredient(id) },
     modifier: Modifier = Modifier,
     viewModel: FridgeViewModel = koinViewModel(),
 ) {
@@ -223,6 +224,55 @@ fun FridgeScreen(
                             enabled = !state.isBusy,
                         ) {
                             Text("Auto-Link")
+                        }
+                    }
+                }
+            }
+
+            val topDuplicate = state.duplicatePairs.firstOrNull()
+            if (state.canEdit && !state.dismissedDuplicateHint && topDuplicate != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val title = if (state.duplicatePairs.size == 1) {
+                                "Possible duplicate"
+                            } else {
+                                "${state.duplicatePairs.size} possible duplicates"
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                            Text(
+                                text = "${topDuplicate.first.name} & ${topDuplicate.second.name} • ${topDuplicate.reason}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onOpenMerge(topDuplicate.second.id, topDuplicate.first.id) },
+                            enabled = !state.isBusy,
+                        ) {
+                            Text("Review")
+                        }
+                        IconButton(
+                            onClick = { viewModel.onIntent(FridgeIntent.DismissDuplicateHint) },
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Dismiss duplicate hint",
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
                         }
                     }
                 }

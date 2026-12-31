@@ -92,8 +92,10 @@ import id.aktiadi.semi.core.model.FreshnessStatus
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
+import id.aktiadi.semi.core.model.IngredientDuplicatePair
 import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.IngredientMergeHelper
 import id.aktiadi.semi.core.model.MemberRole
 import id.aktiadi.semi.core.model.NutritionMetrics
 import id.aktiadi.semi.core.model.PhotoId
@@ -139,6 +141,8 @@ data class FridgeState(
     val pinnedIngredientIds: Set<IngredientId> = emptySet(),
     val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     val autoLinkCandidates: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>> = emptyMap(),
+    val duplicatePairs: List<IngredientDuplicatePair> = emptyList(),
+    val dismissedDuplicateHint: Boolean = false,
     val searchQuery: String = "",
     val selectedZone: StorageZone? = null,
     val selectedCategory: IngredientCategory? = null,
@@ -221,6 +225,7 @@ sealed interface FridgeIntent {
         val canonicalIngredientId: CanonicalIngredientId? = null,
     ) : FridgeIntent
     data object AutoLinkExistingIngredients : FridgeIntent
+    data object DismissDuplicateHint : FridgeIntent
     data object ClearError : FridgeIntent
 }
 
@@ -294,6 +299,7 @@ class FridgeViewModel(
                             ingredients = list,
                             pinnedIngredientIds = pinned,
                             autoLinkCandidates = computeAutoLinkCandidates(list, it.canonicalCatalog),
+                            duplicatePairs = IngredientMergeHelper.findDuplicatePairs(list),
                             canEdit = canEdit,
                             today = todayProvider(),
                         )
@@ -330,6 +336,7 @@ class FridgeViewModel(
         is FridgeIntent.ToggleStatusFilter -> state.copy(
             statusFilter = if (state.statusFilter == intent.filter) null else intent.filter,
         )
+        FridgeIntent.DismissDuplicateHint -> state.copy(dismissedDuplicateHint = true)
         FridgeIntent.ClearError -> state.copy(errorMessage = null, infoMessage = null)
         else -> state
     }

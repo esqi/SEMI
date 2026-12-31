@@ -43,6 +43,7 @@ Pick whichever way is easiest for you:
 | **Theme Selector (Auto / Light / Dark)** | Switch the app appearance between **Auto (System)**, **Light**, and **Dark** themes from settings. | Shipped (`SEMI-23`) |
 | **Purchase-Wide Tax on Log Purchase** | Enter pre-tax shelf prices per item, optionally mark tax-exempt/tax-included items, apply `%` (with quick `8%` / `10%` / `11%` presets) or fixed receipt tax across the whole trip, and recalculate exact per-item prices on save. | Shipped (`SEMI-37`) |
 | **Staple Container Backups (`LEVEL` Mode)** | `Full / Low / Out` tracks your open bottle while extra packs show as **+N backups** with recorded quantities across Fridge, Detail, Widgets & Watch. Marking **Out** finishes the open bottle and auto-opens the next backup as **Full** (with Undo). | Shipped (`SEMI-38`) |
+| **Merge Duplicate Ingredients** | Merge two same-unit-family ingredients from Ingredient Detail (or a dismissible Fridge **Possible duplicates** hint) with live preview, `Swap` keep/remove picker, `EXACT ↔ LEVEL` support, and automatic re-parenting of batches, recipes, price history, purchases, shopping items & widget pins. | Shipped (`SEMI-39`) |
 | **Invite Landing Page & App Links** | Static Firebase Hosting page at `semi.aktiadi.id/join/{code}` with verified Android App Links (`assetlinks.json`), Copy Code, and Firebase App Distribution beta download fallback. | Backlog (`SEMI-24`, awaiting domain) |
 
 ### Later Ideas (Phases 2–4)

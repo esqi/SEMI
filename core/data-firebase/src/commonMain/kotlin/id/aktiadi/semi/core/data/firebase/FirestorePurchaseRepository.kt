@@ -44,7 +44,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 
 @Serializable
-private data class FirestorePurchaseLineItem(
+internal data class FirestorePurchaseLineItem(
     val ingredientId: String = "",
     val ingredientName: String = "",
     val totalPriceMinor: Long = 0L,

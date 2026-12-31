@@ -164,4 +164,34 @@ object SemiIcons {
             }
         }.build()
     }
+
+    val Merge: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "SemiMerge",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(7f, 20f)
+                lineTo(7f, 14f)
+                curveTo(7f, 11.5f, 9f, 10f, 12f, 10f)
+                moveTo(17f, 20f)
+                lineTo(17f, 14f)
+                curveTo(17f, 11.5f, 15f, 10f, 12f, 10f)
+                moveTo(12f, 10f)
+                lineTo(12f, 4f)
+                moveTo(8.5f, 7.5f)
+                lineTo(12f, 4f)
+                lineTo(15.5f, 7.5f)
+            }
+        }.build()
+    }
 }
