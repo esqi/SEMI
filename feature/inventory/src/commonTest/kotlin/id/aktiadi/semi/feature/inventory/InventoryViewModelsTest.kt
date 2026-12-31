@@ -27,6 +27,8 @@ import id.aktiadi.semi.core.model.HouseholdMember
 import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.MergeIngredientPreview
+import id.aktiadi.semi.core.model.MergeIngredientResult
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.StapleLevel
@@ -40,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -117,6 +120,10 @@ class InventoryViewModelsTest {
         var failCreate: AppError? = null
         var failBatch: AppError? = null
         var failUpdate: AppError? = null
+        var nextMergePreview: MergeIngredientPreview? = null
+        var nextMergeResult: MergeIngredientResult? = null
+        var failMerge: AppError? = null
+        var lastMergeRequest: Pair<IngredientId, IngredientId>? = null
 
         override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
         override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> = batchesFlow
@@ -217,6 +224,25 @@ class InventoryViewModelsTest {
                 if (target != null) ing.copy(canonicalIngredientId = target.first, form = target.second) else ing
             }
             return AppResult.Success(links.size)
+        }
+        override suspend fun previewMergeIngredients(
+            householdId: HouseholdId,
+            targetId: IngredientId,
+            sourceId: IngredientId,
+        ): AppResult<MergeIngredientPreview> {
+            failMerge?.let { return AppResult.Failure(it) }
+            val preview = nextMergePreview ?: return AppResult.Failure(AppError.Unknown("no preview configured"))
+            return AppResult.Success(preview)
+        }
+        override suspend fun mergeIngredients(
+            householdId: HouseholdId,
+            targetId: IngredientId,
+            sourceId: IngredientId,
+        ): AppResult<MergeIngredientResult> {
+            lastMergeRequest = targetId to sourceId
+            failMerge?.let { return AppResult.Failure(it) }
+            val result = nextMergeResult ?: return AppResult.Failure(AppError.Unknown("no result configured"))
+            return AppResult.Success(result)
         }
     }
 
@@ -865,5 +891,118 @@ class InventoryViewModelsTest {
             "Finished open container — opened next backup (1 backup left).",
             detailVm.state.value.message,
         )
+    }
+
+    @Test
+    fun fridgeDuplicateHintComputesPairsAndDismisses() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        inventory.ingredientsFlow.value = listOf(
+            Ingredient(IngredientId("i1"), "Tomato", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.PIECE),
+            Ingredient(IngredientId("i2"), "Tomatoes", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.PIECE),
+            Ingredient(IngredientId("i3"), "Milk", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.MILLILITER),
+        )
+        val vm = FridgeViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.duplicatePairs.size)
+        assertFalse(vm.state.value.dismissedDuplicateHint)
+        vm.onIntent(FridgeIntent.DismissDuplicateHint)
+        assertTrue(vm.state.value.dismissedDuplicateHint)
+    }
+
+    @Test
+    fun detailMergeFlowsTransferPinEmitEffectsAndHandleErrors() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val target = Ingredient(IngredientId("t"), "Olive Oil", StorageZone.PANTRY, TrackingMode.LEVEL, UnitType.MILLILITER, stapleLevel = StapleLevel.FULL)
+        val source = Ingredient(IngredientId("s"), "Oil", StorageZone.PANTRY, TrackingMode.EXACT, UnitType.MILLILITER, cachedTotalQty = 500.0)
+        val unrelated = Ingredient(IngredientId("u"), "Egg", StorageZone.FRIDGE, TrackingMode.EXACT, UnitType.PIECE)
+        inventory.ingredientsFlow.value = listOf(target, source, unrelated)
+
+        val pinned = mutableSetOf(source.id)
+        val pinVersion = MutableStateFlow(0L)
+        val widgetStore = object : WidgetSnapshotStore {
+            override val pinnedVersion = pinVersion
+            override fun getPinnedIds(householdId: HouseholdId): Set<IngredientId> = pinned.toSet()
+            override fun togglePin(householdId: HouseholdId, ingredientId: IngredientId): Set<IngredientId> {
+                if (!pinned.add(ingredientId)) pinned.remove(ingredientId)
+                pinVersion.value++
+                return pinned.toSet()
+            }
+            override fun loadSnapshot(): WidgetStockSnapshot? = null
+            override fun saveSnapshot(snapshot: WidgetStockSnapshot?) = Unit
+            override fun clearOnSignOut() = Unit
+        }
+        val analytics = FakeAnalytics()
+        val vm = IngredientDetailViewModel(
+            sessionManager = session,
+            householdRepository = FakeHouseholdRepo(),
+            inventoryRepository = inventory,
+            photoStorage = FakePhotoStorage(),
+            analyticsTracker = analytics,
+            widgetSnapshotStore = widgetStore,
+        ) { today }
+        val effects = mutableListOf<IngredientDetailEffect>()
+        val job = launch { vm.effects.collect { effects.add(it) } }
+        vm.onIntent(IngredientDetailIntent.Load(source.id))
+        advanceUntilIdle()
+
+        // Only same-UnitFamily partner is mergeable
+        assertEquals(listOf(target.id), vm.state.value.mergeableIngredients.map { it.id })
+
+        // Load preview then clear
+        val preview = MergeIngredientPreview(
+            target = target,
+            source = source,
+            batchCount = 1,
+            recipeCount = 2,
+            priceHistoryCount = 3,
+            purchaseCount = 1,
+            shoppingItemCount = 1,
+            mergedTotalBaseQty = 500.0,
+            mergedActiveBatchCount = 1,
+            trackingModeChanged = true,
+        )
+        inventory.nextMergePreview = preview
+        vm.onIntent(IngredientDetailIntent.LoadMergePreview(target.id, source.id))
+        advanceUntilIdle()
+        assertEquals(preview, vm.state.value.mergePreview)
+
+        // Merge source into target -> transfers pin, logs zero-PII event, emits MergedIntoTarget
+        inventory.nextMergeResult = MergeIngredientResult(
+            targetId = target.id,
+            sourceId = source.id,
+            movedBatches = 1,
+            updatedRecipes = 2,
+            movedPriceHistory = 3,
+            updatedPurchases = 1,
+            mergedShoppingItems = 1,
+            mergedTotalBaseQty = 500.0,
+            mergedActiveBatchCount = 1,
+        )
+        vm.onIntent(IngredientDetailIntent.MergeIngredients(target.id, source.id))
+        advanceUntilIdle()
+
+        assertEquals(target.id to source.id, inventory.lastMergeRequest)
+        assertEquals(setOf(target.id), pinned)
+        assertTrue(effects.contains(IngredientDetailEffect.MergedIntoTarget(target.id)))
+        val event = analytics.events.firstOrNull { it.first == "ingredient_merged" }
+        assertNotNull(event)
+        assertEquals("true", event.second["mode_changed"])
+        assertTrue(event.second.values.none { it.toString().contains("Olive Oil") })
+
+        // Merge other into currently open ingredient -> emits MergeCompletedInPlace
+        vm.onIntent(IngredientDetailIntent.Load(target.id))
+        advanceUntilIdle()
+        vm.onIntent(IngredientDetailIntent.MergeIngredients(target.id, source.id))
+        advanceUntilIdle()
+        assertTrue(effects.contains(IngredientDetailEffect.MergeCompletedInPlace))
+
+        // Failure path surfaces error message
+        inventory.failMerge = AppError.Unknown("network fail")
+        vm.onIntent(IngredientDetailIntent.LoadMergePreview(target.id, source.id))
+        advanceUntilIdle()
+        assertEquals("network fail", vm.state.value.errorMessage)
+        job.cancel()
     }
 }

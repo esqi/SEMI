@@ -84,6 +84,7 @@ import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.MergeIngredientPreview
 import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
@@ -306,7 +307,6 @@ internal fun EditIngredientDialog(
         },
     )
 }
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun BatchEditorSheet(
@@ -540,4 +540,222 @@ internal fun AdjustOrWasteDialog(
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MergeIngredientSheet(
+    currentIngredient: Ingredient,
+    candidates: List<Ingredient>,
+    initialPartnerId: IngredientId?,
+    preview: MergeIngredientPreview?,
+    isLoadingPreview: Boolean,
+    isBusy: Boolean,
+    errorMessage: String?,
+    onRequestPreview: (targetId: IngredientId, sourceId: IngredientId) -> Unit,
+    onClearPreview: () -> Unit,
+    onConfirmMerge: (targetId: IngredientId, sourceId: IngredientId) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var searchQuery by rememberSaveable(currentIngredient.id.value) { mutableStateOf("") }
+    var selectedPartnerId by rememberSaveable(currentIngredient.id.value, initialPartnerId?.value) {
+        mutableStateOf(initialPartnerId?.value?.takeIf { id -> candidates.any { it.id.value == id } })
+    }
+    var keepCurrent by rememberSaveable(currentIngredient.id.value, initialPartnerId?.value) {
+        mutableStateOf(initialPartnerId == null)
+    }
+    val partner = selectedPartnerId?.let { id -> candidates.firstOrNull { it.id.value == id } }
+    val target = partner?.let { if (keepCurrent) currentIngredient else it }
+    val source = partner?.let { if (keepCurrent) it else currentIngredient }
+
+    LaunchedEffect(target?.id, source?.id) {
+        if (target != null && source != null) {
+            onRequestPreview(target.id, source.id)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .imePadding()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Merge Ingredient", style = MaterialTheme.typography.titleLarge)
+
+            if (partner == null || target == null || source == null) {
+                Text(
+                    text = "Choose another ${currentIngredient.baseUnit.family.name.lowercase()} ingredient to merge with ${currentIngredient.name}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search matching ingredients") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val q = searchQuery.trim().lowercase()
+                val filtered = candidates.filter { q.isEmpty() || it.name.lowercase().contains(q) }
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = "No matching ingredients found.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    filtered.forEach { candidate ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            onClick = {
+                                selectedPartnerId = candidate.id.value
+                                keepCurrent = true
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(candidate.name, style = MaterialTheme.typography.titleSmall)
+                                    val summary = if (candidate.trackingMode == TrackingMode.LEVEL) {
+                                        val lvl = candidate.stapleLevel?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Unset"
+                                        "$lvl • Level"
+                                    } else {
+                                        QuantityFormatter.formatPretty(candidate.cachedTotalQty, candidate.baseUnit)
+                                    }
+                                    Text(
+                                        text = "${candidate.defaultZone.displayLabel()} • $summary",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        selectedPartnerId = candidate.id.value
+                                        keepCurrent = true
+                                    },
+                                ) { Text("Select") }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Keep", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(target.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${target.trackingMode.name.lowercase().replaceFirstChar { it.uppercase() }} • ${target.baseUnit.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { keepCurrent = !keepCurrent },
+                                enabled = !isBusy,
+                            ) {
+                                Text("Swap")
+                            }
+                        }
+                        Column {
+                            Text("Merge & remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            Text(source.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "${source.trackingMode.name.lowercase().replaceFirstChar { it.uppercase() }} • ${source.baseUnit.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                if (isLoadingPreview) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else if (preview != null && preview.target.id == target.id && preview.source.id == source.id) {
+                    if (preview.trackingModeChanged) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        ) {
+                            Text(
+                                text = "Tracking mode will follow ${target.name} (${target.trackingMode.name.lowercase().replaceFirstChar { it.uppercase() }}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("What will move", style = MaterialTheme.typography.labelLarge)
+                        Text("• ${preview.batchCount} stock batch(es)", style = MaterialTheme.typography.bodySmall)
+                        Text("• ${preview.recipeCount} household recipe(s)", style = MaterialTheme.typography.bodySmall)
+                        Text("• ${preview.priceHistoryCount} price history record(s)", style = MaterialTheme.typography.bodySmall)
+                        Text("• ${preview.purchaseCount} purchase log(s)", style = MaterialTheme.typography.bodySmall)
+                        Text("• ${preview.shoppingItemCount} shopping list item(s)", style = MaterialTheme.typography.bodySmall)
+                        val totalText = if (target.trackingMode == TrackingMode.LEVEL) {
+                            "${preview.mergedActiveBatchCount} active container(s)"
+                        } else {
+                            QuantityFormatter.formatPretty(preview.mergedTotalBaseQty, target.baseUnit)
+                        }
+                        Text(
+                            text = "New total: $totalText",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Text(
+                        text = "${source.name} will be removed after moving everything into ${target.name}. Global catalog aliases stay unchanged.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                errorMessage?.let { ErrorBanner(it) }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            onClearPreview()
+                            selectedPartnerId = null
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Change") }
+                    Button(
+                        onClick = { onConfirmMerge(target.id, source.id) },
+                        enabled = !isBusy && !isLoadingPreview && preview != null &&
+                            preview.target.id == target.id && preview.source.id == source.id,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (isBusy) "Merging..." else "Merge") }
+                }
+            }
+
+            errorMessage?.takeIf { partner == null }?.let { ErrorBanner(it) }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package id.aktiadi.semi.core.data.firebase
 
 import dev.gitlive.firebase.auth.FirebaseAuth
+import dev.gitlive.firebase.firestore.DocumentReference
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FieldValue
 import dev.gitlive.firebase.firestore.FirebaseFirestore
@@ -9,6 +10,7 @@ import id.aktiadi.semi.core.domain.AppError
 import id.aktiadi.semi.core.domain.AppResult
 import id.aktiadi.semi.core.domain.BatchInput
 import id.aktiadi.semi.core.domain.ComputeFefoDeductionUseCase
+import id.aktiadi.semi.core.domain.ComputePriceSummaryUseCase
 import id.aktiadi.semi.core.domain.ComputeRecipeNutritionUseCase
 import id.aktiadi.semi.core.domain.CookRecipeInput
 import id.aktiadi.semi.core.domain.CookRecipeResult
@@ -26,9 +28,19 @@ import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.IngredientMergeHelper
+import id.aktiadi.semi.core.model.MergeIngredientPreview
+import id.aktiadi.semi.core.model.MergeIngredientResult
 import id.aktiadi.semi.core.model.PhotoId
+import id.aktiadi.semi.core.model.PriceHistoryEntry
+import id.aktiadi.semi.core.model.PriceHistoryId
 import id.aktiadi.semi.core.model.PurchaseId
+import id.aktiadi.semi.core.model.PurchaseLineItem
 import id.aktiadi.semi.core.model.Quantity
+import id.aktiadi.semi.core.model.RecipeIngredient
+import id.aktiadi.semi.core.model.ShoppingItemId
+import id.aktiadi.semi.core.model.ShoppingListItem
+import id.aktiadi.semi.core.model.ShoppingPriority
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StockEventType
@@ -62,6 +74,7 @@ class FirestoreInventoryRepository(
     private val firestore: FirebaseFirestore,
     private val photoStorage: PhotoStorage,
     private val computeFefo: ComputeFefoDeductionUseCase = ComputeFefoDeductionUseCase(),
+    private val computePriceSummary: ComputePriceSummaryUseCase = ComputePriceSummaryUseCase(),
 ) : InventoryRepository {
 
     override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> =
@@ -1190,6 +1203,522 @@ class FirestoreInventoryRepository(
 
     private fun eventsRef(householdId: HouseholdId) =
         firestore.collection("households").document(householdId.value).collection("stockEvents")
+
+    private fun priceHistoryRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("priceHistory")
+
+    private fun purchasesRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("purchases")
+
+    private fun recipesRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("recipes")
+
+    private fun shoppingItemsRef(householdId: HouseholdId) =
+        firestore.collection("households").document(householdId.value).collection("shoppingListItems")
+
+    private sealed interface MergeOp {
+        data class SetDoc(val ref: DocumentReference, val data: Map<String, Any>) : MergeOp
+        data class UpdateDoc(val ref: DocumentReference, val data: Map<String, Any?>) : MergeOp
+        data class DeleteDoc(val ref: DocumentReference) : MergeOp
+    }
+
+    private suspend fun commitMergeOpsChunked(ops: List<MergeOp>, chunkSize: Int = 450) {
+        for (chunk in ops.chunked(chunkSize)) {
+            val wb = firestore.batch()
+            for (op in chunk) {
+                when (op) {
+                    is MergeOp.SetDoc -> wb.set(op.ref, op.data)
+                    is MergeOp.UpdateDoc -> wb.update(op.ref, op.data)
+                    is MergeOp.DeleteDoc -> wb.delete(op.ref)
+                }
+            }
+            wb.commit()
+        }
+    }
+
+    private data class MergePlan(
+        val target: Ingredient,
+        val source: Ingredient,
+        val targetBatches: List<StockBatch>,
+        val sourceBatches: List<StockBatch>,
+        val targetPriceDocs: List<PriceHistoryEntry>,
+        val sourcePriceDocs: List<PriceHistoryEntry>,
+        val sourcePriceDocIds: List<String>,
+        val affectedPurchases: List<Pair<DocumentReference, List<PurchaseLineItem>>>,
+        val affectedRecipes: List<Pair<DocumentReference, List<RecipeIngredient>>>,
+        val targetShoppingItem: ShoppingListItem?,
+        val sourceShoppingItems: List<ShoppingListItem>,
+    )
+
+    private suspend fun loadMergePlan(
+        householdId: HouseholdId,
+        targetId: IngredientId,
+        sourceId: IngredientId,
+    ): MergePlan {
+        if (targetId == sourceId) {
+            throw InventoryValidationException(AppError.Validation("Choose two different ingredients to merge."))
+        }
+        val targetSnap = ingredientsRef(householdId).document(targetId.value).get()
+        val sourceSnap = ingredientsRef(householdId).document(sourceId.value).get()
+        val target = targetSnap.toActiveIngredientOrNull()
+            ?: throw InventoryValidationException(AppError.Validation("The kept ingredient was not found."))
+        val source = sourceSnap.toActiveIngredientOrNull()
+            ?: throw InventoryValidationException(AppError.Validation("The ingredient to merge was not found."))
+        if (!IngredientMergeHelper.canMerge(target, source)) {
+            throw InventoryValidationException(
+                AppError.Validation(
+                    "Ingredients must use the same unit family (${target.baseUnit.family.name.lowercase()} vs ${source.baseUnit.family.name.lowercase()}).",
+                ),
+            )
+        }
+
+        val targetBatches = fetchActiveBatches(householdId, targetId)
+        val sourceBatches = fetchActiveBatches(householdId, sourceId)
+
+        val targetPriceDocs = priceHistoryRef(householdId)
+            .where { "ingredientId" equalTo targetId.value }
+            .get()
+            .documents
+            .mapNotNull { it.toPriceHistoryEntryOrNull() }
+        val sourcePriceSnapshots = priceHistoryRef(householdId)
+            .where { "ingredientId" equalTo sourceId.value }
+            .get()
+            .documents
+        val sourcePriceDocIds = sourcePriceSnapshots.map { it.id }
+        val sourcePriceDocs = sourcePriceSnapshots.mapNotNull { it.toPriceHistoryEntryOrNull() }
+
+        val affectedPurchases = purchasesRef(householdId).get().documents.mapNotNull { doc ->
+            if (!doc.exists || doc.getOrNull<Timestamp>("deletedAt") != null) return@mapNotNull null
+            val raw = try {
+                doc.getOrNull<List<FirestorePurchaseLineItem>>("lineItems").orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val parsed = raw.mapNotNull { it.toMergePurchaseLineItemOrNull() }
+            if (parsed.none { it.ingredientId == sourceId }) return@mapNotNull null
+            doc.reference to parsed
+        }
+
+        val affectedRecipes = recipesRef(householdId).get().documents.mapNotNull { doc ->
+            if (!doc.exists || doc.getOrNull<Timestamp>("deletedAt") != null) return@mapNotNull null
+            val raw = try {
+                doc.getOrNull<List<FirestoreRecipeIngredient>>("ingredients").orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val parsed = raw.mapNotNull { it.toMergeRecipeIngredientOrNull() }
+            if (parsed.none { it.ingredientId == sourceId }) return@mapNotNull null
+            doc.reference to parsed
+        }
+
+        val targetShoppingItem = shoppingItemsRef(householdId)
+            .where { "ingredientId" equalTo targetId.value }
+            .get()
+            .documents
+            .firstNotNullOfOrNull { it.toMergeShoppingItemOrNull() }
+        val sourceShoppingItems = shoppingItemsRef(householdId)
+            .where { "ingredientId" equalTo sourceId.value }
+            .get()
+            .documents
+            .mapNotNull { it.toMergeShoppingItemOrNull() }
+
+        return MergePlan(
+            target = target,
+            source = source,
+            targetBatches = targetBatches,
+            sourceBatches = sourceBatches,
+            targetPriceDocs = targetPriceDocs,
+            sourcePriceDocs = sourcePriceDocs,
+            sourcePriceDocIds = sourcePriceDocIds,
+            affectedPurchases = affectedPurchases,
+            affectedRecipes = affectedRecipes,
+            targetShoppingItem = targetShoppingItem,
+            sourceShoppingItems = sourceShoppingItems,
+        )
+    }
+
+    override suspend fun previewMergeIngredients(
+        householdId: HouseholdId,
+        targetId: IngredientId,
+        sourceId: IngredientId,
+    ): AppResult<MergeIngredientPreview> {
+        auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        return runInventoryCall {
+            val plan = loadMergePlan(householdId, targetId, sourceId)
+            val combinedBatches = plan.targetBatches + plan.sourceBatches
+            MergeIngredientPreview(
+                target = plan.target,
+                source = plan.source,
+                batchCount = plan.sourceBatches.size,
+                recipeCount = plan.affectedRecipes.size,
+                priceHistoryCount = plan.sourcePriceDocIds.size,
+                purchaseCount = plan.affectedPurchases.size,
+                shoppingItemCount = plan.sourceShoppingItems.size,
+                mergedTotalBaseQty = computeTotalBaseQty(combinedBatches),
+                mergedActiveBatchCount = countActiveBatches(combinedBatches),
+                trackingModeChanged = plan.target.trackingMode != plan.source.trackingMode,
+            )
+        }
+    }
+
+    override suspend fun mergeIngredients(
+        householdId: HouseholdId,
+        targetId: IngredientId,
+        sourceId: IngredientId,
+    ): AppResult<MergeIngredientResult> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        return runInventoryCall {
+            val plan = loadMergePlan(householdId, targetId, sourceId)
+            val target = plan.target
+            val source = plan.source
+            val ops = mutableListOf<MergeOp>()
+
+            // Compute backfilled metadata upfront so rewritten recipes, shopping items, and target agree.
+            val backfilledCategory = if (target.category == IngredientCategory.OTHER && source.category != IngredientCategory.OTHER) {
+                source.category
+            } else {
+                target.category
+            }
+            val backfilledCanonicalId = target.canonicalIngredientId ?: source.canonicalIngredientId
+            val backfilledForm = if (target.canonicalIngredientId == null && source.canonicalIngredientId != null &&
+                target.form == IngredientForm.OTHER && source.form != IngredientForm.OTHER
+            ) {
+                source.form
+            } else {
+                target.form
+            }
+            val effectiveTarget = target.copy(
+                category = backfilledCategory,
+                canonicalIngredientId = backfilledCanonicalId,
+                form = backfilledForm,
+            )
+
+            // 1. Re-parent stock batches (attached photos remain intact).
+            for (batch in plan.sourceBatches) {
+                ops.add(
+                    MergeOp.UpdateDoc(
+                        ref = batchesRef(householdId).document(batch.id.value),
+                        data = mapOf(
+                            "ingredientId" to effectiveTarget.id.value,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    ),
+                )
+            }
+
+            // 2. Re-parent price history (NO updatedAt field allowed by isValidPriceHistory).
+            for (priceDocId in plan.sourcePriceDocIds) {
+                ops.add(
+                    MergeOp.UpdateDoc(
+                        ref = priceHistoryRef(householdId).document(priceDocId),
+                        data = mapOf("ingredientId" to effectiveTarget.id.value),
+                    ),
+                )
+            }
+
+            // 3. Rewrite purchase lineItems.
+            for ((purchaseRef, lines) in plan.affectedPurchases) {
+                val rewritten = IngredientMergeHelper.mergePurchaseLineItems(lines, source.id, effectiveTarget)
+                ops.add(
+                    MergeOp.UpdateDoc(
+                        ref = purchaseRef,
+                        data = mapOf(
+                            "lineItems" to serializeMergePurchaseLineItems(rewritten),
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    ),
+                )
+            }
+
+            // 4. Rewrite household recipes only (never globalRecipes).
+            for ((recipeRef, ingredients) in plan.affectedRecipes) {
+                val rewritten = IngredientMergeHelper.mergeRecipeIngredients(ingredients, source.id, effectiveTarget)
+                ops.add(
+                    MergeOp.UpdateDoc(
+                        ref = recipeRef,
+                        data = mapOf(
+                            "ingredients" to serializeMergeRecipeIngredients(rewritten),
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    ),
+                )
+            }
+
+            // 5. Merge shopping list items.
+            val shoppingMergePlan = IngredientMergeHelper.planShoppingItemMerge(
+                targetItem = plan.targetShoppingItem,
+                sourceItems = plan.sourceShoppingItems,
+                target = effectiveTarget,
+            )
+            if (shoppingMergePlan != null) {
+                val merged = shoppingMergePlan.targetItem
+                val itemUpdate = mapOf<String, Any?>(
+                    "ingredientId" to effectiveTarget.id.value,
+                    "canonicalIngredientId" to (effectiveTarget.canonicalIngredientId?.value ?: FieldValue.delete),
+                    "label" to effectiveTarget.name.trim(),
+                    "priority" to merged.priority.name,
+                    "checked" to merged.checked,
+                    "deficitQty" to (merged.deficitQty?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_RULE_QTY) ?: FieldValue.delete),
+                    "suggestedPackCount" to (merged.suggestedPackCount?.takeIf { it >= 1 } ?: FieldValue.delete),
+                    "unit" to (merged.unit?.name ?: FieldValue.delete),
+                    "updatedAt" to FieldValue.serverTimestamp,
+                )
+                ops.add(MergeOp.UpdateDoc(shoppingItemsRef(householdId).document(merged.id.value), itemUpdate))
+                for (deleteId in shoppingMergePlan.deleteIds) {
+                    ops.add(MergeOp.DeleteDoc(shoppingItemsRef(householdId).document(deleteId.value)))
+                }
+            }
+
+            // 6. Update kept target ingredient totals, price summary, and missing metadata backfill.
+            val combinedBatches = plan.targetBatches + plan.sourceBatches
+            val mergedTotalBase = computeTotalBaseQty(combinedBatches).coerceAtMost(MAX_RULE_QTY)
+            val mergedActiveBatchCount = countActiveBatches(combinedBatches)
+            val mergedNearestExpiry = computeNearestExpiry(combinedBatches)
+            val priceSummary = computePriceSummary(plan.targetPriceDocs + plan.sourcePriceDocs)
+
+            val targetUpdate = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to mergedTotalBase,
+                "activeBatchCount" to mergedActiveBatchCount,
+                "nearestExpiry" to (mergedNearestExpiry?.toString() ?: FieldValue.delete),
+                "bestKnownStoreId" to (priceSummary.bestKnownStoreId?.value ?: FieldValue.delete),
+                "bestKnownUnitPriceMinor" to (priceSummary.bestKnownUnitPriceMinor ?: FieldValue.delete),
+                "latestUnitPriceMinor" to (priceSummary.latestUnitPriceMinor ?: FieldValue.delete),
+                "lastPurchasedAt" to (priceSummary.lastPurchasedAtEpochMillis?.let(::epochMillisToTimestamp) ?: FieldValue.delete),
+                "needsReconciliation" to (target.needsReconciliation || source.needsReconciliation),
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            if (target.trackingMode == TrackingMode.LEVEL) {
+                IngredientMergeHelper.computeMergedStapleLevel(target, source, mergedActiveBatchCount)?.let {
+                    targetUpdate["stapleLevel"] = it.name
+                }
+            }
+            if (backfilledCategory != target.category) {
+                targetUpdate["category"] = backfilledCategory.name
+            }
+            if (target.canonicalIngredientId == null && backfilledCanonicalId != null) {
+                targetUpdate["canonicalIngredientId"] = backfilledCanonicalId.value
+                if (backfilledForm != target.form) {
+                    targetUpdate["form"] = backfilledForm.name
+                }
+            }
+            if (target.lowStockThreshold == null && source.lowStockThreshold != null) {
+                targetUpdate["lowStockThreshold"] = source.lowStockThreshold
+            }
+            if (target.usualPackQty == null && source.usualPackQty != null && source.usualPackUnit != null &&
+                UnitConverter.areCompatible(source.usualPackUnit!!, target.baseUnit)
+            ) {
+                targetUpdate["usualPackQty"] = source.usualPackQty
+                targetUpdate["usualPackUnit"] = source.usualPackUnit?.name
+            }
+            if (target.nutritionPer100Unit == null && source.nutritionPer100Unit?.hasAnyMetric == true) {
+                targetUpdate["nutritionPer100Unit"] = source.nutritionPer100Unit?.toFirestoreMap()
+            }
+            ops.add(MergeOp.UpdateDoc(ingredientsRef(householdId).document(target.id.value), targetUpdate))
+
+            // 7. Audit stock event.
+            ops.add(
+                MergeOp.SetDoc(
+                    ref = eventsRef(householdId).document,
+                    data = buildStockEventData(
+                        ingredientId = target.id,
+                        batchId = null,
+                        type = StockEventType.ADJUST,
+                        deltaQty = 0.0,
+                        unit = target.baseUnit,
+                        unitCostMinor = 0L,
+                        note = "Merged from ${source.name}",
+                        createdBy = uid,
+                    ),
+                ),
+            )
+
+            // 8. Soft-delete source ingredient as the VERY LAST operation.
+            ops.add(
+                MergeOp.UpdateDoc(
+                    ref = ingredientsRef(householdId).document(source.id.value),
+                    data = mapOf(
+                        "deletedAt" to FieldValue.serverTimestamp,
+                        "cachedTotalQty" to 0.0,
+                        "activeBatchCount" to 0,
+                        "updatedAt" to FieldValue.serverTimestamp,
+                    ),
+                ),
+            )
+
+            commitMergeOpsChunked(ops)
+
+            MergeIngredientResult(
+                targetId = target.id,
+                sourceId = source.id,
+                movedBatches = plan.sourceBatches.size,
+                updatedRecipes = plan.affectedRecipes.size,
+                movedPriceHistory = plan.sourcePriceDocIds.size,
+                updatedPurchases = plan.affectedPurchases.size,
+                mergedShoppingItems = plan.sourceShoppingItems.size,
+                mergedTotalBaseQty = mergedTotalBase,
+                mergedActiveBatchCount = mergedActiveBatchCount,
+            )
+        }
+    }
+
+    private fun DocumentSnapshot.toPriceHistoryEntryOrNull(): PriceHistoryEntry? {
+        if (!exists) return null
+        val ingId = getOrNull<String>("ingredientId")?.takeIf { it.isNotBlank() } ?: return null
+        val unitPrice = getOrNull<Long>("unitPriceMinor")?.takeIf { it >= 0L } ?: return null
+        val purchasedAt = getOrNull<Timestamp>("purchasedAt")?.let {
+            it.seconds * 1000L + (it.nanoseconds / 1_000_000L)
+        } ?: return null
+        val storeId = getOrNull<String>("storeId")?.takeIf { it.isNotBlank() }?.let(::StoreId)
+        val purchaseId = getOrNull<String>("purchaseId")?.takeIf { it.isNotBlank() }?.let(::PurchaseId)
+        val packQty = getOrNull<Double>("packQty")?.takeIf { it.isFinite() && it > 0.0 }
+        val unit = parseUnitType(getOrNull<String>("unit"))
+        return PriceHistoryEntry(
+            id = PriceHistoryId(id),
+            ingredientId = IngredientId(ingId),
+            storeId = storeId,
+            purchaseId = purchaseId,
+            unitPriceMinor = unitPrice,
+            packQty = packQty,
+            unit = unit,
+            purchasedAtEpochMillis = purchasedAt,
+        )
+    }
+
+    private fun DocumentSnapshot.toMergeShoppingItemOrNull(): ShoppingListItem? {
+        if (!exists) return null
+        val label = getOrNull<String>("label")?.takeIf { it.isNotBlank() } ?: return null
+        val priority = getOrNull<String>("priority")
+            ?.let { raw -> ShoppingPriority.entries.firstOrNull { it.name == raw } }
+            ?: ShoppingPriority.MUST_HAVE
+        val checked = getOrNull<Boolean>("checked") ?: false
+        val ingId = getOrNull<String>("ingredientId")?.takeIf { it.isNotBlank() }?.let(::IngredientId)
+        val canonicalId = getOrNull<String>("canonicalIngredientId")?.takeIf { it.isNotBlank() }?.let(::CanonicalIngredientId)
+        val category = getOrNull<String>("category")?.takeIf { it.isNotBlank() }
+        val deficit = getOrNull<Double>("deficitQty")?.takeIf { it.isFinite() && it >= 0.0 }
+        val packCount = try {
+            getOrNull<Long>("suggestedPackCount")?.toInt()?.takeIf { it >= 1 }
+        } catch (_: Exception) {
+            try { getOrNull<Double>("suggestedPackCount")?.toInt()?.takeIf { it >= 1 } } catch (_: Exception) { null }
+        }
+        val packQty = getOrNull<Double>("suggestedPackQty")?.takeIf { it.isFinite() && it > 0.0 }
+        val unit = parseUnitType(getOrNull<String>("unit"))
+        val estCost = try { getOrNull<Long>("estCostMinor")?.takeIf { it >= 0L } } catch (_: Exception) { null }
+        val storeId = getOrNull<String>("suggestedStoreId")?.takeIf { it.isNotBlank() }?.let(::StoreId)
+        val storeName = getOrNull<String>("suggestedStoreName")?.takeIf { it.isNotBlank() }
+        return ShoppingListItem(
+            id = ShoppingItemId(id),
+            ingredientId = ingId,
+            canonicalIngredientId = canonicalId,
+            label = label,
+            deficitQty = deficit,
+            suggestedPackCount = packCount,
+            suggestedPackQty = packQty,
+            unit = unit,
+            estCostMinor = estCost,
+            suggestedStoreId = storeId,
+            suggestedStoreName = storeName,
+            priority = priority,
+            checked = checked,
+            category = category,
+        )
+    }
+
+    private fun FirestorePurchaseLineItem.toMergePurchaseLineItemOrNull(): PurchaseLineItem? {
+        val ingId = ingredientId.takeIf { it.isNotBlank() } ?: return null
+        val parsedUnit = parseUnitType(unit) ?: UnitType.GRAM
+        val parsedExpiry = expiryDate?.let {
+            try { LocalDate.parse(it.take(10)) } catch (_: Exception) { null }
+        }
+        val parsedZone = zone?.let { raw ->
+            StorageZone.entries.firstOrNull { it.name == raw }
+        }
+        return PurchaseLineItem(
+            ingredientId = IngredientId(ingId),
+            totalPriceMinor = totalPriceMinor.coerceAtLeast(0L),
+            quantity = quantity.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            unit = parsedUnit,
+            packCount = packCount?.takeIf { it > 0 },
+            unitCostMinor = unitCostMinor.coerceAtLeast(0L),
+            ingredientName = ingredientName,
+            packQty = packQty?.takeIf { it.isFinite() && it > 0.0 },
+            expiryDate = parsedExpiry,
+            zone = parsedZone,
+            splitBatches = splitBatches,
+            barcodePhotoId = barcodePhotoId?.takeIf { it.isNotBlank() }?.let(::PhotoId),
+            expiryPhotoId = expiryPhotoId?.takeIf { it.isNotBlank() }?.let(::PhotoId),
+        )
+    }
+
+    private fun FirestoreRecipeIngredient.toMergeRecipeIngredientOrNull(): RecipeIngredient? {
+        val hasLocal = ingredientId.isNotBlank()
+        val hasCanonical = canonicalIngredientId.isNotBlank()
+        if (!hasLocal && !hasCanonical) return null
+        val safeQty = quantity.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_RULE_QTY) ?: return null
+        val parsedUnit = parseUnitType(unit) ?: UnitType.GRAM
+        val parsedForm = form.takeIf { it.isNotBlank() }?.let { raw ->
+            IngredientForm.entries.firstOrNull { it.name == raw }
+        }
+        return RecipeIngredient(
+            ingredientId = IngredientId(ingredientId),
+            quantity = safeQty,
+            unit = parsedUnit,
+            isOptional = isOptional,
+            ingredientName = ingredientName,
+            canonicalIngredientId = if (hasCanonical) CanonicalIngredientId(canonicalIngredientId) else null,
+            form = parsedForm,
+        )
+    }
+
+    private fun serializeMergePurchaseLineItems(items: List<PurchaseLineItem>): List<Map<String, Any>> =
+        items.map { item ->
+            mutableMapOf<String, Any>(
+                "ingredientId" to item.ingredientId.value,
+                "ingredientName" to item.ingredientName,
+                "totalPriceMinor" to item.totalPriceMinor,
+                "quantity" to item.quantity,
+                "unit" to item.unit.name,
+                "unitCostMinor" to item.unitCostMinor,
+                "splitBatches" to item.splitBatches,
+            ).apply {
+                item.packQty?.let { this["packQty"] = it }
+                item.packCount?.let { this["packCount"] = it }
+                item.zone?.let { this["zone"] = it.name }
+                item.expiryDate?.let { this["expiryDate"] = it.toString() }
+                item.barcodePhotoId?.let { this["barcodePhotoId"] = it.value }
+                item.expiryPhotoId?.let { this["expiryPhotoId"] = it.value }
+            }
+        }
+
+    private fun serializeMergeRecipeIngredients(ingredients: List<RecipeIngredient>): List<Map<String, Any>> =
+        ingredients.map { item ->
+            mutableMapOf<String, Any>(
+                "ingredientId" to item.ingredientId.value,
+                "quantity" to item.quantity,
+                "unit" to item.unit.name,
+                "isOptional" to item.isOptional,
+            ).apply {
+                item.ingredientName.trim().takeIf { it.isNotEmpty() }?.let {
+                    this["ingredientName"] = it
+                }
+                item.canonicalIngredientId?.value?.takeIf { it.isNotBlank() }?.let {
+                    this["canonicalIngredientId"] = it
+                }
+                item.form?.let { this["form"] = it.name }
+            }
+        }
+
+    private fun epochMillisToTimestamp(epochMillis: Long): Timestamp {
+        val rem = epochMillis % 1000L
+        val seconds = if (rem < 0L) (epochMillis / 1000L) - 1L else epochMillis / 1000L
+        val nanos = (if (rem < 0L) rem + 1000L else rem) * 1_000_000L
+        return Timestamp(seconds, nanos.toInt())
+    }
+
+    private companion object {
+        const val MAX_RULE_QTY = 1_000_000_000.0
+    }
 
     private suspend fun fetchActiveIngredients(householdId: HouseholdId): List<Ingredient> =
         ingredientsRef(householdId).get().documents.mapNotNull { it.toActiveIngredientOrNull() }

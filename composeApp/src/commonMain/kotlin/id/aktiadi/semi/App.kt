@@ -562,13 +562,27 @@ private fun AuthenticatedHomeShell(analyticsTracker: AnalyticsTracker) {
             composable<FridgeRoute> {
                 FridgeScreen(
                     onOpenIngredient = { id -> navController.navigate(IngredientDetailRoute(id.value)) },
+                    onOpenMerge = { sourceId, targetId ->
+                        navController.navigate(
+                            IngredientDetailRoute(
+                                ingredientId = sourceId.value,
+                                initialMergeTargetId = targetId.value,
+                            ),
+                        )
+                    },
                 )
             }
             composable<IngredientDetailRoute> { entry ->
                 val route = entry.toRoute<IngredientDetailRoute>()
                 IngredientDetailScreen(
                     ingredientId = IngredientId(route.ingredientId),
+                    initialMergeTargetId = route.initialMergeTargetId?.let(::IngredientId),
                     onBack = { navController.popBackStack<IngredientDetailRoute>(inclusive = true) },
+                    onMergedInto = { targetId ->
+                        navController.navigate(IngredientDetailRoute(targetId.value)) {
+                            popUpTo<IngredientDetailRoute> { inclusive = true }
+                        }
+                    },
                 )
             }
             composable<RecipesRoute> {

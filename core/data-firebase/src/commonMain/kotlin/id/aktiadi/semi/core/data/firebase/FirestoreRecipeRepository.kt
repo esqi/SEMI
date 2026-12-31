@@ -35,7 +35,7 @@ import kotlinx.serialization.Serializable
  * DocumentSnapshot.get<List<Map<String, Any?>>> throws SerializationException at runtime.
  */
 @Serializable
-private data class FirestoreRecipeIngredient(
+internal data class FirestoreRecipeIngredient(
     val ingredientId: String = "",
     val ingredientName: String = "",
     val quantity: Double = 0.0,

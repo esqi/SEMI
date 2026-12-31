@@ -12,6 +12,8 @@ import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.MergeIngredientPreview
+import id.aktiadi.semi.core.model.MergeIngredientResult
 import id.aktiadi.semi.core.model.NutritionMetrics
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PreparedMeal
@@ -235,6 +237,18 @@ interface InventoryRepository {
         householdId: HouseholdId,
         links: Map<IngredientId, Pair<CanonicalIngredientId, IngredientForm>>,
     ): AppResult<Int> = AppResult.Success(0)
+    suspend fun previewMergeIngredients(
+        householdId: HouseholdId,
+        targetId: IngredientId,
+        sourceId: IngredientId,
+    ): AppResult<MergeIngredientPreview> =
+        AppResult.Failure(AppError.Unknown("Ingredient merge is not supported."))
+    suspend fun mergeIngredients(
+        householdId: HouseholdId,
+        targetId: IngredientId,
+        sourceId: IngredientId,
+    ): AppResult<MergeIngredientResult> =
+        AppResult.Failure(AppError.Unknown("Ingredient merge is not supported."))
 }
 
 object NoOpInventoryRepository : InventoryRepository {

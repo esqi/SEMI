@@ -91,7 +91,9 @@ import id.aktiadi.semi.core.model.Ingredient
 import id.aktiadi.semi.core.model.IngredientCategory
 import id.aktiadi.semi.core.model.IngredientForm
 import id.aktiadi.semi.core.model.IngredientId
+import id.aktiadi.semi.core.model.IngredientMergeHelper
 import id.aktiadi.semi.core.model.MemberRole
+import id.aktiadi.semi.core.model.MergeIngredientPreview
 import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
@@ -134,17 +136,23 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 @Serializable
-data class IngredientDetailRoute(val ingredientId: String)
+data class IngredientDetailRoute(
+    val ingredientId: String,
+    val initialMergeTargetId: String? = null,
+)
 
 data class IngredientDetailState(
     val activeHouseholdId: HouseholdId? = null,
     val currencyCode: String = CurrencySpec.IDR.code,
     val ingredient: Ingredient? = null,
+    val allIngredients: List<Ingredient> = emptyList(),
     val canonicalCatalog: List<CanonicalIngredient> = CanonicalIngredientCatalog.BUILT_IN_INGREDIENTS,
     val allIngredientNames: Set<String> = emptySet(),
     val batches: List<StockBatch> = emptyList(),
     val priceHistory: List<PriceHistoryEntry> = emptyList(),
     val storesById: Map<StoreId, Store> = emptyMap(),
+    val mergePreview: MergeIngredientPreview? = null,
+    val isLoadingMergePreview: Boolean = false,
     val canEdit: Boolean = false,
     val isPinnedForWidget: Boolean = false,
     val isLoading: Boolean = true,
@@ -152,7 +160,15 @@ data class IngredientDetailState(
     val message: String? = null,
     val errorMessage: String? = null,
     val today: LocalDate = todayLocalDate(),
-)
+) {
+    val mergeableIngredients: List<Ingredient>
+        get() {
+            val current = ingredient ?: return emptyList()
+            return allIngredients
+                .filter { IngredientMergeHelper.canMerge(current, it) }
+                .sortedBy { it.name.lowercase() }
+        }
+}
 
 sealed interface IngredientDetailIntent {
     data class Load(val ingredientId: IngredientId) : IngredientDetailIntent
@@ -197,12 +213,17 @@ sealed interface IngredientDetailIntent {
     ) : IngredientDetailIntent
     data class ReconcileStock(val confirmedTotalText: String) : IngredientDetailIntent
     data class PhotoViewed(val kind: String) : IngredientDetailIntent
+    data class LoadMergePreview(val targetId: IngredientId, val sourceId: IngredientId) : IngredientDetailIntent
+    data object ClearMergePreview : IngredientDetailIntent
+    data class MergeIngredients(val targetId: IngredientId, val sourceId: IngredientId) : IngredientDetailIntent
     data object ToggleWidgetPin : IngredientDetailIntent
     data object ClearMessages : IngredientDetailIntent
 }
 
 sealed interface IngredientDetailEffect {
     data object NavigateBack : IngredientDetailEffect
+    data class MergedIntoTarget(val targetId: IngredientId) : IngredientDetailEffect
+    data object MergeCompletedInPlace : IngredientDetailEffect
     data object IngredientUpdated : IngredientDetailEffect
     data object BatchSaved : IngredientDetailEffect
     data object StockAdjusted : IngredientDetailEffect
@@ -224,6 +245,8 @@ class IngredientDetailViewModel(
     IngredientDetailState(today = todayProvider()),
 ) {
     private val targetIngredientId = kotlinx.coroutines.flow.MutableStateFlow<IngredientId?>(null)
+    private var mergePreviewJob: kotlinx.coroutines.Job? = null
+    private var mergePreviewRequestId: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -245,7 +268,7 @@ class IngredientDetailViewModel(
             ) { uid, hid, ingId, _ -> Triple(uid, hid, ingId) }
                 .flatMapLatest { (uid, hid, ingId) ->
                     if (uid == null || hid == null || ingId == null) {
-                        flowOf(DetailSnapshot(hid, CurrencySpec.IDR.code, null, emptySet(), emptyList(), emptyList(), emptyMap(), false, isLoading = true))
+                        flowOf(DetailSnapshot(hid, CurrencySpec.IDR.code, null, emptyList(), emptySet(), emptyList(), emptyList(), emptyMap(), false, isLoading = true))
                     } else {
                         val ingredientsFlow = inventoryRepository.observeIngredients(hid)
                             .catch { e ->
@@ -285,6 +308,7 @@ class IngredientDetailViewModel(
                                 householdId = hid,
                                 currencyCode = currency,
                                 ingredient = ing,
+                                allIngredients = ingredients,
                                 allNames = ingredients.map { it.name }.toSet(),
                                 batches = batches,
                                 priceHistory = emptyList(),
@@ -309,6 +333,7 @@ class IngredientDetailViewModel(
                             activeHouseholdId = snap.householdId,
                             currencyCode = snap.currencyCode,
                             ingredient = snap.ingredient,
+                            allIngredients = snap.allIngredients,
                             allIngredientNames = snap.allNames,
                             batches = snap.batches,
                             priceHistory = snap.priceHistory,
@@ -327,6 +352,7 @@ class IngredientDetailViewModel(
         val householdId: HouseholdId?,
         val currencyCode: String,
         val ingredient: Ingredient?,
+        val allIngredients: List<Ingredient>,
         val allNames: Set<String>,
         val batches: List<StockBatch>,
         val priceHistory: List<PriceHistoryEntry>,
@@ -336,6 +362,7 @@ class IngredientDetailViewModel(
     )
 
     override fun reduce(state: IngredientDetailState, intent: IngredientDetailIntent): IngredientDetailState = when (intent) {
+        IngredientDetailIntent.ClearMergePreview -> state.copy(mergePreview = null, isLoadingMergePreview = false)
         IngredientDetailIntent.ClearMessages -> state.copy(message = null, errorMessage = null)
         else -> state
     }
@@ -351,6 +378,13 @@ class IngredientDetailViewModel(
             is IngredientDetailIntent.AdjustBatch -> adjustBatch(intent)
             is IngredientDetailIntent.ReconcileStock -> reconcileStock(intent.confirmedTotalText)
             is IngredientDetailIntent.PhotoViewed -> analyticsTracker.logEvent("photo_viewed", mapOf("kind" to intent.kind))
+            is IngredientDetailIntent.LoadMergePreview -> loadMergePreview(intent.targetId, intent.sourceId)
+            IngredientDetailIntent.ClearMergePreview -> {
+                mergePreviewRequestId++
+                mergePreviewJob?.cancel()
+                mergePreviewJob = null
+            }
+            is IngredientDetailIntent.MergeIngredients -> mergeIngredients(intent.targetId, intent.sourceId)
             IngredientDetailIntent.ToggleWidgetPin -> {
                 val hid = state.value.activeHouseholdId ?: return
                 val ingId = state.value.ingredient?.id ?: return
@@ -709,6 +743,82 @@ class IngredientDetailViewModel(
                 }
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "detail_reconcile_stock")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun loadMergePreview(targetId: IngredientId, sourceId: IngredientId) {
+        val hid = state.value.activeHouseholdId ?: return
+        val requestId = ++mergePreviewRequestId
+        mergePreviewJob?.cancel()
+        updateState { it.copy(isLoadingMergePreview = true, mergePreview = null, errorMessage = null) }
+        mergePreviewJob = viewModelScope.launch {
+            val res = inventoryRepository.previewMergeIngredients(hid, targetId, sourceId)
+            if (requestId != mergePreviewRequestId) return@launch
+            when (res) {
+                is AppResult.Success -> {
+                    updateState { it.copy(isLoadingMergePreview = false, mergePreview = res.data) }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "detail_merge_preview")
+                    updateState { it.copy(isLoadingMergePreview = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun mergeIngredients(targetId: IngredientId, sourceId: IngredientId) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val currentIngId = current.ingredient?.id ?: return
+        if (!current.canEdit || current.isBusy) return
+        mergePreviewRequestId++
+        mergePreviewJob?.cancel()
+        mergePreviewJob = null
+        val preview = current.mergePreview
+        val targetName = preview?.target?.name ?: current.allIngredients.firstOrNull { it.id == targetId }?.name.orEmpty()
+        val modeChanged = preview?.trackingModeChanged ?: false
+        updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
+        viewModelScope.launch {
+            when (val res = inventoryRepository.mergeIngredients(hid, targetId, sourceId)) {
+                is AppResult.Success -> {
+                    val merged = res.data
+                    val pinned = widgetSnapshotStore.getPinnedIds(hid)
+                    if (sourceId in pinned) {
+                        widgetSnapshotStore.togglePin(hid, sourceId)
+                        if (targetId !in pinned) {
+                            widgetSnapshotStore.togglePin(hid, targetId)
+                        }
+                    }
+                    analyticsTracker.logEvent(
+                        "ingredient_merged",
+                        mapOf(
+                            "mode_changed" to modeChanged.toString(),
+                            "batch_count" to merged.movedBatches.toString(),
+                            "recipe_count" to merged.updatedRecipes.toString(),
+                            "purchase_count" to merged.updatedPurchases.toString(),
+                            "price_history_count" to merged.movedPriceHistory.toString(),
+                            "shopping_count" to merged.mergedShoppingItems.toString(),
+                        ),
+                    )
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            mergePreview = null,
+                            isLoadingMergePreview = false,
+                            message = if (targetName.isNotBlank()) "Merged into $targetName." else "Ingredients merged.",
+                        )
+                    }
+                    if (targetId != currentIngId) {
+                        emitEffect(IngredientDetailEffect.MergedIntoTarget(targetId))
+                    } else {
+                        emitEffect(IngredientDetailEffect.MergeCompletedInPlace)
+                    }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "detail_merge_ingredients")
                     updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
                 }
             }
