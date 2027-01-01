@@ -3,6 +3,7 @@ package id.aktiadi.semi.feature.inventory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,12 +29,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -96,6 +100,7 @@ import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockEventType
+import id.aktiadi.semi.core.model.StockReductionHelper
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.TrackingMode
 import id.aktiadi.semi.core.model.UnitType
@@ -139,11 +144,14 @@ fun FridgeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var confirmOutIngredient by remember { mutableStateOf<Ingredient?>(null) }
+    var customAdjustTarget by remember { mutableStateOf<Ingredient?>(null) }
+    var clearStockTarget by remember { mutableStateOf<Ingredient?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 FridgeEffect.IngredientCreated -> showAddSheet = false
+                FridgeEffect.StockAdjusted -> customAdjustTarget = null
             }
         }
     }
@@ -281,7 +289,7 @@ fun FridgeScreen(
                 }
             }
 
-            state.errorMessage?.takeIf { !showAddSheet }?.let { ErrorBanner(it) }
+            state.errorMessage?.takeIf { !showAddSheet && customAdjustTarget == null }?.let { ErrorBanner(it) }
 
             OutlinedTextField(
                 value = state.searchQuery,
@@ -404,6 +412,9 @@ fun FridgeScreen(
                     },
                 )
             } else {
+                val coachMarkIdx = remember(items) {
+                    items.indexOfFirst { it.trackingMode == TrackingMode.LEVEL || it.cachedTotalQty > 1e-9 }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -416,10 +427,18 @@ fun FridgeScreen(
                             isPinned = ingredient.id in state.pinnedIngredientIds,
                             canEdit = state.canEdit,
                             isBusy = state.isBusy,
-                            adjustModifier = if (idx == 0) Modifier.coachMarkTarget(CoachMarkId.FRIDGE_QUICK_ADJUST) else Modifier,
+                            adjustModifier = if (idx == coachMarkIdx) Modifier.coachMarkTarget(CoachMarkId.FRIDGE_QUICK_ADJUST) else Modifier,
                             onClick = { onOpenIngredient(ingredient.id) },
                             onTogglePin = { viewModel.onIntent(FridgeIntent.ToggleWidgetPin(ingredient.id)) },
-                            onQuickAdjust = { up -> viewModel.onIntent(FridgeIntent.QuickAdjust(ingredient, up)) },
+                            onQuickReduce = { amount -> viewModel.onIntent(FridgeIntent.QuickReduce(ingredient, amount)) },
+                            onOpenCustomAdjust = {
+                                viewModel.onIntent(FridgeIntent.ClearError)
+                                customAdjustTarget = ingredient
+                            },
+                            onRequestClearStock = {
+                                viewModel.onIntent(FridgeIntent.ClearError)
+                                clearStockTarget = ingredient
+                            },
                             onSetLevel = { lvl ->
                                 if (lvl == StapleLevel.OUT && ContainerSplitHelper.isOversizedSingleContainer(ingredient)) {
                                     confirmOutIngredient = ingredient
@@ -481,6 +500,56 @@ fun FridgeScreen(
             },
         )
     }
+
+    customAdjustTarget?.let { target ->
+        AdjustOrWasteDialog(
+            baseUnit = target.baseUnit,
+            isWaste = false,
+            isBusy = state.isBusy,
+            errorMessage = state.errorMessage,
+            currentStockBaseQty = target.cachedTotalQty,
+            usualPackQty = target.usualPackQty,
+            usualPackUnit = target.usualPackUnit,
+            allowIncrease = false,
+            onDismiss = {
+                if (!state.isBusy) {
+                    viewModel.onIntent(FridgeIntent.ClearError)
+                    customAdjustTarget = null
+                }
+            },
+            onConfirm = { qtyText, unit, _, note ->
+                viewModel.onIntent(
+                    FridgeIntent.CustomAdjust(target, qtyText, unit, isWaste = false, note = note),
+                )
+            },
+        )
+    }
+
+    clearStockTarget?.let { target ->
+        val titleText = if (target.trackingMode == TrackingMode.LEVEL) {
+            "Clear all containers of ${target.name}?"
+        } else {
+            "Clear all ${QuantityFormatter.formatPretty(target.cachedTotalQty, target.baseUnit)} of ${target.name}?"
+        }
+        AlertDialog(
+            onDismissRequest = { clearStockTarget = null },
+            title = { Text(titleText) },
+            text = {
+                Text("Sets stock to 0 and clears active batches. Your ingredient, recipes, and price history are kept.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clearStockTarget = null
+                        viewModel.onIntent(FridgeIntent.ClearAllStock(target))
+                    },
+                ) { Text("Clear Stock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearStockTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -494,12 +563,14 @@ private fun IngredientCard(
     adjustModifier: Modifier = Modifier,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
-    onQuickAdjust: (Boolean) -> Unit,
+    onQuickReduce: (Double?) -> Unit,
+    onOpenCustomAdjust: () -> Unit,
+    onRequestClearStock: () -> Unit,
     onSetLevel: (StapleLevel) -> Unit,
 ) {
     val expiry = ExpiryEvaluator.evaluate(ingredient.nearestExpiry, today)
-    val stepLabel = QuantityFormatter.formatCompactNumber(ingredient.baseUnit.quickAdjustStepBaseQty) +
-        " " + ingredient.baseUnit.label
+    val stepLabel = QuantityFormatter.formatPretty(ingredient.baseUnit.quickAdjustStepBaseQty, ingredient.baseUnit)
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
@@ -587,22 +658,72 @@ private fun IngredientCard(
                 }
             }
 
-            if (ingredient.trackingMode == TrackingMode.EXACT && canEdit) {
+            if (ingredient.trackingMode == TrackingMode.EXACT && canEdit && ingredient.cachedTotalQty > 1e-9) {
+                val biggerOptions = remember(ingredient.cachedTotalQty, ingredient.baseUnit, ingredient.usualPackQty, ingredient.usualPackUnit) {
+                    StockReductionHelper.quickReductionOptions(ingredient)
+                }
+                val promotedOption = biggerOptions.firstOrNull { it.isUsualPack } ?: biggerOptions.lastOrNull()
+                val menuOptions = promotedOption?.let { p -> biggerOptions.filterNot { it == p } } ?: biggerOptions
                 Row(
                     modifier = adjustModifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(
-                        onClick = { onQuickAdjust(false) },
-                        enabled = !isBusy,
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("- $stepLabel")
+                        OutlinedButton(
+                            onClick = { onQuickReduce(null) },
+                            enabled = !isBusy,
+                        ) {
+                            Text("- $stepLabel")
+                        }
+                        promotedOption?.let { option ->
+                            OutlinedButton(
+                                onClick = { onQuickReduce(option.amountBaseQty) },
+                                enabled = !isBusy,
+                            ) {
+                                Text(option.label)
+                            }
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onQuickAdjust(true) },
-                        enabled = !isBusy,
-                    ) {
-                        Text("+ $stepLabel")
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            enabled = !isBusy,
+                        ) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "More stock actions")
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            menuOptions.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onQuickReduce(option.amountBaseQty)
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Custom reduce…") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenCustomAdjust()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear all stock (0)", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRequestClearStock()
+                                },
+                            )
+                        }
                     }
                 }
             } else if (ingredient.trackingMode == TrackingMode.LEVEL) {
@@ -620,16 +741,45 @@ private fun IngredientCard(
                     )
                 }
                 Row(
-                    modifier = adjustModifier,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = adjustModifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StapleLevel.entries.forEach { level ->
-                        FilterChip(
-                            selected = ingredient.stapleLevel == level,
-                            onClick = { if (canEdit) onSetLevel(level) },
-                            enabled = canEdit && !isBusy,
-                            label = { Text(level.name.lowercase().replaceFirstChar(Char::uppercase)) },
-                        )
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        StapleLevel.entries.forEach { level ->
+                            FilterChip(
+                                selected = ingredient.stapleLevel == level,
+                                onClick = { if (canEdit) onSetLevel(level) },
+                                enabled = canEdit && !isBusy,
+                                label = { Text(level.name.lowercase().replaceFirstChar(Char::uppercase)) },
+                            )
+                        }
+                    }
+                    if (canEdit && backupCount > 0) {
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                enabled = !isBusy,
+                            ) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More container actions")
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Clear all containers (Out)", color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRequestClearStock()
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

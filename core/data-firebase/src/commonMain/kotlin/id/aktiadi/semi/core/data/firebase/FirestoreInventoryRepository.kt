@@ -518,6 +518,76 @@ class FirestoreInventoryRepository(
         }
     }
 
+    override suspend fun clearAllStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        note: String?,
+    ): AppResult<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        InventoryValidation.validateNote(note)?.let { return AppResult.Failure(it) }
+
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            val activeBatches = fetchActiveBatches(householdId, ingredientId)
+            val alreadyEmpty = activeBatches.isEmpty() &&
+                ing.cachedTotalQty <= 1e-9 &&
+                (ing.trackingMode != TrackingMode.LEVEL || ing.stapleLevel == StapleLevel.OUT)
+            if (alreadyEmpty) return@runInventoryCall
+
+            val totalBase = computeTotalBaseQty(activeBatches).coerceAtMost(MAX_RULE_QTY)
+            val photoIdsToDelete = activeBatches.flatMap { listOfNotNull(it.barcodePhotoId, it.expiryPhotoId) }.distinct()
+            val ops = mutableListOf<MergeOp>()
+
+            for (b in activeBatches) {
+                ops.add(
+                    MergeOp.UpdateDoc(
+                        ref = batchesRef(householdId).document(b.id.value),
+                        data = mapOf(
+                            "deletedAt" to FieldValue.serverTimestamp,
+                            "updatedAt" to FieldValue.serverTimestamp,
+                        ),
+                    ),
+                )
+            }
+            for (photoId in photoIdsToDelete) {
+                ops.add(MergeOp.DeleteDoc(photoBlobsRef(householdId).document(photoId.value)))
+            }
+            if (totalBase > 1e-9) {
+                ops.add(
+                    MergeOp.SetDoc(
+                        ref = eventsRef(householdId).document,
+                        data = buildStockEventData(
+                            ingredientId = ingredientId,
+                            batchId = null,
+                            type = StockEventType.ADJUST,
+                            deltaQty = -totalBase,
+                            unit = ing.baseUnit,
+                            unitCostMinor = 0L,
+                            note = note?.trim()?.takeIf { it.isNotEmpty() } ?: "Cleared all stock",
+                            createdBy = uid,
+                        ),
+                    ),
+                )
+            }
+            val ingUpdate = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to 0.0,
+                "activeBatchCount" to 0,
+                "nearestExpiry" to FieldValue.delete,
+                "needsReconciliation" to false,
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            if (ing.trackingMode == TrackingMode.LEVEL) {
+                ingUpdate["stapleLevel"] = StapleLevel.OUT.name
+            }
+            // Update the ingredient last so partial chunk failures leave it visible for retry.
+            ops.add(MergeOp.UpdateDoc(ingRef, ingUpdate))
+            commitMergeOpsChunked(ops)
+        }
+    }
+
     override suspend fun addBatch(
         householdId: HouseholdId,
         ingredientId: IngredientId,
