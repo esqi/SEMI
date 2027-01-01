@@ -18,6 +18,7 @@ import id.aktiadi.semi.core.domain.CreateIngredientInput
 import id.aktiadi.semi.core.domain.InventoryRepository
 import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.domain.RecipeValidation
 import id.aktiadi.semi.core.domain.StapleLevelChangeResult
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
@@ -116,10 +117,20 @@ class FirestoreInventoryRepository(
         InventoryValidation.validateLowStockThreshold(lowStockThreshold)?.let { return AppResult.Failure(it) }
         InventoryValidation.validateUsualPack(usualPackQty, usualPackUnit, baseUnit)?.let { return AppResult.Failure(it) }
         InventoryValidation.validateNutrition(input.nutritionPer100Unit)?.let { return AppResult.Failure(it) }
-        if (input.trackingMode == TrackingMode.EXACT && initialBatchInput != null) {
+        val initialAllowed = input.trackingMode == TrackingMode.EXACT ||
+            (input.stapleLevel ?: StapleLevel.FULL) != StapleLevel.OUT
+        if (initialAllowed && initialBatchInput != null) {
             InventoryValidation.validateBatchQty(initialBatchInput.qty, allowZero = false)?.let { return AppResult.Failure(it) }
             InventoryValidation.validateUnitCompatible(initialBatchInput.unit, baseUnit)?.let { return AppResult.Failure(it) }
             InventoryValidation.validateUnitCostMinor(initialBatchInput.unitCostMinor)?.let { return AppResult.Failure(it) }
+            if (input.initialBatchCount !in 1..PurchaseValidation.MAX_PACK_COUNT) {
+                return AppResult.Failure(
+                    AppError.Validation(
+                        "Container count must be between 1 and ${PurchaseValidation.MAX_PACK_COUNT}.",
+                        field = "initialBatchCount",
+                    ),
+                )
+            }
         }
 
         val cleanName = input.name.trim()
@@ -142,11 +153,16 @@ class FirestoreInventoryRepository(
 
             val ingRef = ingredientsRef(householdId).document
             val ingId = IngredientId(ingRef.id)
-            val initial = if (input.trackingMode == TrackingMode.EXACT) initialBatchInput else null
-            val initialBaseQty = initial?.let { UnitConverter.toBase(Quantity(it.qty, it.unit)) } ?: 0.0
+            val initial = if (initialAllowed) initialBatchInput else null
+            val initialCount = if (initial != null) input.initialBatchCount else 0
+            val perBatchBaseQty = initial?.let { UnitConverter.toBase(Quantity(it.qty, it.unit)) } ?: 0.0
+            val initialBaseQty = perBatchBaseQty * initialCount
+            if (initialBaseQty > MAX_RULE_QTY) {
+                throw InventoryValidationException(AppError.Validation("Total initial quantity is too large.", field = "initialBatch"))
+            }
             val initialStaple = if (input.trackingMode == TrackingMode.LEVEL) (input.stapleLevel ?: StapleLevel.FULL) else null
 
-            val initialActiveCount = if (initial != null && initialBaseQty > 1e-9) 1 else 0
+            val initialActiveCount = if (initial != null && perBatchBaseQty > 1e-9) initialCount else 0
             val ingData = mutableMapOf<String, Any>(
                 "name" to cleanName,
                 "category" to input.category.name,
@@ -177,19 +193,23 @@ class FirestoreInventoryRepository(
             batch.set(ingRef, ingData)
 
             if (initial != null) {
-                val batchRef = batchesRef(householdId).document
-                batch.set(batchRef, buildBatchCreateData(ingId, initial))
+                var firstBatchId: BatchId? = null
+                repeat(initialCount) {
+                    val batchRef = batchesRef(householdId).document
+                    if (firstBatchId == null) firstBatchId = BatchId(batchRef.id)
+                    batch.set(batchRef, buildBatchCreateData(ingId, initial))
+                }
                 val eventRef = eventsRef(householdId).document
                 batch.set(
                     eventRef,
                     buildStockEventData(
                         ingredientId = ingId,
-                        batchId = BatchId(batchRef.id),
+                        batchId = firstBatchId,
                         type = StockEventType.ADJUST,
                         deltaQty = initialBaseQty,
                         unit = baseUnit,
                         unitCostMinor = initial.unitCostMinor,
-                        note = "Initial stock",
+                        note = if (initialCount > 1) "Initial stock ($initialCount containers)" else "Initial stock",
                         createdBy = uid,
                     ),
                 )
@@ -502,9 +522,27 @@ class FirestoreInventoryRepository(
         householdId: HouseholdId,
         ingredientId: IngredientId,
         input: BatchInput,
-    ): AppResult<StockBatch> {
+    ): AppResult<StockBatch> = when (val res = addBatches(householdId, ingredientId, input, count = 1)) {
+        is AppResult.Success -> AppResult.Success(res.data.first())
+        is AppResult.Failure -> res
+    }
+
+    override suspend fun addBatches(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        input: BatchInput,
+        count: Int,
+    ): AppResult<List<StockBatch>> {
         val uid = auth.currentUser?.uid
             ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        if (count !in 1..PurchaseValidation.MAX_PACK_COUNT) {
+            return AppResult.Failure(
+                AppError.Validation(
+                    "Container count must be between 1 and ${PurchaseValidation.MAX_PACK_COUNT}.",
+                    field = "count",
+                ),
+            )
+        }
         InventoryValidation.validateBatchQty(input.qty, allowZero = false)?.let { return AppResult.Failure(it) }
         InventoryValidation.validateUnitCostMinor(input.unitCostMinor)?.let { return AppResult.Failure(it) }
 
@@ -517,38 +555,45 @@ class FirestoreInventoryRepository(
             }
 
             val existingBatches = fetchActiveBatches(householdId, ingredientId)
-            val batchRef = batchesRef(householdId).document
-            val batchId = BatchId(batchRef.id)
-            val addedBaseQty = UnitConverter.toBase(Quantity(input.qty, input.unit))
+            val perBatchBaseQty = UnitConverter.toBase(Quantity(input.qty, input.unit))
+            val addedBatches = mutableListOf<StockBatch>()
+            val wb = firestore.batch()
+            repeat(count) {
+                val batchRef = batchesRef(householdId).document
+                val batchId = BatchId(batchRef.id)
+                wb.set(batchRef, buildBatchCreateData(ingredientId, input))
+                addedBatches.add(
+                    StockBatch(
+                        id = batchId,
+                        ingredientId = ingredientId,
+                        zone = input.zone,
+                        remainingQty = input.qty,
+                        unit = input.unit,
+                        expiryDate = input.expiryDate,
+                        unitCostMinor = input.unitCostMinor,
+                        barcodePhotoId = input.barcodePhotoId,
+                        expiryPhotoId = input.expiryPhotoId,
+                    ),
+                )
+            }
 
-            val newBatch = StockBatch(
-                id = batchId,
-                ingredientId = ingredientId,
-                zone = input.zone,
-                remainingQty = input.qty,
-                unit = input.unit,
-                expiryDate = input.expiryDate,
-                unitCostMinor = input.unitCostMinor,
-                barcodePhotoId = input.barcodePhotoId,
-                expiryPhotoId = input.expiryPhotoId,
-            )
-
-            val allBatches = existingBatches + newBatch
+            val allBatches = existingBatches + addedBatches
             val newTotalBase = computeTotalBaseQty(allBatches)
+            if (newTotalBase > MAX_RULE_QTY || (perBatchBaseQty * count) > MAX_RULE_QTY) {
+                throw InventoryValidationException(AppError.Validation("Total stock quantity is too large.", field = "qty"))
+            }
             val newNearestExpiry = computeNearestExpiry(allBatches)
 
-            val wb = firestore.batch()
-            wb.set(batchRef, buildBatchCreateData(ingredientId, input))
             wb.set(
                 eventsRef(householdId).document,
                 buildStockEventData(
                     ingredientId = ingredientId,
-                    batchId = batchId,
+                    batchId = addedBatches.first().id,
                     type = StockEventType.ADJUST,
-                    deltaQty = addedBaseQty,
+                    deltaQty = perBatchBaseQty * count,
                     unit = ing.baseUnit,
                     unitCostMinor = input.unitCostMinor,
-                    note = "Added batch",
+                    note = if (count > 1) "Added $count containers" else "Added batch",
                     createdBy = uid,
                 ),
             )
@@ -565,7 +610,108 @@ class FirestoreInventoryRepository(
             }
             wb.update(ingRef, addIngUpdate)
             wb.commit()
-            newBatch
+            addedBatches
+        }
+    }
+
+    override suspend fun splitBatch(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId,
+        partQuantities: List<Double>,
+    ): AppResult<List<StockBatch>> {
+        val uid = auth.currentUser?.uid
+            ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
+        if (partQuantities.size !in 2..PurchaseValidation.MAX_PACK_COUNT) {
+            return AppResult.Failure(
+                AppError.Validation(
+                    "Split must create between 2 and ${PurchaseValidation.MAX_PACK_COUNT} containers.",
+                    field = "parts",
+                ),
+            )
+        }
+        if (partQuantities.any { !it.isFinite() || it <= 1e-9 }) {
+            return AppResult.Failure(AppError.Validation("Every split container must be greater than 0.", field = "parts"))
+        }
+
+        return runInventoryCall {
+            val ingRef = ingredientsRef(householdId).document(ingredientId.value)
+            val ing = ingRef.get().toActiveIngredientOrNull()
+                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+
+            val batches = fetchActiveBatches(householdId, ingredientId)
+            val oldBatch = batches.firstOrNull { it.id == batchId }
+                ?: throw IllegalStateException("NOT_FOUND: batch ${batchId.value}")
+            val tolerance = maxOf(1e-6, oldBatch.remainingQty * 1e-4)
+            if (kotlin.math.abs(partQuantities.sum() - oldBatch.remainingQty) > tolerance) {
+                throw InventoryValidationException(
+                    AppError.Validation("Split amounts must add up to the original container quantity.", field = "parts"),
+                )
+            }
+
+            val wb = firestore.batch()
+            val updatedOld = oldBatch.copy(remainingQty = partQuantities.first())
+            wb.update(
+                batchesRef(householdId).document(oldBatch.id.value),
+                mapOf<String, Any?>(
+                    "remainingQty" to updatedOld.remainingQty,
+                    "updatedAt" to FieldValue.serverTimestamp,
+                ),
+            )
+
+            val created = mutableListOf<StockBatch>()
+            for (partQty in partQuantities.drop(1)) {
+                val newRef = batchesRef(householdId).document
+                val newId = BatchId(newRef.id)
+                val data = buildBatchCreateData(
+                    ingredientId = ingredientId,
+                    input = BatchInput(
+                        zone = oldBatch.zone,
+                        qty = partQty,
+                        unit = oldBatch.unit,
+                        expiryDate = oldBatch.expiryDate,
+                        unitCostMinor = oldBatch.unitCostMinor,
+                        barcodePhotoId = oldBatch.barcodePhotoId,
+                        expiryPhotoId = oldBatch.expiryPhotoId,
+                    ),
+                ).toMutableMap()
+                oldBatch.purchaseId?.let { data["purchaseId"] = it.value }
+                wb.set(newRef, data)
+                created.add(
+                    oldBatch.copy(
+                        id = newId,
+                        remainingQty = partQty,
+                    ),
+                )
+            }
+
+            wb.set(
+                eventsRef(householdId).document,
+                buildStockEventData(
+                    ingredientId = ingredientId,
+                    batchId = oldBatch.id,
+                    type = StockEventType.ADJUST,
+                    deltaQty = 0.0,
+                    unit = ing.baseUnit,
+                    unitCostMinor = oldBatch.unitCostMinor,
+                    note = "Split into ${partQuantities.size} containers",
+                    createdBy = uid,
+                ),
+            )
+
+            val nextBatches = batches.map { if (it.id == oldBatch.id) updatedOld else it } + created
+            val ingUpdate = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to computeTotalBaseQty(nextBatches),
+                "activeBatchCount" to countActiveBatches(nextBatches),
+                "nearestExpiry" to (computeNearestExpiry(nextBatches)?.toString() ?: FieldValue.delete),
+                "updatedAt" to FieldValue.serverTimestamp,
+            )
+            if (ing.trackingMode == TrackingMode.LEVEL && ing.stapleLevel == StapleLevel.OUT) {
+                ingUpdate["stapleLevel"] = StapleLevel.FULL.name
+            }
+            wb.update(ingRef, ingUpdate)
+            wb.commit()
+            listOf(updatedOld) + created
         }
     }
 
@@ -823,16 +969,27 @@ class FirestoreInventoryRepository(
 
             val newTotalBase = computeTotalBaseQty(updatedBatches)
             val newNearestExpiry = computeNearestExpiry(updatedBatches)
-            wb.update(
-                ingRef,
-                mapOf<String, Any?>(
-                    "cachedTotalQty" to newTotalBase,
-                    "activeBatchCount" to countActiveBatches(updatedBatches),
-                    "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
-                    "needsReconciliation" to needsReconciliation,
-                    "updatedAt" to FieldValue.serverTimestamp,
-                ),
+            val nextActiveCount = countActiveBatches(updatedBatches)
+            val adjustIngUpdate = mutableMapOf<String, Any?>(
+                "cachedTotalQty" to newTotalBase,
+                "activeBatchCount" to nextActiveCount,
+                "nearestExpiry" to (newNearestExpiry?.toString() ?: FieldValue.delete),
+                "needsReconciliation" to needsReconciliation,
+                "updatedAt" to FieldValue.serverTimestamp,
             )
+            if (ing.trackingMode == TrackingMode.LEVEL) {
+                val earliestBefore = activeBatches.firstOrNull { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
+                val earliestAfter = earliestBefore?.let { b -> updatedBatches.firstOrNull { it.id == b.id } }
+                val depletedOpenContainer = deltaBase < 0.0 &&
+                    earliestBefore != null &&
+                    (earliestAfter == null || earliestAfter.remainingQty <= 1e-9)
+                when {
+                    nextActiveCount == 0 -> adjustIngUpdate["stapleLevel"] = StapleLevel.OUT.name
+                    ing.stapleLevel == StapleLevel.OUT -> adjustIngUpdate["stapleLevel"] = StapleLevel.FULL.name
+                    depletedOpenContainer -> adjustIngUpdate["stapleLevel"] = StapleLevel.FULL.name
+                }
+            }
+            wb.update(ingRef, adjustIngUpdate)
             wb.commit()
         }
     }

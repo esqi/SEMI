@@ -72,10 +72,12 @@ import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.BatchId
+import id.aktiadi.semi.core.model.ContainerSplitHelper
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
@@ -239,20 +241,20 @@ internal fun EditIngredientDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        value = packQtyText,
-                        onValueChange = { packQtyText = it },
-                        label = { Text("Usual pack qty (opt.)") },
-                        singleLine = true,
-                        enabled = !isBusy,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (packQtyText.isNotBlank()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            compatibleUnits.forEach { u ->
-                                FilterChip(selected = packUnit == u, onClick = { packUnit = u }, label = { Text(u.label) }, enabled = !isBusy)
-                            }
+                }
+                OutlinedTextField(
+                    value = packQtyText,
+                    onValueChange = { packQtyText = it },
+                    label = { Text("Usual pack qty (opt.)") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (packQtyText.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        compatibleUnits.forEach { u ->
+                            FilterChip(selected = packUnit == u, onClick = { packUnit = u }, label = { Text(u.label) }, enabled = !isBusy)
                         }
                     }
                 }
@@ -317,14 +319,26 @@ internal fun BatchEditorSheet(
     editing: StockBatch?,
     isBusy: Boolean,
     errorMessage: String?,
+    trackingMode: TrackingMode = TrackingMode.EXACT,
+    usualPackQty: Double? = null,
+    usualPackUnit: UnitType? = null,
     onDismiss: () -> Unit,
     onViewPhoto: (String, PhotoId, String) -> Unit,
     onSave: (IngredientDetailIntent.SaveBatch) -> Unit,
 ) {
     val spec = CurrencySpec.fromCode(currencyCode)
+    val isLevel = trackingMode == TrackingMode.LEVEL
+    val defaultQtyText = remember(editing, usualPackQty) {
+        editing?.remainingQty?.let { QuantityFormatter.formatCompactNumber(it) }
+            ?: usualPackQty?.takeIf { it > 0.0 }?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()
+    }
+    val defaultUnit = remember(editing, usualPackUnit, baseUnit) {
+        editing?.unit ?: usualPackUnit?.takeIf { it.family == baseUnit.family } ?: baseUnit
+    }
     var zone by remember(editing) { mutableStateOf(editing?.zone ?: defaultZone) }
-    var qtyText by remember(editing) { mutableStateOf(editing?.remainingQty?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty()) }
-    var unit by remember(editing) { mutableStateOf(editing?.unit ?: baseUnit) }
+    var qtyText by remember(editing) { mutableStateOf(defaultQtyText) }
+    var unit by remember(editing) { mutableStateOf(defaultUnit) }
+    var countText by remember(editing) { mutableStateOf("1") }
     var expiryText by remember(editing) { mutableStateOf(editing?.expiryDate?.toString().orEmpty()) }
     var costText by remember(editing) { mutableStateOf(editing?.unitCostMinor?.takeIf { it > 0L }?.let { spec.formatMinorForInput(it) }.orEmpty()) }
     var keepBarcodeId by remember(editing) { mutableStateOf(editing?.barcodePhotoId) }
@@ -354,7 +368,15 @@ internal fun BatchEditorSheet(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(if (editing == null) "Add Batch" else "Edit Batch", style = MaterialTheme.typography.titleLarge)
+            Text(
+                when {
+                    editing == null && isLevel -> "Add Container"
+                    editing == null -> "Add Batch"
+                    isLevel -> "Edit Container"
+                    else -> "Edit Batch"
+                },
+                style = MaterialTheme.typography.titleLarge,
+            )
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StorageZone.entries.forEach { z ->
@@ -365,12 +387,36 @@ internal fun BatchEditorSheet(
             OutlinedTextField(
                 value = qtyText,
                 onValueChange = { qtyText = it },
-                label = { Text("Quantity") },
+                label = { Text(if (editing == null) "Quantity per ${if (isLevel) "container" else "batch"}" else "Quantity") },
                 singleLine = true,
                 enabled = !isBusy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (editing == null) {
+                val parsedCount = countText.trim().ifEmpty { "1" }.toIntOrNull()
+                val countInvalid = parsedCount == null || parsedCount !in 1..PurchaseValidation.MAX_PACK_COUNT
+                val parsedQty = qtyText.trim().replace(',', '.').toDoubleOrNull()
+                val countHelper = when {
+                    countInvalid -> "Enter a number between 1 and ${PurchaseValidation.MAX_PACK_COUNT}"
+                    parsedCount > 1 && parsedQty != null && parsedQty > 0.0 -> {
+                        val label = if (isLevel) "containers" else "batches"
+                        "Creates $parsedCount separate ${QuantityFormatter.formatPretty(parsedQty, unit)} $label"
+                    }
+                    else -> null
+                }
+                OutlinedTextField(
+                    value = countText,
+                    onValueChange = { countText = it.filter(Char::isDigit).take(2) },
+                    label = { Text(if (isLevel) "Containers (1–${PurchaseValidation.MAX_PACK_COUNT})" else "Batches (1–${PurchaseValidation.MAX_PACK_COUNT})") },
+                    isError = countInvalid,
+                    supportingText = countHelper?.let { msg -> { Text(msg) } },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             SemiDatePickerField(
                 value = expiryText,
                 onValueChange = { expiryText = it },
@@ -465,17 +511,137 @@ internal fun BatchEditorSheet(
                             keepExpiryPhotoId = keepExpiryId,
                             newBarcodeBytes = newBarcodeBytes,
                             newExpiryBytes = newExpiryBytes,
+                            countText = countText,
                         ),
                     )
                 },
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (isBusy) "Saving..." else "Save Batch")
+                Text(
+                    when {
+                        isBusy -> "Saving..."
+                        isLevel && editing == null -> "Save Container"
+                        isLevel -> "Update Container"
+                        else -> "Save Batch"
+                    },
+                )
             }
             Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+internal fun SplitContainerDialog(
+    batch: StockBatch,
+    ingredient: Ingredient,
+    isBusy: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (List<Double>) -> Unit,
+) {
+    val defaultPackSize = remember(batch, ingredient) {
+        ContainerSplitHelper.defaultContainerSizeInBatchUnit(batch, ingredient)
+    }
+    var usePackSizeMode by remember(batch.id) { mutableStateOf(defaultPackSize != null) }
+    var packSizeText by remember(batch.id) {
+        mutableStateOf(defaultPackSize?.let { QuantityFormatter.formatCompactNumber(it) }.orEmpty())
+    }
+    var equalCountText by remember(batch.id) {
+        mutableStateOf(ContainerSplitHelper.defaultSplitCount(batch, ingredient).toString())
+    }
+
+    val previewResult = remember(usePackSizeMode, packSizeText, equalCountText, batch.remainingQty) {
+        try {
+            val parts = if (usePackSizeMode) {
+                val size = packSizeText.trim().replace(',', '.').toDoubleOrNull()
+                    ?: throw IllegalArgumentException("Enter a valid container size.")
+                ContainerSplitHelper.splitByContainerSize(batch.remainingQty, size)
+            } else {
+                val count = equalCountText.trim().toIntOrNull()
+                    ?: throw IllegalArgumentException("Enter a count between 2 and ${ContainerSplitHelper.MAX_SPLIT_CONTAINERS}.")
+                ContainerSplitHelper.splitEqual(batch.remainingQty, count)
+            }
+            parts to null
+        } catch (e: IllegalArgumentException) {
+            null to (e.message ?: "Invalid split configuration.")
+        }
+    }
+    val parts = previewResult.first
+    val validationError = previewResult.second
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Split Container") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Current: ${QuantityFormatter.formatPretty(batch.remainingQty, batch.unit)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = usePackSizeMode,
+                        onClick = { usePackSizeMode = true },
+                        label = { Text("By pack size") },
+                        enabled = !isBusy,
+                    )
+                    FilterChip(
+                        selected = !usePackSizeMode,
+                        onClick = { usePackSizeMode = false },
+                        label = { Text("Equal parts") },
+                        enabled = !isBusy,
+                    )
+                }
+                if (usePackSizeMode) {
+                    OutlinedTextField(
+                        value = packSizeText,
+                        onValueChange = { packSizeText = it },
+                        label = { Text("Size per container (${batch.unit.label})") },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = equalCountText,
+                        onValueChange = { equalCountText = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Number of containers (2–${ContainerSplitHelper.MAX_SPLIT_CONTAINERS})") },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (parts != null) {
+                    val formatted = parts.joinToString(" + ") { QuantityFormatter.formatPretty(it, batch.unit) }
+                    Text(
+                        text = "${QuantityFormatter.formatPretty(batch.remainingQty, batch.unit)} → $formatted",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (validationError != null) {
+                    Text(
+                        text = validationError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                errorMessage?.let { ErrorBanner(it) }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parts?.let(onConfirm) },
+                enabled = !isBusy && parts != null,
+            ) { Text(if (isBusy) "Splitting..." else "Split") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

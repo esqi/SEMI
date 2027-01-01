@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -79,6 +80,7 @@ import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.ContainerSplitHelper
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.ExpiryState
 import id.aktiadi.semi.core.model.FreshnessStatus
@@ -136,6 +138,7 @@ fun FridgeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    var confirmOutIngredient by remember { mutableStateOf<Ingredient?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
@@ -417,7 +420,13 @@ fun FridgeScreen(
                             onClick = { onOpenIngredient(ingredient.id) },
                             onTogglePin = { viewModel.onIntent(FridgeIntent.ToggleWidgetPin(ingredient.id)) },
                             onQuickAdjust = { up -> viewModel.onIntent(FridgeIntent.QuickAdjust(ingredient, up)) },
-                            onSetLevel = { lvl -> viewModel.onIntent(FridgeIntent.SetStapleLevel(ingredient, lvl)) },
+                            onSetLevel = { lvl ->
+                                if (lvl == StapleLevel.OUT && ContainerSplitHelper.isOversizedSingleContainer(ingredient)) {
+                                    confirmOutIngredient = ingredient
+                                } else {
+                                    viewModel.onIntent(FridgeIntent.SetStapleLevel(ingredient, lvl))
+                                }
+                            },
                         )
                     }
                     item { Spacer(Modifier.height(72.dp)) }
@@ -438,6 +447,38 @@ fun FridgeScreen(
                 }
             },
             onSubmit = { intent -> viewModel.onIntent(intent) },
+        )
+    }
+
+    confirmOutIngredient?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmOutIngredient = null },
+            title = { Text("Finish entire ${QuantityFormatter.formatPretty(target.cachedTotalQty, target.baseUnit)} of ${target.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("This item is stored as a single container larger than your usual pack. Open it to split or adjust first, or mark all of it out.")
+                    OutlinedButton(
+                        onClick = {
+                            confirmOutIngredient = null
+                            viewModel.onIntent(FridgeIntent.SetStapleLevel(target, StapleLevel.OUT))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Mark All Out", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmOutIngredient = null
+                        onOpenIngredient(target.id)
+                    },
+                ) { Text("Open to Split / Adjust") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOutIngredient = null }) { Text("Cancel") }
+            },
         )
     }
 }

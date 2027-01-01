@@ -130,6 +130,7 @@ data class CreateIngredientInput(
     val usualPackQty: Double? = null,
     val usualPackUnit: UnitType? = null,
     val initialBatch: BatchInput? = null,
+    val initialBatchCount: Int = 1,
     val nutritionPer100Unit: NutritionMetrics? = null,
     val category: IngredientCategory = IngredientCategory.OTHER,
     val canonicalIngredientId: CanonicalIngredientId? = null,
@@ -216,6 +217,26 @@ interface InventoryRepository {
     ): AppResult<Unit> = AppResult.Success(Unit)
     suspend fun softDeleteIngredient(householdId: HouseholdId, ingredientId: IngredientId): AppResult<Unit>
     suspend fun addBatch(householdId: HouseholdId, ingredientId: IngredientId, input: BatchInput): AppResult<StockBatch>
+    suspend fun addBatches(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        input: BatchInput,
+        count: Int,
+    ): AppResult<List<StockBatch>> = if (count == 1) {
+        when (val res = addBatch(householdId, ingredientId, input)) {
+            is AppResult.Success -> AppResult.Success(listOf(res.data))
+            is AppResult.Failure -> res
+        }
+    } else {
+        AppResult.Failure(AppError.Unknown("Adding multiple batches is not supported."))
+    }
+    suspend fun splitBatch(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        batchId: BatchId,
+        partQuantities: List<Double>,
+    ): AppResult<List<StockBatch>> =
+        AppResult.Failure(AppError.Unknown("Splitting batches is not supported."))
     suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput): AppResult<Unit>
     suspend fun adjustStock(
         householdId: HouseholdId,

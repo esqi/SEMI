@@ -124,6 +124,9 @@ class InventoryViewModelsTest {
         var nextMergeResult: MergeIngredientResult? = null
         var failMerge: AppError? = null
         var lastMergeRequest: Pair<IngredientId, IngredientId>? = null
+        var lastAddBatchesCount: Int? = null
+        var lastSplitRequest: Pair<BatchId, List<Double>>? = null
+        var failSplit: AppError? = null
 
         override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
         override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> = batchesFlow
@@ -193,6 +196,40 @@ class InventoryViewModelsTest {
             )
             batchesFlow.value = batchesFlow.value + b
             return AppResult.Success(b)
+        }
+        override suspend fun addBatches(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            input: BatchInput,
+            count: Int,
+        ): AppResult<List<StockBatch>> {
+            failBatch?.let { return AppResult.Failure(it) }
+            lastAddBatchesCount = count
+            val created = (1..count).map { idx ->
+                StockBatch(
+                    id = BatchId("b$idx"),
+                    ingredientId = ingredientId,
+                    zone = input.zone,
+                    remainingQty = input.qty,
+                    unit = input.unit,
+                    expiryDate = input.expiryDate,
+                    unitCostMinor = input.unitCostMinor,
+                    barcodePhotoId = input.barcodePhotoId,
+                    expiryPhotoId = input.expiryPhotoId,
+                )
+            }
+            batchesFlow.value = batchesFlow.value + created
+            return AppResult.Success(created)
+        }
+        override suspend fun splitBatch(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            batchId: BatchId,
+            partQuantities: List<Double>,
+        ): AppResult<List<StockBatch>> {
+            lastSplitRequest = batchId to partQuantities
+            failSplit?.let { return AppResult.Failure(it) }
+            return AppResult.Success(emptyList())
         }
         override suspend fun updateBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId, input: BatchInput): AppResult<Unit> {
             failBatch?.let { return AppResult.Failure(it) }
@@ -1004,5 +1041,143 @@ class InventoryViewModelsTest {
         advanceUntilIdle()
         assertEquals("network fail", vm.state.value.errorMessage)
         job.cancel()
+    }
+
+    @Test
+    fun levelContainerControlsSupportMultiAddSplitAndAdjust() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val milk = Ingredient(
+            id = IngredientId("milk"),
+            name = "Milk",
+            defaultZone = StorageZone.FRIDGE,
+            trackingMode = TrackingMode.LEVEL,
+            baseUnit = UnitType.MILLILITER,
+            cachedTotalQty = 2000.0,
+            activeBatchCount = 1,
+            stapleLevel = StapleLevel.FULL,
+            usualPackQty = 1.0,
+            usualPackUnit = UnitType.LITER,
+        )
+        val combinedBatch = StockBatch(BatchId("b-combined"), milk.id, StorageZone.FRIDGE, 2.0, UnitType.LITER)
+        inventory.ingredientsFlow.value = listOf(milk)
+        inventory.batchesFlow.value = listOf(combinedBatch)
+
+        val analytics = FakeAnalytics()
+        val detailVm = IngredientDetailViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage(), analytics) { today }
+        val effects = mutableListOf<IngredientDetailEffect>()
+        val job = launch { detailVm.effects.collect { effects.add(it) } }
+        detailVm.onIntent(IngredientDetailIntent.Load(milk.id))
+        advanceUntilIdle()
+
+        // Invalid container counts fail validation
+        detailVm.onIntent(
+            IngredientDetailIntent.SaveBatch(
+                editingBatch = null,
+                zone = StorageZone.FRIDGE,
+                qtyText = "1",
+                unit = UnitType.LITER,
+                expiryText = "",
+                unitCostText = "",
+                keepBarcodePhotoId = null,
+                keepExpiryPhotoId = null,
+                newBarcodeBytes = null,
+                newExpiryBytes = null,
+                countText = "0",
+            ),
+        )
+        assertNotNull(detailVm.state.value.errorMessage)
+
+        detailVm.onIntent(
+            IngredientDetailIntent.SaveBatch(
+                editingBatch = null,
+                zone = StorageZone.FRIDGE,
+                qtyText = "1",
+                unit = UnitType.LITER,
+                expiryText = "",
+                unitCostText = "",
+                keepBarcodePhotoId = null,
+                keepExpiryPhotoId = null,
+                newBarcodeBytes = null,
+                newExpiryBytes = null,
+                countText = "21",
+            ),
+        )
+        assertNotNull(detailVm.state.value.errorMessage)
+
+        // Multi-container add calls addBatches with count = 2
+        detailVm.onIntent(
+            IngredientDetailIntent.SaveBatch(
+                editingBatch = null,
+                zone = StorageZone.FRIDGE,
+                qtyText = "1",
+                unit = UnitType.LITER,
+                expiryText = "",
+                unitCostText = "",
+                keepBarcodePhotoId = null,
+                keepExpiryPhotoId = null,
+                newBarcodeBytes = null,
+                newExpiryBytes = null,
+                countText = "2",
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(2, inventory.lastAddBatchesCount)
+        assertEquals("Added 2 containers.", detailVm.state.value.message)
+
+        // SplitBatch succeeds, emits BatchSplit, and logs zero-PII event
+        detailVm.onIntent(IngredientDetailIntent.SplitBatch(combinedBatch.id, listOf(1.0, 1.0)))
+        advanceUntilIdle()
+        assertEquals(combinedBatch.id to listOf(1.0, 1.0), inventory.lastSplitRequest)
+        assertEquals("Split into 2 containers.", detailVm.state.value.message)
+        assertTrue(effects.contains(IngredientDetailEffect.BatchSplit))
+        assertTrue(analytics.events.any { it.first == "batch_split" && it.second["parts"] == "2" })
+        assertTrue(analytics.events.none { (_, p) -> p.values.any { it.toString().contains("Milk") } })
+
+        // AdjustBatch works on LEVEL-mode ingredient
+        detailVm.onIntent(IngredientDetailIntent.AdjustBatch(combinedBatch.id, "1", UnitType.LITER, isIncrease = false, isWaste = false, note = "Finished 1 pack"))
+        advanceUntilIdle()
+        assertEquals(Triple(-1.0, UnitType.LITER, StockEventType.ADJUST), inventory.lastAdjust)
+
+        // Split failure surfaces error
+        inventory.failSplit = AppError.Unknown("split failed")
+        detailVm.onIntent(IngredientDetailIntent.SplitBatch(combinedBatch.id, listOf(1.0, 1.0)))
+        advanceUntilIdle()
+        assertEquals("split failed", detailVm.state.value.errorMessage)
+        job.cancel()
+    }
+
+    @Test
+    fun fridgeCreateLevelIngredientWithMultipleContainersPassesCount() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val fridgeVm = FridgeViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage()) { today }
+        advanceUntilIdle()
+
+        fridgeVm.onIntent(
+            FridgeIntent.CreateIngredient(
+                name = "Oat Milk",
+                defaultZone = StorageZone.FRIDGE,
+                trackingMode = TrackingMode.LEVEL,
+                baseUnit = UnitType.MILLILITER,
+                stapleLevel = StapleLevel.FULL,
+                lowStockThresholdText = "",
+                usualPackQtyText = "1",
+                usualPackUnit = UnitType.LITER,
+                hasInitialBatch = true,
+                initialQtyText = "1",
+                initialUnit = UnitType.LITER,
+                initialExpiryText = "",
+                initialCountText = "2",
+            ),
+        )
+        advanceUntilIdle()
+
+        val created = assertNotNull(inventory.lastCreated)
+        assertEquals(TrackingMode.LEVEL, created.trackingMode)
+        assertEquals(2, created.initialBatchCount)
+        assertNotNull(created.initialBatch)
+        assertEquals(1.0, created.initialBatch?.qty)
+        assertEquals(UnitType.LITER, created.initialBatch?.unit)
     }
 }

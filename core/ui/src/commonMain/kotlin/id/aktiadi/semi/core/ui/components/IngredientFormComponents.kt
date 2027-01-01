@@ -405,8 +405,8 @@ fun IngredientFormFields(
         }
 
         if (showMoreDetails) {
-            if (values.trackingMode == TrackingMode.EXACT) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (values.trackingMode == TrackingMode.EXACT) {
                     OutlinedTextField(
                         value = values.lowStockThresholdText,
                         onValueChange = { onValuesChange(values.copy(lowStockThresholdText = it)) },
@@ -416,26 +416,26 @@ fun IngredientFormFields(
                         enabled = enabled,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedTextField(
-                        value = values.usualPackQtyText,
-                        onValueChange = { onValuesChange(values.copy(usualPackQtyText = it)) },
-                        label = { Text("Usual pack (opt.)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
-                if (values.usualPackQtyText.isNotBlank()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        compatibleUnits.forEach { u ->
-                            FilterChip(
-                                selected = values.usualPackUnit == u,
-                                onClick = { onValuesChange(values.withUsualPackUnit(u)) },
-                                label = { Text(u.label) },
-                                enabled = enabled,
-                            )
-                        }
+                OutlinedTextField(
+                    value = values.usualPackQtyText,
+                    onValueChange = { onValuesChange(values.copy(usualPackQtyText = it)) },
+                    label = { Text("Usual pack (opt.)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (values.usualPackQtyText.isNotBlank()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    compatibleUnits.forEach { u ->
+                        FilterChip(
+                            selected = values.usualPackUnit == u,
+                            onClick = { onValuesChange(values.withUsualPackUnit(u)) },
+                            label = { Text(u.label) },
+                            enabled = enabled,
+                        )
                     }
                 }
             }
