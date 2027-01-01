@@ -65,7 +65,7 @@ git ls-files -zco --exclude-standard | xargs -0 grep -nE '<personal-firebase-pro
 - Open or update the PR against `main` following `.github/pull_request_template.md`.
 
 ## 5. Wait for CI & Rebase-Merge
-- Wait for `CI/android-and-common-tests` to succeed using a scheduled timer (never poll in a shell loop). Note: `ios-compile` is intentionally skipped on PRs.
+- Wait for `CI/android-and-common-tests` and `CI/firestore-rules-tests` to succeed using a scheduled timer (never poll in a shell loop). (iOS/watchOS builds are verified locally on macOS only — no macOS GitHub Actions job.)
 - Once green:
 ```bash
 gh pr merge <PR_NUMBER> --rebase --delete-branch

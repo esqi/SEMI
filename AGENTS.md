@@ -29,7 +29,7 @@ description: Core architectural guardrails, Firebase Spark constraints, and publ
 ## 5. Git, Review & CI Workflow
 - The default branch is **`main`**. Maintain a linear git history: squash PR commits, use **Rebase and merge** (`gh pr merge --rebase --delete-branch`), never create merge commits, and pull with `--ff-only` or `--rebase`.
 - Run an **independent subagent code review** over `git diff main` (plus untracked files) and fix High/Medium findings **before** opening or amending/force-pushing a PR.
-- Keep `GIT_DEFAULT_HASH: sha256` in GitHub Actions workflows (SHA-256 repo), keep `ios-compile` gated to `push` on `main` / `workflow_dispatch`, and keep `distribute-android.yml` auto-distributing on code `push` to `main` (skipping docs/agent-only paths, independent of `ios-compile`). Pass dynamic values to `run:` via `env:` (no raw `${{ }}` interpolation) and use randomized `GITHUB_OUTPUT` delimiters.
+- Keep `GIT_DEFAULT_HASH: sha256` in GitHub Actions workflows (SHA-256 repo), keep iOS/watchOS compilation local-only (no macOS GitHub Actions job), and keep `distribute-android.yml` auto-distributing on code `push` to `main` (skipping docs/agent-only paths). Pass dynamic values to `run:` via `env:` (no raw `${{ }}` interpolation) and use randomized `GITHUB_OUTPUT` delimiters.
 
 ## 6. Jira Ticket & Multi-Surface Documentation Process
 - **Ticket first (every task):** Before implementing any new feature, fix, or refactor, create a Jira ticket (`SEMI-XX`) using the project and site configured in git-ignored `.agents/rules/local-anchors.md`. Record the full **Specs** and **Implementation Plan** in the ticket description and transition it to `In Progress` (always discover transitions first rather than guessing IDs).

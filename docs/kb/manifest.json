@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls + Faster Stock Reduction (SEMI-6..41)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls + Faster Stock Reduction + Local-Only iOS CI (SEMI-6..42)",
     "platforms": [
       "android",
       "wear-os",

@@ -72,7 +72,7 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Rule:** Keep `env: GIT_DEFAULT_HASH: sha256` at workflow scope in `.github/workflows/ci.yml`.
 - **Why:** This repository uses Git's SHA-256 object format; without it, `actions/checkout` initializes a SHA-1 repo and fails with `fatal: couldn't find remote ref`.
 - **Files:** `.github/workflows/ci.yml`, `.github/workflows/distribute-android.yml`
-- **Check:** Verify `CI/android-and-common-tests` and `CI/ios-compile` pass the Checkout step on PRs.
+- **Check:** Verify `CI/android-and-common-tests` and `CI/firestore-rules-tests` pass the Checkout step on PRs.
 
 ## KB-012 — Compose Edge-to-Edge Nested `Scaffold`, `IME` & Display Cutouts
 - **Rule:** Set `contentWindowInsets = WindowInsets(0, 0, 0, 0)` on the outer tab shell `Scaffold` and pass `.padding(innerPadding).consumeWindowInsets(innerPadding)` to `NavHost`; scrollable screens using `imePadding()` must call `.consumeWindowInsets(innerPadding)` first; screens without a `TopAppBar` should use `WindowInsets.safeDrawing.only(Top + Horizontal)`.
