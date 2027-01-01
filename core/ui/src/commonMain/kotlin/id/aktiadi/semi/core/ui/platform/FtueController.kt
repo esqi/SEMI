@@ -21,8 +21,8 @@ enum class CoachMarkId(
     ),
     FRIDGE_QUICK_ADJUST(
         key = "fridge_quick_adjust",
-        title = "Smart FEFO Quick Adjust",
-        body = "Tap − to deduct earliest-expiring stock first, or + to top up your newest batch.",
+        title = "Smart FEFO Quick Reduce",
+        body = "Tap − to deduct earliest-expiring stock first, or open ⋮ for bigger steps, custom reduce, or clear all. Add stock from Log Purchase.",
     ),
     PURCHASE_PACK_PHOTO(
         key = "purchase_pack_photo",

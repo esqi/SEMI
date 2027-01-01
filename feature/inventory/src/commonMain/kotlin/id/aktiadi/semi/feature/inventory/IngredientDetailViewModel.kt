@@ -214,6 +214,8 @@ sealed interface IngredientDetailIntent {
         val isWaste: Boolean,
         val note: String,
     ) : IngredientDetailIntent
+    data class QuickReduce(val amountBaseQty: Double) : IngredientDetailIntent
+    data object ClearAllStock : IngredientDetailIntent
     data class ReconcileStock(val confirmedTotalText: String) : IngredientDetailIntent
     data class PhotoViewed(val kind: String) : IngredientDetailIntent
     data class LoadMergePreview(val targetId: IngredientId, val sourceId: IngredientId) : IngredientDetailIntent
@@ -381,6 +383,8 @@ class IngredientDetailViewModel(
             is IngredientDetailIntent.SplitBatch -> splitBatch(intent.batchId, intent.partQuantities)
             is IngredientDetailIntent.DeleteBatch -> deleteBatch(intent.batchId)
             is IngredientDetailIntent.AdjustBatch -> adjustBatch(intent)
+            is IngredientDetailIntent.QuickReduce -> quickReduce(intent.amountBaseQty)
+            IngredientDetailIntent.ClearAllStock -> clearAllStock()
             is IngredientDetailIntent.ReconcileStock -> reconcileStock(intent.confirmedTotalText)
             is IngredientDetailIntent.PhotoViewed -> analyticsTracker.logEvent("photo_viewed", mapOf("kind" to intent.kind))
             is IngredientDetailIntent.LoadMergePreview -> loadMergePreview(intent.targetId, intent.sourceId)
@@ -759,6 +763,64 @@ class IngredientDetailViewModel(
                 }
                 is AppResult.Failure -> {
                     errorReporter.reportIfUnexpected(res.error, "detail_adjust_stock")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun quickReduce(amountBaseQty: Double) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val ing = current.ingredient ?: return
+        if (!current.canEdit || current.isBusy || !amountBaseQty.isFinite() || amountBaseQty <= 1e-9) return
+        updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
+        viewModelScope.launch {
+            when (
+                val res = inventoryRepository.adjustStock(
+                    householdId = hid,
+                    ingredientId = ing.id,
+                    batchId = null,
+                    signedDeltaQty = -amountBaseQty,
+                    unit = ing.baseUnit,
+                    eventType = StockEventType.ADJUST,
+                    note = "Quick -",
+                )
+            ) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent(
+                        "ingredient_quick_adjusted",
+                        mapOf("direction" to "down", "mode" to ing.trackingMode.name),
+                    )
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            message = "Reduced ${QuantityFormatter.formatPretty(amountBaseQty, ing.baseUnit)}.",
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "detail_quick_reduce")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun clearAllStock() {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val ing = current.ingredient ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
+        viewModelScope.launch {
+            when (val res = inventoryRepository.clearAllStock(hid, ing.id)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("stock_cleared", mapOf("mode" to ing.trackingMode.name))
+                    updateState { it.copy(isBusy = false, message = "Cleared all stock.") }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "detail_clear_all_stock")
                     updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
                 }
             }

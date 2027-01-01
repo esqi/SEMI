@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -95,6 +96,7 @@ import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StockEventType
+import id.aktiadi.semi.core.model.StockReductionHelper
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
@@ -651,24 +653,64 @@ internal fun AdjustOrWasteDialog(
     isWaste: Boolean,
     isBusy: Boolean,
     errorMessage: String?,
+    currentStockBaseQty: Double? = null,
+    usualPackQty: Double? = null,
+    usualPackUnit: UnitType? = null,
+    allowIncrease: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (qtyText: String, unit: UnitType, isIncrease: Boolean, note: String) -> Unit,
 ) {
     var qtyText by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf(baseUnit) }
     var isIncrease by remember { mutableStateOf(false) }
+    val effectiveIncrease = allowIncrease && !isWaste && isIncrease
     var note by remember { mutableStateOf("") }
     val compatibleUnits = remember(baseUnit) { UnitType.entries.filter { it.family == baseUnit.family } }
+    val presets = remember(currentStockBaseQty, baseUnit, usualPackQty, usualPackUnit) {
+        if (currentStockBaseQty != null && currentStockBaseQty > 1e-9) {
+            StockReductionHelper.dialogPresetChips(currentStockBaseQty, baseUnit, usualPackQty, usualPackUnit)
+        } else {
+            emptyList()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isWaste) "Log Waste" else "Adjust Stock") },
+        title = {
+            Text(
+                when {
+                    isWaste -> "Log Waste"
+                    !allowIncrease -> "Reduce Stock"
+                    else -> "Adjust Stock"
+                },
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!isWaste) {
+                if (!isWaste && allowIncrease) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = !isIncrease, onClick = { isIncrease = false }, label = { Text("Remove (-)") }, enabled = !isBusy)
                         FilterChip(selected = isIncrease, onClick = { isIncrease = true }, label = { Text("Add (+)") }, enabled = !isBusy)
+                    }
+                }
+                if (!effectiveIncrease && presets.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presets.forEach { preset ->
+                            AssistChip(
+                                onClick = {
+                                    val amt = preset.quantity.amount
+                                    val rounded = kotlin.math.round(amt * 100.0) / 100.0
+                                    qtyText = if (kotlin.math.abs(amt - rounded) <= 1e-6) {
+                                        QuantityFormatter.formatCompactNumber(rounded)
+                                    } else {
+                                        amt.toString()
+                                    }
+                                    unit = preset.quantity.unit
+                                },
+                                enabled = !isBusy,
+                                label = { Text(preset.label) },
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -698,9 +740,17 @@ internal fun AdjustOrWasteDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(qtyText, unit, isIncrease, note) },
+                onClick = { onConfirm(qtyText, unit, effectiveIncrease, note) },
                 enabled = !isBusy,
-            ) { Text(if (isWaste) "Log Waste" else "Apply") }
+            ) {
+                Text(
+                    when {
+                        isWaste -> "Log Waste"
+                        !allowIncrease -> "Reduce"
+                        else -> "Apply"
+                    },
+                )
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }

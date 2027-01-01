@@ -253,6 +253,11 @@ interface InventoryRepository {
         confirmedTotalBaseQty: Double,
     ): AppResult<Unit>
     suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit>
+    suspend fun clearAllStock(
+        householdId: HouseholdId,
+        ingredientId: IngredientId,
+        note: String? = null,
+    ): AppResult<Unit> = AppResult.Failure(AppError.Unknown("Clearing all stock is not supported."))
     suspend fun cookRecipe(householdId: HouseholdId, input: CookRecipeInput): AppResult<CookRecipeResult>
     suspend fun bulkLinkCanonicalIngredients(
         householdId: HouseholdId,

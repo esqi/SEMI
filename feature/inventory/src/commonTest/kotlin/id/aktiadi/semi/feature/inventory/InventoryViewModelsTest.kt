@@ -127,6 +127,8 @@ class InventoryViewModelsTest {
         var lastAddBatchesCount: Int? = null
         var lastSplitRequest: Pair<BatchId, List<Double>>? = null
         var failSplit: AppError? = null
+        var clearedIngredientId: IngredientId? = null
+        var failClearAll: AppError? = null
 
         override fun observeIngredients(householdId: HouseholdId): Flow<List<Ingredient>> = ingredientsFlow
         override fun observeBatches(householdId: HouseholdId, ingredientId: IngredientId): Flow<List<StockBatch>> = batchesFlow
@@ -246,6 +248,15 @@ class InventoryViewModelsTest {
         }
         override suspend fun deleteBatch(householdId: HouseholdId, ingredientId: IngredientId, batchId: BatchId): AppResult<Unit> {
             lastDeletedBatchId = batchId
+            return AppResult.Success(Unit)
+        }
+        override suspend fun clearAllStock(
+            householdId: HouseholdId,
+            ingredientId: IngredientId,
+            note: String?,
+        ): AppResult<Unit> {
+            failClearAll?.let { return AppResult.Failure(it) }
+            clearedIngredientId = ingredientId
             return AppResult.Success(Unit)
         }
         override suspend fun cookRecipe(householdId: HouseholdId, input: id.aktiadi.semi.core.domain.CookRecipeInput) =
@@ -372,8 +383,8 @@ class InventoryViewModelsTest {
         assertTrue(analytics.events.any { it.first == "ingredient_created" })
         assertTrue(analytics.events.none { (_, params) -> params.values.any { it.toString().contains("Secret Truffle") } })
 
-        // Quick adjust down (-100 mL) and staple toggle
-        vm.onIntent(FridgeIntent.QuickAdjust(inventory.ingredientsFlow.value.first { it.id.value == "i1" }, isIncrease = false))
+        // Quick reduce down (-100 mL) and staple toggle
+        vm.onIntent(FridgeIntent.QuickReduce(inventory.ingredientsFlow.value.first { it.id.value == "i1" }))
         advanceUntilIdle()
         assertEquals(Triple(-100.0, UnitType.MILLILITER, StockEventType.ADJUST), inventory.lastAdjust)
 
@@ -427,7 +438,7 @@ class InventoryViewModelsTest {
         val vm = FridgeViewModel(session, households, inventory, FakePhotoStorage()) { today }
         advanceUntilIdle()
         assertFalse(vm.state.value.canEdit)
-        vm.onIntent(FridgeIntent.QuickAdjust(milk, isIncrease = true))
+        vm.onIntent(FridgeIntent.QuickReduce(milk))
         advanceUntilIdle()
         assertEquals(null, inventory.lastAdjust)
     }
@@ -1179,5 +1190,86 @@ class InventoryViewModelsTest {
         assertNotNull(created.initialBatch)
         assertEquals(1.0, created.initialBatch?.qty)
         assertEquals(UnitType.LITER, created.initialBatch?.unit)
+    }
+
+    @Test
+    fun fridgeBiggerStepCustomAdjustAndClearAllStockWork() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val analytics = FakeAnalytics()
+        val flour = Ingredient(
+            id = IngredientId("flour"),
+            name = "Flour",
+            defaultZone = StorageZone.PANTRY,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.GRAM,
+            cachedTotalQty = 1000.0,
+        )
+        inventory.ingredientsFlow.value = listOf(flour)
+        val vm = FridgeViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage(), analytics) { today }
+        val effects = mutableListOf<FridgeEffect>()
+        val job = launch { vm.effects.collect { effects.add(it) } }
+        advanceUntilIdle()
+
+        // Bigger step reduction (-500 g)
+        vm.onIntent(FridgeIntent.QuickReduce(flour, amountBaseQty = 500.0))
+        advanceUntilIdle()
+        assertEquals(Triple(-500.0, UnitType.GRAM, StockEventType.ADJUST), inventory.lastAdjust)
+
+        // Custom reduce validation error
+        vm.onIntent(FridgeIntent.CustomAdjust(flour, "0", UnitType.GRAM, isWaste = false, note = ""))
+        assertNotNull(vm.state.value.errorMessage)
+
+        // Custom reduce success emits StockAdjusted
+        vm.onIntent(FridgeIntent.CustomAdjust(flour, "1", UnitType.KILOGRAM, isWaste = false, note = "Baked bread"))
+        advanceUntilIdle()
+        assertEquals(Triple(-1.0, UnitType.KILOGRAM, StockEventType.ADJUST), inventory.lastAdjust)
+        assertTrue(effects.contains(FridgeEffect.StockAdjusted))
+
+        // Clear all stock calls repo, logs zero-PII event, and sets infoMessage
+        vm.onIntent(FridgeIntent.ClearAllStock(flour))
+        advanceUntilIdle()
+        assertEquals(flour.id, inventory.clearedIngredientId)
+        assertEquals("Cleared all stock for Flour.", vm.state.value.infoMessage)
+        val clearedEvent = analytics.events.firstOrNull { it.first == "stock_cleared" }
+        assertNotNull(clearedEvent)
+        assertEquals("EXACT", clearedEvent.second["mode"])
+        assertTrue(clearedEvent.second.values.none { it.toString().contains("Flour") })
+        job.cancel()
+    }
+
+    @Test
+    fun detailQuickReduceAndClearAllStockWorkAndHandleError() = runTest(testDispatcher) {
+        val session = InMemorySessionManager(UserId("u1"), HouseholdId("h1"))
+        val inventory = FakeInventoryRepo()
+        val analytics = FakeAnalytics()
+        val rice = Ingredient(
+            id = IngredientId("rice"),
+            name = "Rice",
+            defaultZone = StorageZone.PANTRY,
+            trackingMode = TrackingMode.EXACT,
+            baseUnit = UnitType.GRAM,
+            cachedTotalQty = 2000.0,
+        )
+        inventory.ingredientsFlow.value = listOf(rice)
+        val vm = IngredientDetailViewModel(session, FakeHouseholdRepo(), inventory, FakePhotoStorage(), analytics) { today }
+        vm.onIntent(IngredientDetailIntent.Load(rice.id))
+        advanceUntilIdle()
+
+        vm.onIntent(IngredientDetailIntent.QuickReduce(500.0))
+        advanceUntilIdle()
+        assertEquals(Triple(-500.0, UnitType.GRAM, StockEventType.ADJUST), inventory.lastAdjust)
+        assertEquals("Reduced 500 g.", vm.state.value.message)
+
+        vm.onIntent(IngredientDetailIntent.ClearAllStock)
+        advanceUntilIdle()
+        assertEquals(rice.id, inventory.clearedIngredientId)
+        assertEquals("Cleared all stock.", vm.state.value.message)
+        assertTrue(analytics.events.any { it.first == "stock_cleared" && it.second["mode"] == "EXACT" })
+
+        inventory.failClearAll = AppError.Unknown("clear failed")
+        vm.onIntent(IngredientDetailIntent.ClearAllStock)
+        advanceUntilIdle()
+        assertEquals("clear failed", vm.state.value.errorMessage)
     }
 }

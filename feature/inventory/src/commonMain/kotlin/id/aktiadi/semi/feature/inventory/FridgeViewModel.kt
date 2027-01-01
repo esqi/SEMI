@@ -197,7 +197,18 @@ sealed interface FridgeIntent {
     data class SelectZone(val zone: StorageZone?) : FridgeIntent
     data class SelectCategory(val category: IngredientCategory?) : FridgeIntent
     data class ToggleStatusFilter(val filter: FridgeStatusFilter) : FridgeIntent
-    data class QuickAdjust(val ingredient: Ingredient, val isIncrease: Boolean) : FridgeIntent
+    data class QuickReduce(
+        val ingredient: Ingredient,
+        val amountBaseQty: Double? = null,
+    ) : FridgeIntent
+    data class CustomAdjust(
+        val ingredient: Ingredient,
+        val qtyText: String,
+        val unit: UnitType,
+        val isWaste: Boolean,
+        val note: String,
+    ) : FridgeIntent
+    data class ClearAllStock(val ingredient: Ingredient) : FridgeIntent
     data class SetStapleLevel(val ingredient: Ingredient, val level: StapleLevel) : FridgeIntent
     data class ToggleWidgetPin(val ingredientId: IngredientId) : FridgeIntent
     data class CreateIngredient(
@@ -233,6 +244,7 @@ sealed interface FridgeIntent {
 
 sealed interface FridgeEffect {
     data object IngredientCreated : FridgeEffect
+    data object StockAdjusted : FridgeEffect
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -345,7 +357,9 @@ class FridgeViewModel(
 
     override fun handleIntent(intent: FridgeIntent) {
         when (intent) {
-            is FridgeIntent.QuickAdjust -> quickAdjust(intent.ingredient, intent.isIncrease)
+            is FridgeIntent.QuickReduce -> quickReduce(intent.ingredient, intent.amountBaseQty)
+            is FridgeIntent.CustomAdjust -> customAdjust(intent)
+            is FridgeIntent.ClearAllStock -> clearAllStock(intent.ingredient)
             is FridgeIntent.SetStapleLevel -> setStapleLevel(intent.ingredient, intent.level)
             is FridgeIntent.ToggleWidgetPin -> toggleWidgetPin(intent.ingredientId)
             is FridgeIntent.CreateIngredient -> createIngredient(intent)
@@ -387,12 +401,12 @@ class FridgeViewModel(
         }
     }
 
-    private fun quickAdjust(ingredient: Ingredient, isIncrease: Boolean) {
+    private fun quickReduce(ingredient: Ingredient, amountBaseQty: Double? = null) {
         val current = state.value
         val hid = current.activeHouseholdId ?: return
         if (!current.canEdit || ingredient.trackingMode != TrackingMode.EXACT || current.isBusy) return
-        val step = ingredient.baseUnit.quickAdjustStepBaseQty
-        val signedDelta = if (isIncrease) step else -step
+        val step = amountBaseQty ?: ingredient.baseUnit.quickAdjustStepBaseQty
+        if (!step.isFinite() || step <= 1e-9) return
 
         updateState { it.copy(isBusy = true, errorMessage = null) }
         viewModelScope.launch {
@@ -401,21 +415,99 @@ class FridgeViewModel(
                     householdId = hid,
                     ingredientId = ingredient.id,
                     batchId = null,
-                    signedDeltaQty = signedDelta,
+                    signedDeltaQty = -step,
                     unit = ingredient.baseUnit,
                     eventType = StockEventType.ADJUST,
-                    note = if (isIncrease) "Quick +" else "Quick -",
+                    note = "Quick -",
                 )
             ) {
                 is AppResult.Success -> {
                     analyticsTracker.logEvent(
                         "ingredient_quick_adjusted",
-                        mapOf("direction" to if (isIncrease) "up" else "down", "mode" to ingredient.trackingMode.name),
+                        mapOf("direction" to "down", "mode" to ingredient.trackingMode.name),
                     )
                     updateState { it.copy(isBusy = false) }
                 }
                 is AppResult.Failure -> {
-                    errorReporter.reportIfUnexpected(res.error, "fridge_quick_adjust")
+                    errorReporter.reportIfUnexpected(res.error, "fridge_quick_reduce")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun customAdjust(intent: FridgeIntent.CustomAdjust) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        if (!current.canEdit || current.isBusy) return
+
+        val amount = when (val p = InventoryValidation.parseOptionalPositiveDouble(intent.qtyText, "deltaQty")) {
+            is AppResult.Success -> p.data ?: 0.0
+            is AppResult.Failure -> {
+                updateState { s -> s.copy(errorMessage = p.error.message) }
+                return
+            }
+        }
+        InventoryValidation.validateDeltaQty(amount)?.let {
+            updateState { s -> s.copy(errorMessage = it.message) }
+            return
+        }
+        InventoryValidation.validateNote(intent.note)?.let {
+            updateState { s -> s.copy(errorMessage = it.message) }
+            return
+        }
+
+        val eventType = if (intent.isWaste) StockEventType.WASTE else StockEventType.ADJUST
+
+        updateState { it.copy(isBusy = true, errorMessage = null, infoMessage = null) }
+        viewModelScope.launch {
+            when (
+                val res = inventoryRepository.adjustStock(
+                    householdId = hid,
+                    ingredientId = intent.ingredient.id,
+                    batchId = null,
+                    signedDeltaQty = -amount,
+                    unit = intent.unit,
+                    eventType = eventType,
+                    note = intent.note.trim().ifEmpty { null },
+                )
+            ) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent(if (intent.isWaste) "stock_wasted" else "stock_adjusted")
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            infoMessage = if (intent.isWaste) "Waste logged." else "Stock updated.",
+                        )
+                    }
+                    emitEffect(FridgeEffect.StockAdjusted)
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "fridge_custom_adjust")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun clearAllStock(ingredient: Ingredient) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null, infoMessage = null) }
+        viewModelScope.launch {
+            when (val res = inventoryRepository.clearAllStock(hid, ingredient.id)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("stock_cleared", mapOf("mode" to ingredient.trackingMode.name))
+                    updateState {
+                        it.copy(
+                            isBusy = false,
+                            infoMessage = "Cleared all stock for ${ingredient.name}.",
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "fridge_clear_all_stock")
                     updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
                 }
             }

@@ -93,14 +93,17 @@ import id.aktiadi.semi.core.model.Money
 import id.aktiadi.semi.core.model.PhotoId
 import id.aktiadi.semi.core.model.PhotoOwnerType
 import id.aktiadi.semi.core.model.PriceHistoryEntry
+import id.aktiadi.semi.core.model.Quantity
 import id.aktiadi.semi.core.model.QuantityFormatter
 import id.aktiadi.semi.core.model.StapleLevel
 import id.aktiadi.semi.core.model.StockBatch
 import id.aktiadi.semi.core.model.StockEventType
+import id.aktiadi.semi.core.model.StockReductionHelper
 import id.aktiadi.semi.core.model.StorageZone
 import id.aktiadi.semi.core.model.Store
 import id.aktiadi.semi.core.model.StoreId
 import id.aktiadi.semi.core.model.TrackingMode
+import id.aktiadi.semi.core.model.UnitConverter
 import id.aktiadi.semi.core.model.UnitType
 import id.aktiadi.semi.core.model.displayLabel
 import id.aktiadi.semi.core.model.formatEpochMillisDate
@@ -157,6 +160,7 @@ fun IngredientDetailScreen(
     var deleteBatchTarget by remember { mutableStateOf<StockBatch?>(null) }
     var splitTarget by remember { mutableStateOf<StockBatch?>(null) }
     var confirmOutBatch by remember { mutableStateOf<Pair<StockBatch, Boolean>?>(null) } // batch to hasBackups
+    var showClearAllDialog by remember { mutableStateOf(false) }
     var adjustTarget by remember { mutableStateOf<Pair<StockBatch?, Boolean>?>(null) } // batch to isWaste
     var showReconcileDialog by remember { mutableStateOf(false) }
     var viewingPhoto by remember { mutableStateOf<Pair<String, PhotoId>?>(null) }
@@ -355,6 +359,53 @@ fun IngredientDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            if (state.canEdit && ingredient.cachedTotalQty > 1e-9) {
+                                val quickSteps = remember(
+                                    ingredient.cachedTotalQty,
+                                    ingredient.baseUnit,
+                                    ingredient.usualPackQty,
+                                    ingredient.usualPackUnit,
+                                ) {
+                                    StockReductionHelper.quickReductionOptions(ingredient).take(2)
+                                }
+                                val baseStep = ingredient.baseUnit.quickAdjustStepBaseQty
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (baseStep < ingredient.cachedTotalQty - 1e-9) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.onIntent(IngredientDetailIntent.QuickReduce(baseStep)) },
+                                            enabled = !state.isBusy,
+                                        ) {
+                                            Text("- ${QuantityFormatter.formatPretty(baseStep, ingredient.baseUnit)}")
+                                        }
+                                    }
+                                    quickSteps.forEach { option ->
+                                        OutlinedButton(
+                                            onClick = { viewModel.onIntent(IngredientDetailIntent.QuickReduce(option.amountBaseQty)) },
+                                            enabled = !state.isBusy,
+                                        ) {
+                                            Text(option.label)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                                            adjustTarget = null to false
+                                        },
+                                        enabled = !state.isBusy,
+                                    ) {
+                                        Text("Adjust…")
+                                    }
+                                    TextButton(
+                                        onClick = { showClearAllDialog = true },
+                                        enabled = !state.isBusy,
+                                    ) {
+                                        Text("Clear All", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
                         } else {
                             val realBatches = remember(state.batches) {
                                 state.batches.filter { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
@@ -419,6 +470,17 @@ fun IngredientDetailScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (state.canEdit) {
+                                    TextButton(
+                                        onClick = { showClearAllDialog = true },
+                                        enabled = !state.isBusy,
+                                    ) {
+                                        Text(
+                                            "Clear All (${realBatches.size} containers)",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             } else if (realBatches.size == 1 && ingredient.stapleLevel != StapleLevel.OUT) {
                                 val singleBatch = realBatches.first()
                                 if (ContainerSplitHelper.isOversizedContainer(singleBatch, ingredient)) {
@@ -752,12 +814,22 @@ fun IngredientDetailScreen(
 
     adjustTarget?.let { (batch, isWaste) ->
         if (ingredient != null) {
+            val stockBase = batch?.let { UnitConverter.toBase(Quantity(it.remainingQty, it.unit)) }
+                ?: ingredient.cachedTotalQty
             AdjustOrWasteDialog(
                 baseUnit = ingredient.baseUnit,
                 isWaste = isWaste,
                 isBusy = state.isBusy,
                 errorMessage = state.errorMessage,
-                onDismiss = { if (!state.isBusy) adjustTarget = null },
+                currentStockBaseQty = stockBase,
+                usualPackQty = ingredient.usualPackQty,
+                usualPackUnit = ingredient.usualPackUnit,
+                onDismiss = {
+                    if (!state.isBusy) {
+                        viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                        adjustTarget = null
+                    }
+                },
                 onConfirm = { qtyText, unit, isIncrease, note ->
                     viewModel.onIntent(
                         IngredientDetailIntent.AdjustBatch(batch?.id, qtyText, unit, isIncrease, isWaste, note),
@@ -765,6 +837,32 @@ fun IngredientDetailScreen(
                 },
             )
         }
+    }
+
+    if (showClearAllDialog && ingredient != null) {
+        val titleText = if (ingredient.trackingMode == TrackingMode.LEVEL) {
+            "Clear all containers of ${ingredient.name}?"
+        } else {
+            "Clear all ${QuantityFormatter.formatPretty(ingredient.cachedTotalQty, ingredient.baseUnit)} of ${ingredient.name}?"
+        }
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            title = { Text(titleText) },
+            text = {
+                Text("Sets stock to 0 and clears active batches. Your ingredient, recipes, and price history are kept.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAllDialog = false
+                        viewModel.onIntent(IngredientDetailIntent.ClearAllStock)
+                    },
+                ) { Text("Clear Stock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) { Text("Cancel") }
+            },
+        )
     }
 
     if (showReconcileDialog && ingredient != null) {
