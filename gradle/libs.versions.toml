@@ -20,7 +20,7 @@ androidx-credentials = "1.5.0"
 androidx-biometric = "1.4.0"
 androidx-glance = "1.2.0"
 androidx-wear-compose = "1.5.0"
-play-services-wearable = "19.0.0"
+play-services-wearable = "20.0.1"
 googleid = "1.2.1"
 
 kotlinx-coroutines = "1.11.0"
