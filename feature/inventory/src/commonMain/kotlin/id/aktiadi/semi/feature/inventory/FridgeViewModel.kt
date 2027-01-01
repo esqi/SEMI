@@ -80,6 +80,7 @@ import id.aktiadi.semi.core.domain.NoOpCanonicalIngredientRepository
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.NoOpWidgetSnapshotStore
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.WidgetSnapshotStore
 import id.aktiadi.semi.core.domain.reportIfUnexpected
@@ -212,6 +213,7 @@ sealed interface FridgeIntent {
         val initialQtyText: String,
         val initialUnit: UnitType,
         val initialExpiryText: String,
+        val initialCountText: String = "1",
         val barcodePhotoBytes: ByteArray? = null,
         val expiryPhotoBytes: ByteArray? = null,
         val kcalText: String = "",
@@ -493,7 +495,9 @@ class FridgeViewModel(
             }
         }
 
-        val initialBatchSpec = if (intent.trackingMode == TrackingMode.EXACT && intent.hasInitialBatch) {
+        val allowInitialBatch = intent.hasInitialBatch &&
+            (intent.trackingMode == TrackingMode.EXACT || intent.stapleLevel != StapleLevel.OUT)
+        val initialBatchSpec = if (allowInitialBatch) {
             val qty = when (val parsed = InventoryValidation.parseOptionalPositiveDouble(intent.initialQtyText, "qty")) {
                 is AppResult.Success -> parsed.data ?: 0.0
                 is AppResult.Failure -> {
@@ -509,6 +513,13 @@ class FridgeViewModel(
                 updateState { s -> s.copy(errorMessage = it.message) }
                 return
             }
+            val count = intent.initialCountText.trim().ifEmpty { "1" }.toIntOrNull()
+            if (count == null || count !in 1..PurchaseValidation.MAX_PACK_COUNT) {
+                updateState { s ->
+                    s.copy(errorMessage = "Container count must be between 1 and ${PurchaseValidation.MAX_PACK_COUNT}.")
+                }
+                return
+            }
             val expiry = when (val parsed = InventoryValidation.parseOptionalLocalDate(intent.initialExpiryText)) {
                 is AppResult.Success -> parsed.data
                 is AppResult.Failure -> {
@@ -516,7 +527,7 @@ class FridgeViewModel(
                     return
                 }
             }
-            Triple(qty, intent.initialUnit, expiry)
+            InitialBatchSpec(qty = qty, unit = intent.initialUnit, expiry = expiry, count = count)
         } else {
             null
         }
@@ -600,16 +611,17 @@ class FridgeViewModel(
                     lowStockThreshold = threshold,
                     usualPackQty = packQty,
                     usualPackUnit = packUnit,
-                    initialBatch = initialBatchSpec?.let { (qty, unit, expiry) ->
+                    initialBatch = initialBatchSpec?.let { spec ->
                         BatchInput(
                             zone = intent.defaultZone,
-                            qty = qty,
-                            unit = unit,
-                            expiryDate = expiry,
+                            qty = spec.qty,
+                            unit = spec.unit,
+                            expiryDate = spec.expiry,
                             barcodePhotoId = barcodePhotoId,
                             expiryPhotoId = expiryPhotoId,
                         )
                     },
+                    initialBatchCount = initialBatchSpec?.count ?: 1,
                     nutritionPer100Unit = nutrition,
                     category = intent.category,
                     canonicalIngredientId = resolvedCanonicalId,
@@ -674,6 +686,13 @@ class FridgeViewModel(
             }
         }
     }
+
+    private data class InitialBatchSpec(
+        val qty: Double,
+        val unit: UnitType,
+        val expiry: LocalDate?,
+        val count: Int,
+    )
 }
 
 val inventoryModule = module {

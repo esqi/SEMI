@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-31",
+  "updatedAt": "2027-01-01",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge (SEMI-6..39)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls (SEMI-6..40)",
     "platforms": [
       "android",
       "wear-os",

@@ -75,6 +75,7 @@ import id.aktiadi.semi.core.domain.NoOpPurchaseRepository
 import id.aktiadi.semi.core.domain.NoOpWidgetSnapshotStore
 import id.aktiadi.semi.core.domain.PhotoStorage
 import id.aktiadi.semi.core.domain.PurchaseRepository
+import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.domain.WidgetSnapshotStore
@@ -201,7 +202,9 @@ sealed interface IngredientDetailIntent {
         val keepExpiryPhotoId: PhotoId?,
         val newBarcodeBytes: ByteArray?,
         val newExpiryBytes: ByteArray?,
+        val countText: String = "1",
     ) : IngredientDetailIntent
+    data class SplitBatch(val batchId: BatchId, val partQuantities: List<Double>) : IngredientDetailIntent
     data class DeleteBatch(val batchId: BatchId) : IngredientDetailIntent
     data class AdjustBatch(
         val batchId: BatchId?,
@@ -226,6 +229,7 @@ sealed interface IngredientDetailEffect {
     data object MergeCompletedInPlace : IngredientDetailEffect
     data object IngredientUpdated : IngredientDetailEffect
     data object BatchSaved : IngredientDetailEffect
+    data object BatchSplit : IngredientDetailEffect
     data object StockAdjusted : IngredientDetailEffect
 }
 
@@ -374,6 +378,7 @@ class IngredientDetailViewModel(
             is IngredientDetailIntent.SetStapleLevel -> setStapleLevel(intent.level)
             IngredientDetailIntent.DeleteIngredient -> deleteIngredient()
             is IngredientDetailIntent.SaveBatch -> saveBatch(intent)
+            is IngredientDetailIntent.SplitBatch -> splitBatch(intent.batchId, intent.partQuantities)
             is IngredientDetailIntent.DeleteBatch -> deleteBatch(intent.batchId)
             is IngredientDetailIntent.AdjustBatch -> adjustBatch(intent)
             is IngredientDetailIntent.ReconcileStock -> reconcileStock(intent.confirmedTotalText)
@@ -547,6 +552,18 @@ class IngredientDetailViewModel(
             updateState { s -> s.copy(errorMessage = it.message) }
             return
         }
+        val count = if (intent.editingBatch == null) {
+            val parsed = intent.countText.trim().ifEmpty { "1" }.toIntOrNull()
+            if (parsed == null || parsed !in 1..PurchaseValidation.MAX_PACK_COUNT) {
+                updateState { s ->
+                    s.copy(errorMessage = "Count must be between 1 and ${PurchaseValidation.MAX_PACK_COUNT}.")
+                }
+                return
+            }
+            parsed
+        } else {
+            1
+        }
         InventoryValidation.validateUnitCompatible(intent.unit, ing.baseUnit)?.let {
             updateState { s -> s.copy(errorMessage = it.message) }
             return
@@ -613,17 +630,27 @@ class IngredientDetailViewModel(
                     expiryPhotoId = expiryId,
                 )
 
-                val res = if (intent.editingBatch == null) {
-                    inventoryRepository.addBatch(hid, ing.id, input)
-                } else {
-                    inventoryRepository.updateBatch(hid, ing.id, intent.editingBatch.id, input)
+                val res = when {
+                    intent.editingBatch != null -> inventoryRepository.updateBatch(hid, ing.id, intent.editingBatch.id, input)
+                    count > 1 -> inventoryRepository.addBatches(hid, ing.id, input, count)
+                    else -> inventoryRepository.addBatch(hid, ing.id, input)
                 }
 
                 when (res) {
                     is AppResult.Success -> {
                         committed = true
-                        analyticsTracker.logEvent(if (intent.editingBatch == null) "batch_added" else "batch_edited")
-                        updateState { it.copy(isBusy = false, message = if (intent.editingBatch == null) "Batch added." else "Batch updated.") }
+                        if (intent.editingBatch == null) {
+                            analyticsTracker.logEvent("batch_added", mapOf("count" to count.toString()))
+                        } else {
+                            analyticsTracker.logEvent("batch_edited")
+                        }
+                        val okMsg = when {
+                            intent.editingBatch != null -> "Batch updated."
+                            count > 1 -> "Added $count containers."
+                            ing.trackingMode == TrackingMode.LEVEL -> "Container added."
+                            else -> "Batch added."
+                        }
+                        updateState { it.copy(isBusy = false, message = okMsg) }
                         emitEffect(IngredientDetailEffect.BatchSaved)
                     }
                     is AppResult.Failure -> {
@@ -636,6 +663,27 @@ class IngredientDetailViewModel(
                     withContext(NonCancellable) {
                         uploadedPhotoIds.forEach { photoStorage.deletePhoto(hid, it) }
                     }
+                }
+            }
+        }
+    }
+
+    private fun splitBatch(batchId: BatchId, partQuantities: List<Double>) {
+        val current = state.value
+        val hid = current.activeHouseholdId ?: return
+        val ing = current.ingredient ?: return
+        if (!current.canEdit || current.isBusy) return
+        updateState { it.copy(isBusy = true, errorMessage = null, message = null) }
+        viewModelScope.launch {
+            when (val res = inventoryRepository.splitBatch(hid, ing.id, batchId, partQuantities)) {
+                is AppResult.Success -> {
+                    analyticsTracker.logEvent("batch_split", mapOf("parts" to partQuantities.size.toString()))
+                    updateState { it.copy(isBusy = false, message = "Split into ${partQuantities.size} containers.") }
+                    emitEffect(IngredientDetailEffect.BatchSplit)
+                }
+                is AppResult.Failure -> {
+                    errorReporter.reportIfUnexpected(res.error, "detail_split_batch")
+                    updateState { it.copy(isBusy = false, errorMessage = res.error.message) }
                 }
             }
         }

@@ -80,6 +80,7 @@ import id.aktiadi.semi.core.domain.UpdateIngredientInput
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.BatchId
 import id.aktiadi.semi.core.model.CanonicalIngredientCatalog
+import id.aktiadi.semi.core.model.ContainerSplitHelper
 import id.aktiadi.semi.core.model.CurrencySpec
 import id.aktiadi.semi.core.model.ExpiryEvaluator
 import id.aktiadi.semi.core.model.FreshnessStatus
@@ -154,6 +155,8 @@ fun IngredientDetailScreen(
     var editingBatchId by rememberSaveable { mutableStateOf<String?>(null) }
     val editingBatch = editingBatchId?.let { id -> state.batches.firstOrNull { it.id.value == id } }
     var deleteBatchTarget by remember { mutableStateOf<StockBatch?>(null) }
+    var splitTarget by remember { mutableStateOf<StockBatch?>(null) }
+    var confirmOutBatch by remember { mutableStateOf<Pair<StockBatch, Boolean>?>(null) } // batch to hasBackups
     var adjustTarget by remember { mutableStateOf<Pair<StockBatch?, Boolean>?>(null) } // batch to isWaste
     var showReconcileDialog by remember { mutableStateOf(false) }
     var viewingPhoto by remember { mutableStateOf<Pair<String, PhotoId>?>(null) }
@@ -186,6 +189,7 @@ fun IngredientDetailScreen(
                     showBatchSheet = false
                     editingBatchId = null
                 }
+                IngredientDetailEffect.BatchSplit -> splitTarget = null
                 IngredientDetailEffect.StockAdjusted -> {
                     adjustTarget = null
                     showReconcileDialog = false
@@ -392,7 +396,18 @@ fun IngredientDetailScreen(
                                 StapleLevel.entries.forEach { lvl ->
                                     FilterChip(
                                         selected = ingredient.stapleLevel == lvl,
-                                        onClick = { if (state.canEdit) viewModel.onIntent(IngredientDetailIntent.SetStapleLevel(lvl)) },
+                                        onClick = {
+                                            if (state.canEdit) {
+                                                val openBatch = realBatches.firstOrNull()
+                                                if (lvl == StapleLevel.OUT && openBatch != null &&
+                                                    ContainerSplitHelper.isOversizedContainer(openBatch, ingredient)
+                                                ) {
+                                                    confirmOutBatch = openBatch to (realBatches.size > 1)
+                                                } else {
+                                                    viewModel.onIntent(IngredientDetailIntent.SetStapleLevel(lvl))
+                                                }
+                                            }
+                                        },
                                         enabled = state.canEdit && !state.isBusy,
                                         label = { Text(lvl.name.lowercase().replaceFirstChar(Char::uppercase)) },
                                     )
@@ -404,6 +419,44 @@ fun IngredientDetailScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            } else if (realBatches.size == 1 && ingredient.stapleLevel != StapleLevel.OUT) {
+                                val singleBatch = realBatches.first()
+                                if (ContainerSplitHelper.isOversizedContainer(singleBatch, ingredient)) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Open container (${QuantityFormatter.formatPretty(singleBatch.remainingQty, singleBatch.unit)}) is larger than your usual pack. Split it so Out finishes 1 pack?",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (state.canEdit) {
+                                                TextButton(
+                                                    onClick = {
+                                                        viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                                                        splitTarget = singleBatch
+                                                    },
+                                                    enabled = !state.isBusy,
+                                                ) {
+                                                    Text("Split")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Marking Out finishes the entire ${QuantityFormatter.formatPretty(singleBatch.remainingQty, singleBatch.unit)} container. Use Split or Adjust below if this is multiple packs.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                         val n = ingredient.nutritionPer100Unit
@@ -493,11 +546,15 @@ fun IngredientDetailScreen(
                         canEdit = state.canEdit,
                         isBusy = state.isBusy,
                         containerBadge = containerBadge,
-                        showQuantityAdjustActions = ingredient.trackingMode == TrackingMode.EXACT,
+                        showQuantityAdjustActions = true,
                         onEdit = {
                             editingBatchId = batch.id.value
                             viewModel.onIntent(IngredientDetailIntent.ClearMessages)
                             showBatchSheet = true
+                        },
+                        onSplit = {
+                            viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                            splitTarget = batch
                         },
                         onAdjust = {
                             viewModel.onIntent(IngredientDetailIntent.ClearMessages)
@@ -619,6 +676,9 @@ fun IngredientDetailScreen(
             editing = editingBatch,
             isBusy = state.isBusy,
             errorMessage = state.errorMessage,
+            trackingMode = ingredient.trackingMode,
+            usualPackQty = ingredient.usualPackQty,
+            usualPackUnit = ingredient.usualPackUnit,
             onDismiss = {
                 if (!state.isBusy) {
                     showBatchSheet = false
@@ -630,6 +690,63 @@ fun IngredientDetailScreen(
                 viewingPhoto = title to photoId
             },
             onSave = { viewModel.onIntent(it) },
+        )
+    }
+
+    splitTarget?.let { target ->
+        if (ingredient != null) {
+            SplitContainerDialog(
+                batch = target,
+                ingredient = ingredient,
+                isBusy = state.isBusy,
+                errorMessage = state.errorMessage,
+                onDismiss = { if (!state.isBusy) splitTarget = null },
+                onConfirm = { parts ->
+                    viewModel.onIntent(IngredientDetailIntent.SplitBatch(target.id, parts))
+                },
+            )
+        }
+    }
+
+    confirmOutBatch?.let { (target, hasBackups) ->
+        AlertDialog(
+            onDismissRequest = { confirmOutBatch = null },
+            title = { Text("Finish entire ${QuantityFormatter.formatPretty(target.remainingQty, target.unit)} container?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        if (hasBackups) {
+                            "This open container is larger than your usual pack. Split it first to finish just one pack, or finish the entire container (which opens the next backup as Full)."
+                        } else {
+                            "This container is larger than your usual pack. Split it first to finish just one pack, or mark the entire amount out."
+                        },
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            confirmOutBatch = null
+                            viewModel.onIntent(IngredientDetailIntent.SetStapleLevel(StapleLevel.OUT))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (hasBackups) "Finish Container" else "Mark All Out",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmOutBatch = null
+                        viewModel.onIntent(IngredientDetailIntent.ClearMessages)
+                        splitTarget = target
+                    },
+                ) { Text("Split Container") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOutBatch = null }) { Text("Cancel") }
+            },
         )
     }
 
@@ -704,6 +821,7 @@ private fun BatchCard(
     containerBadge: String? = null,
     showQuantityAdjustActions: Boolean = true,
     onEdit: () -> Unit,
+    onSplit: () -> Unit = {},
     onAdjust: () -> Unit,
     onWaste: () -> Unit,
     onDelete: () -> Unit,
@@ -778,6 +896,9 @@ private fun BatchCard(
                     if (showQuantityAdjustActions) {
                         TextButton(onClick = onAdjust, enabled = !isBusy) { Text("Adjust") }
                         TextButton(onClick = onWaste, enabled = !isBusy) { Text("Log Waste") }
+                    }
+                    if (batch.remainingQty > 1e-9 && batch.remainingQty.isFinite()) {
+                        TextButton(onClick = onSplit, enabled = !isBusy) { Text("Split") }
                     }
                     TextButton(onClick = onEdit, enabled = !isBusy) { Text("Edit") }
                     TextButton(onClick = onDelete, enabled = !isBusy) {

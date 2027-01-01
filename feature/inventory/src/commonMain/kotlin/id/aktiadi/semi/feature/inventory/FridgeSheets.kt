@@ -76,6 +76,7 @@ import id.aktiadi.semi.core.domain.InventoryValidation
 import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.PhotoStorage
+import id.aktiadi.semi.core.domain.PurchaseValidation
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CanonicalIngredient
@@ -138,6 +139,7 @@ internal fun AddIngredientSheet(
     var addInitialBatch by remember { mutableStateOf(true) }
     var initialQtyText by remember { mutableStateOf("") }
     var initialUnit by remember { mutableStateOf(UnitType.GRAM) }
+    var initialCountText by remember { mutableStateOf("1") }
     var initialExpiryText by remember { mutableStateOf("") }
     var barcodeBytes by remember { mutableStateOf<ByteArray?>(null) }
     var expiryBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -173,6 +175,9 @@ internal fun AddIngredientSheet(
                     if (next.baseUnit != form.baseUnit) {
                         initialUnit = next.baseUnit
                     }
+                    if (next.trackingMode != form.trackingMode) {
+                        addInitialBatch = next.trackingMode == TrackingMode.EXACT
+                    }
                     form = next
                 },
                 enabled = !isBusy,
@@ -181,14 +186,32 @@ internal fun AddIngredientSheet(
                 canonicalCatalog = canonicalCatalog,
             )
 
-            if (form.trackingMode == TrackingMode.EXACT) {
+            if (form.trackingMode == TrackingMode.LEVEL) {
+                Text("Initial staple level", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StapleLevel.entries.forEach { lvl ->
+                        FilterChip(
+                            selected = stapleLevel == lvl,
+                            onClick = { stapleLevel = lvl },
+                            label = { Text(lvl.name.lowercase().replaceFirstChar(Char::uppercase)) },
+                            enabled = !isBusy,
+                        )
+                    }
+                }
+            }
+
+            if (form.trackingMode == TrackingMode.EXACT || stapleLevel != StapleLevel.OUT) {
                 HorizontalDivider()
+                val isLevel = form.trackingMode == TrackingMode.LEVEL
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Add starting stock batch", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (isLevel) "Record starting containers (optional)" else "Add starting stock batch",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                     FilterChip(
                         selected = addInitialBatch,
                         onClick = { addInitialBatch = !addInitialBatch },
@@ -198,12 +221,34 @@ internal fun AddIngredientSheet(
                 }
 
                 if (addInitialBatch) {
+                    val parsedCount = initialCountText.trim().ifEmpty { "1" }.toIntOrNull()
+                    val countInvalid = parsedCount == null || parsedCount !in 1..PurchaseValidation.MAX_PACK_COUNT
+                    val parsedQty = initialQtyText.trim().replace(',', '.').toDoubleOrNull()
+                    val countHelper = when {
+                        countInvalid -> "Enter a number between 1 and ${PurchaseValidation.MAX_PACK_COUNT}"
+                        parsedCount > 1 && parsedQty != null && parsedQty > 0.0 -> {
+                            val label = if (isLevel) "containers" else "batches"
+                            "Creates $parsedCount separate ${QuantityFormatter.formatPretty(parsedQty, initialUnit)} $label"
+                        }
+                        else -> null
+                    }
                     OutlinedTextField(
                         value = initialQtyText,
                         onValueChange = { initialQtyText = it },
-                        label = { Text("Qty") },
+                        label = { Text(if (isLevel) "Qty per container" else "Qty") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = initialCountText,
+                        onValueChange = { initialCountText = it.filter(Char::isDigit).take(2) },
+                        label = { Text(if (isLevel) "Containers (1–${PurchaseValidation.MAX_PACK_COUNT})" else "Batches (1–${PurchaseValidation.MAX_PACK_COUNT})") },
+                        isError = countInvalid,
+                        supportingText = countHelper?.let { msg -> { Text(msg) } },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -264,18 +309,6 @@ internal fun AddIngredientSheet(
                         onRemovePhoto = { expiryBytes = null },
                     )
                 }
-            } else {
-                Text("Initial staple level", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StapleLevel.entries.forEach { lvl ->
-                        FilterChip(
-                            selected = stapleLevel == lvl,
-                            onClick = { stapleLevel = lvl },
-                            label = { Text(lvl.name.lowercase().replaceFirstChar(Char::uppercase)) },
-                            enabled = !isBusy,
-                        )
-                    }
-                }
             }
 
             (localPhotoError ?: errorMessage)?.let { ErrorBanner(it) }
@@ -296,6 +329,7 @@ internal fun AddIngredientSheet(
                             initialQtyText = initialQtyText,
                             initialUnit = initialUnit,
                             initialExpiryText = initialExpiryText,
+                            initialCountText = initialCountText,
                             barcodePhotoBytes = barcodeBytes,
                             expiryPhotoBytes = expiryBytes,
                             kcalText = form.kcalText,
