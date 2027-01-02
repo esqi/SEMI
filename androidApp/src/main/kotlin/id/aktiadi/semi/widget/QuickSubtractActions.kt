@@ -16,7 +16,7 @@ class QuickSubtractActionCallback : ActionCallback {
         parameters: ActionParameters,
     ) {
         val ingredientId = parameters[IngredientIdParam] ?: return
-        WidgetStockActions.subtract(ingredientId, platform = "android_glance")
+        val _ = WidgetStockActions.subtract(ingredientId, platform = "android_glance")
         QuickSubtractWidget().updateAll(context)
     }
 }
@@ -27,7 +27,7 @@ class QuickUndoActionCallback : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        WidgetStockActions.undoLast(platform = "android_glance")
+        val _ = WidgetStockActions.undoLast(platform = "android_glance")
         QuickSubtractWidget().updateAll(context)
     }
 }
@@ -38,7 +38,7 @@ class QuickRefreshActionCallback : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        WidgetStockActions.refresh()
+        val _ = WidgetStockActions.refresh()
         QuickSubtractWidget().updateAll(context)
     }
 }

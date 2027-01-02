@@ -70,6 +70,10 @@ android {
     }
 }
 
+kotlin {
+    returnValueCheckerMode.set(org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode.Full)
+}
+
 dependencies {
     implementation(projects.composeApp)
     implementation(libs.androidx.core.ktx)

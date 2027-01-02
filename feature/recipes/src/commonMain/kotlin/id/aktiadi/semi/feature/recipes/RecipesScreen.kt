@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -388,7 +389,18 @@ fun RecipesScreen(
     viewModel: RecipesViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val visible = state.visibleDishes
+    val visible = remember(
+        state.groupedDishes,
+        state.scopeFilter,
+        state.selectedBucket,
+        state.searchQuery,
+    ) { state.visibleDishes }
+    val (globalCount, privateCount) = remember(state.groupedDishes) {
+        var globals = 0
+        var privates = 0
+        state.groupedDishes.forEach { if (it.isPrivate) privates++ else globals++ }
+        globals to privates
+    }
     var discardMealId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(viewModel) {
@@ -417,7 +429,7 @@ fun RecipesScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(contentType = "header") {
                 Spacer(Modifier.height(8.dp))
                 Text("Recipes & Leftovers", style = MaterialTheme.typography.headlineSmall)
                 Text(
@@ -433,10 +445,14 @@ fun RecipesScreen(
             }
 
             if (state.leftovers.isNotEmpty()) {
-                item {
+                item(contentType = "section_header") {
                     Text("Eat First (Leftovers)", style = MaterialTheme.typography.titleMedium)
                 }
-                items(state.leftovers, key = { "meal-${it.id.value}" }) { meal ->
+                items(
+                    items = state.leftovers,
+                    key = { "meal-${it.id.value}" },
+                    contentType = { "leftover" },
+                ) { meal ->
                     LeftoverMealCard(
                         meal = meal,
                         currencyCode = state.currencyCode,
@@ -453,7 +469,7 @@ fun RecipesScreen(
             }
 
             if (state.groupedDishes.isNotEmpty()) {
-                item {
+                item(contentType = "search") {
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = { viewModel.onIntent(RecipesIntent.SearchChanged(it)) },
@@ -462,7 +478,7 @@ fun RecipesScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                item {
+                item(contentType = "scope_filters") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = state.scopeFilter == RecipeScopeFilter.ALL,
@@ -472,16 +488,16 @@ fun RecipesScreen(
                         FilterChip(
                             selected = state.scopeFilter == RecipeScopeFilter.GLOBAL,
                             onClick = { viewModel.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.GLOBAL)) },
-                            label = { Text("Global (${state.groupedDishes.count { !it.isPrivate }})") },
+                            label = { Text("Global ($globalCount)") },
                         )
                         FilterChip(
                             selected = state.scopeFilter == RecipeScopeFilter.PRIVATE,
                             onClick = { viewModel.onIntent(RecipesIntent.SelectScope(RecipeScopeFilter.PRIVATE)) },
-                            label = { Text("Private (${state.groupedDishes.count { it.isPrivate }})") },
+                            label = { Text("Private ($privateCount)") },
                         )
                     }
                 }
-                item {
+                item(contentType = "bucket_filters") {
                     CoachMarkEffect(id = CoachMarkId.RECIPES_MATCHER, condition = state.groupedDishes.isNotEmpty())
                     FlowRow(
                         modifier = Modifier.coachMarkTarget(CoachMarkId.RECIPES_MATCHER),
@@ -512,7 +528,7 @@ fun RecipesScreen(
             }
 
             when {
-                state.groupedDishes.isEmpty() -> item {
+                state.groupedDishes.isEmpty() -> item(contentType = "empty") {
                     EmptyStateView(
                         title = "No recipes saved yet",
                         subtitle = "Create global or private recipes to match against your fridge, estimate cost & GGL per serving, and save leftovers for tomorrow.",
@@ -520,13 +536,17 @@ fun RecipesScreen(
                         onAction = if (state.canEdit) onCreateRecipe else null,
                     )
                 }
-                visible.isEmpty() -> item {
+                visible.isEmpty() -> item(contentType = "empty") {
                     EmptyStateView(
                         title = "No matching recipes",
                         subtitle = "Try clearing your search or selecting a different filter.",
                     )
                 }
-                else -> items(visible, key = { it.group?.id?.value ?: "${it.bestMatch.recipe.scope.name}-${it.bestMatch.recipe.id.value}" }) { dish ->
+                else -> items(
+                    items = visible,
+                    key = { it.group?.id?.value ?: "${it.bestMatch.recipe.scope.name}-${it.bestMatch.recipe.id.value}" },
+                    contentType = { "dish" },
+                ) { dish ->
                     DishGroupCard(
                         dish = dish,
                         onClick = {
@@ -537,7 +557,7 @@ fun RecipesScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(72.dp)) }
+            item(contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
         }
     }
 

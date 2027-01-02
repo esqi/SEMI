@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2027-01-01",
+  "updatedAt": "2027-01-02",
   "project": {
     "name": "SEMI",
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls + Faster Stock Reduction + Local-Only iOS CI (SEMI-6..42)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls + Faster Stock Reduction + Local-Only iOS CI + Credential Autofill, Compose Perf & Return-Value Checking (SEMI-6..43)",
     "platforms": [
       "android",
       "wear-os",
@@ -119,7 +119,7 @@
     "androidxBiometric": "1.4.0",
     "androidxGlance": "1.2.0",
     "androidxWearCompose": "1.5.0",
-    "playServicesWearable": "19.0.0",
+    "playServicesWearable": "20.0.1",
     "kotlinxCoroutines": "1.11.0",
     "kotlinxSerialization": "1.13.0",
     "kotlinxDatetime": "0.9.1",
@@ -804,6 +804,21 @@
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt",
         "core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestorePurchaseRepository.kt",
         "iosApp/SEMIWatch/WatchModels.swift"
+      ]
+    },
+    {
+      "id": "KB-021",
+      "category": "compose-and-kotlin",
+      "symptom": "Email sign-in/up unmounts AuthScreen before autofill commit() runs, rotation wipes typed password, CoachMarkTargetNode misses static ID updates, or ReturnValueCheckerMode.Full rejects uncaptured values.",
+      "rootCause": "Firebase Auth fires authStateChanged before updateProfile/bestEffortEnsureUserProfile return; DisposableEffect.onDispose fires on rotation; ModifierNodeElement.update does not guarantee onGloballyPositioned; ScalingLazyListScope.items in Wear Compose 1.5.0 lacks contentType.",
+      "fix": "Keep AuthScreen mounted while isEmailAuthInFlight is true (cleared right after autofillManager.commit() + ClearSensitiveFields, or on failure) and rely on ViewModel.onCleared() instead of DisposableEffect.onDispose. In CoachMarkTargetNode.updateId re-register via currentValueOf(LocalCoachMarkRegistry) + requireLayoutCoordinates() when attached. Enable ReturnValueCheckerMode.Full (PascalCase) on KMP, :androidApp, and :wearApp with explicit val _ = ... only on intentionally best-effort calls.",
+      "files": [
+        "composeApp/src/commonMain/kotlin/id/aktiadi/semi/App.kt",
+        "feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/AuthScreen.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CoachMarkHost.kt",
+        "build-logic/src/main/kotlin/SemiKmpLibraryConventionPlugin.kt",
+        "androidApp/build.gradle.kts",
+        "wearApp/build.gradle.kts"
       ]
     }
   ]

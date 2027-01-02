@@ -33,10 +33,17 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -73,6 +80,7 @@ data class AuthState(
     val password: String = "",
     val isPasswordVisible: Boolean = false,
     val isLoading: Boolean = false,
+    val isEmailAuthInFlight: Boolean = false,
     val errorMessage: String? = null,
     val showResetDialog: Boolean = false,
     val resetEmail: String = "",
@@ -94,9 +102,12 @@ sealed interface AuthIntent {
     data object Submit : AuthIntent
     data class GoogleTokenReceived(val result: AppResult<String>) : AuthIntent
     data object ClearError : AuthIntent
+    data object ClearSensitiveFields : AuthIntent
 }
 
-sealed interface AuthEffect
+sealed interface AuthEffect {
+    data object CommitAutofill : AuthEffect
+}
 
 class AuthViewModel(
     private val authRepository: AuthRepository,
@@ -131,6 +142,7 @@ class AuthViewModel(
             resetErrorMessage = null,
         )
         AuthIntent.ClearError -> state.copy(errorMessage = null)
+        AuthIntent.ClearSensitiveFields -> state.copy(password = "", isEmailAuthInFlight = false)
         AuthIntent.SubmitPasswordReset, AuthIntent.Submit -> state
         is AuthIntent.GoogleTokenReceived -> state
     }
@@ -198,7 +210,7 @@ class AuthViewModel(
             return
         }
 
-        updateState { it.copy(isLoading = true, errorMessage = null) }
+        updateState { it.copy(isLoading = true, isEmailAuthInFlight = true, errorMessage = null) }
         viewModelScope.launch {
             val result = when (current.mode) {
                 AuthMode.SIGN_IN -> authRepository.signInWithEmail(current.email, current.password)
@@ -208,13 +220,16 @@ class AuthViewModel(
                 is AppResult.Success -> {
                     val event = if (current.mode == AuthMode.SIGN_IN) "auth_sign_in" else "auth_sign_up"
                     analyticsTracker.logEvent(event, mapOf("method" to "email"))
-                    updateState { it.copy(password = "", isLoading = false, errorMessage = null) }
+                    // Keep password and isEmailAuthInFlight momentarily so App keeps AuthScreen mounted
+                    // until LocalAutofillManager.commit() runs; ClearSensitiveFields resets both right after.
+                    updateState { it.copy(isLoading = false, errorMessage = null) }
+                    emitEffect(AuthEffect.CommitAutofill)
                 }
                 is AppResult.Failure -> {
                     val errorType = result.error.analyticsType()
                     analyticsTracker.logEvent("auth_error", mapOf("method" to "email", "error_type" to errorType))
                     errorReporter.reportIfUnexpected(result.error, "auth_email_${current.mode.name.lowercase()}")
-                    updateState { it.copy(isLoading = false, errorMessage = result.error.message) }
+                    updateState { it.copy(isLoading = false, isEmailAuthInFlight = false, errorMessage = result.error.message) }
                 }
             }
         }
@@ -247,19 +262,41 @@ class AuthViewModel(
             }
         }
     }
+    override fun onCleared() {
+        updateState { it.copy(password = "", isEmailAuthInFlight = false) }
+        super.onCleared()
+    }
 }
 
 internal const val PRIVACY_POLICY_URL = "https://semi.aktiadi.id/privacy"
 
 @Composable
 fun AuthScreen(
+    onEmailAuthInFlightChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AuthViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
+    val autofillManager = LocalAutofillManager.current
     val launchGoogleSignIn = rememberGoogleSignInLauncher { result ->
         viewModel.onIntent(AuthIntent.GoogleTokenReceived(result))
+    }
+
+    val currentOnEmailAuthInFlightChanged by rememberUpdatedState(onEmailAuthInFlightChanged)
+
+    SideEffect(state.isEmailAuthInFlight) {
+        currentOnEmailAuthInFlightChanged(state.isEmailAuthInFlight)
+    }
+
+    LaunchedEffect(viewModel, autofillManager) {
+        viewModel.effects.collect { effect ->
+            if (effect is AuthEffect.CommitAutofill) {
+                autofillManager?.commit()
+                viewModel.onIntent(AuthIntent.ClearSensitiveFields)
+                currentOnEmailAuthInFlightChanged(false)
+            }
+        }
     }
 
     Column(
@@ -319,7 +356,9 @@ fun AuthScreen(
                         onValueChange = { viewModel.onIntent(AuthIntent.DisplayNameChanged(it)) },
                         label = { Text("Your name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.PersonFullName },
                         enabled = !state.isLoading,
                     )
                 }
@@ -330,7 +369,15 @@ fun AuthScreen(
                     label = { Text("Email") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentType = if (state.mode == AuthMode.SIGN_IN) {
+                                ContentType.EmailAddress + ContentType.Username
+                            } else {
+                                ContentType.EmailAddress + ContentType.NewUsername
+                            }
+                        },
                     enabled = !state.isLoading,
                 )
 
@@ -364,7 +411,15 @@ fun AuthScreen(
                         }
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentType = if (state.mode == AuthMode.SIGN_IN) {
+                                ContentType.Password
+                            } else {
+                                ContentType.NewPassword
+                            }
+                        },
                     enabled = !state.isLoading,
                 )
 
@@ -462,7 +517,9 @@ fun AuthScreen(
                         singleLine = true,
                         enabled = !state.isResettingPassword,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.EmailAddress },
                     )
                     state.resetErrorMessage?.let { err ->
                         Text(

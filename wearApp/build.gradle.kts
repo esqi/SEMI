@@ -68,6 +68,10 @@ android {
     }
 }
 
+kotlin {
+    returnValueCheckerMode.set(org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode.Full)
+}
+
 dependencies {
     implementation(projects.core.model)
     implementation(libs.kotlinx.serialization.json)

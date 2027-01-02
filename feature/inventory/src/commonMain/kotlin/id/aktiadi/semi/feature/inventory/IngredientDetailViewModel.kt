@@ -477,7 +477,7 @@ class IngredientDetailViewModel(
             ) {
                 is AppResult.Success -> {
                     if (intent.canonicalIngredientId != null && intent.name.isNotBlank()) {
-                        canonicalIngredientRepository.appendAlias(intent.canonicalIngredientId, intent.name.trim())
+                        val _ = canonicalIngredientRepository.appendAlias(intent.canonicalIngredientId, intent.name.trim())
                     }
                     updateState { it.copy(isBusy = false, message = "Ingredient updated.") }
                     emitEffect(IngredientDetailEffect.IngredientUpdated)
@@ -665,7 +665,9 @@ class IngredientDetailViewModel(
             } finally {
                 if (!committed && uploadedPhotoIds.isNotEmpty()) {
                     withContext(NonCancellable) {
-                        uploadedPhotoIds.forEach { photoStorage.deletePhoto(hid, it) }
+                        uploadedPhotoIds.forEach {
+                            val _ = photoStorage.deletePhoto(hid, it)
+                        }
                     }
                 }
             }
@@ -897,9 +899,9 @@ class IngredientDetailViewModel(
                     val merged = res.data
                     val pinned = widgetSnapshotStore.getPinnedIds(hid)
                     if (sourceId in pinned) {
-                        widgetSnapshotStore.togglePin(hid, sourceId)
+                        val _ = widgetSnapshotStore.togglePin(hid, sourceId)
                         if (targetId !in pinned) {
-                            widgetSnapshotStore.togglePin(hid, targetId)
+                            val _ = widgetSnapshotStore.togglePin(hid, targetId)
                         }
                     }
                     analyticsTracker.logEvent(

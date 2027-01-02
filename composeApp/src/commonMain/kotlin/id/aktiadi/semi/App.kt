@@ -196,17 +196,24 @@ fun SemiApp() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            when (val current = authState) {
-                AuthState.Loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-                AuthState.Unauthenticated -> {
+            var holdAuthForAutofill by remember { mutableStateOf(false) }
+            val showAuth = authState == AuthState.Unauthenticated ||
+                (authState is AuthState.Authenticated && holdAuthForAutofill)
+            if (showAuth) {
+                if (authState == AuthState.Unauthenticated) {
                     LaunchedEffect(Unit) { analyticsTracker.logScreenView("auth") }
-                    AuthScreen()
                 }
-                is AuthState.Authenticated -> {
+                // Keep a single AuthScreen call site so the same ViewModel and fields stay mounted
+                // across Firebase's early authStateChanged until LocalAutofillManager.commit() completes.
+                AuthScreen(onEmailAuthInFlightChanged = { holdAuthForAutofill = it })
+            } else {
+                when (val current = authState) {
+                    AuthState.Loading, AuthState.Unauthenticated -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    is AuthState.Authenticated -> {
                     val focusManager = LocalFocusManager.current
                     val keyboardController = LocalSoftwareKeyboardController.current
                     var hasUnlockedOnce by remember(current.userId) { mutableStateOf(!appLockState.isLocked) }
@@ -303,7 +310,7 @@ fun SemiApp() {
                                                     isSigningOut = true
                                                     scope.launch {
                                                         try {
-                                                            authRepository.signOut()
+                                                            val _ = authRepository.signOut()
                                                             DeepLinkHandler.consume()
                                                             sessionManager.clearSession()
                                                             AppLockController.resetOnSignOut()
@@ -360,7 +367,7 @@ fun SemiApp() {
                                 onSignOut = {
                                     scope.launch {
                                         // Unconditional reset acts as an anti-lockout escape hatch even if signOut() fails offline.
-                                        authRepository.signOut()
+                                        val _ = authRepository.signOut()
                                         DeepLinkHandler.consume()
                                         sessionManager.clearSession()
                                         AppLockController.resetOnSignOut()
@@ -370,6 +377,7 @@ fun SemiApp() {
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -727,7 +727,7 @@ class FridgeViewModel(
                         val createdName = intent.name.trim()
                         if (createdName.isNotEmpty()) {
                             if (resolvedCanonicalId != null) {
-                                canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
+                                val _ = canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
                             } else {
                                 val canonicalRes = canonicalIngredientRepository.createOrReuse(
                                     CreateCanonicalIngredientInput(
@@ -741,11 +741,13 @@ class FridgeViewModel(
                                     ),
                                 )
                                 if (canonicalRes is AppResult.Success) {
-                                    resolvedCanonicalId = canonicalRes.data.id
-                                    inventoryRepository.bulkLinkCanonicalIngredients(
+                                    val linkRes = inventoryRepository.bulkLinkCanonicalIngredients(
                                         hid,
                                         mapOf(res.data.id to (canonicalRes.data.id to canonicalRes.data.form)),
                                     )
+                                    if (linkRes is AppResult.Success) {
+                                        resolvedCanonicalId = canonicalRes.data.id
+                                    }
                                 }
                             }
                         }
@@ -772,7 +774,9 @@ class FridgeViewModel(
             } finally {
                 if (!committed && uploadedPhotoIds.isNotEmpty()) {
                     withContext(NonCancellable) {
-                        uploadedPhotoIds.forEach { photoStorage.deletePhoto(hid, it) }
+                        uploadedPhotoIds.forEach {
+                            val _ = photoStorage.deletePhoto(hid, it)
+                        }
                     }
                 }
             }

@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -744,5 +745,48 @@ class HouseholdViewModelsTest {
         advanceUntilIdle()
         assertEquals("Offline", vm.state.value.resetErrorMessage)
         assertTrue(analytics.events.any { it.first == "auth_password_reset" && it.second["outcome"] == "error" })
+    }
+
+    @Test
+    fun authViewModelEmitsCommitAutofillOnEmailSuccessOnlyAndClearsPassword() = runTest(testDispatcher) {
+        val repo = FakeAuthRepo()
+        val vm = AuthViewModel(repo, FakeAnalyticsTracker(), FakeErrorReporter())
+        val effects = mutableListOf<AuthEffect>()
+        val collectJob = launch { vm.effects.collect { effects.add(it) } }
+
+        // Validation failure must not emit CommitAutofill.
+        vm.onIntent(AuthIntent.Submit)
+        advanceUntilIdle()
+        assertTrue(effects.isEmpty())
+        assertEquals(false, vm.state.value.isEmailAuthInFlight)
+
+        // Email sign-in success emits CommitAutofill before clearing password.
+        vm.onIntent(AuthIntent.EmailChanged("chef@example.com"))
+        vm.onIntent(AuthIntent.PasswordChanged("secret123"))
+        vm.onIntent(AuthIntent.Submit)
+        advanceUntilIdle()
+        assertEquals(listOf<AuthEffect>(AuthEffect.CommitAutofill), effects)
+        assertEquals("secret123", vm.state.value.password)
+        assertEquals(true, vm.state.value.isEmailAuthInFlight)
+
+        vm.onIntent(AuthIntent.ClearSensitiveFields)
+        assertEquals("", vm.state.value.password)
+        assertEquals(false, vm.state.value.isEmailAuthInFlight)
+
+        // Email sign-up success also emits CommitAutofill.
+        vm.onIntent(AuthIntent.ModeChanged(AuthMode.SIGN_UP))
+        vm.onIntent(AuthIntent.DisplayNameChanged("Chef"))
+        vm.onIntent(AuthIntent.PasswordChanged("newpass123"))
+        vm.onIntent(AuthIntent.Submit)
+        advanceUntilIdle()
+        assertEquals(2, effects.size)
+        assertEquals(AuthEffect.CommitAutofill, effects.last())
+        assertEquals("newpass123", vm.state.value.password)
+        assertEquals(true, vm.state.value.isEmailAuthInFlight)
+
+        vm.onIntent(AuthIntent.ClearSensitiveFields)
+        assertEquals("", vm.state.value.password)
+        assertEquals(false, vm.state.value.isEmailAuthInFlight)
+        collectJob.cancel()
     }
 }

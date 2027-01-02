@@ -576,7 +576,7 @@ fun IngredientDetailScreen(
             }
 
             if (state.batches.isEmpty()) {
-                item {
+                item(contentType = "empty") {
                     EmptyStateView(
                         title = if (ingredient.trackingMode == TrackingMode.LEVEL) "No containers recorded" else "No active batches",
                         subtitle = if (ingredient.trackingMode == TrackingMode.LEVEL) {
@@ -587,7 +587,11 @@ fun IngredientDetailScreen(
                     )
                 }
             } else {
-                itemsIndexed(state.batches, key = { _, b -> b.id.value }) { _, batch ->
+                itemsIndexed(
+                    items = state.batches,
+                    key = { _, b -> b.id.value },
+                    contentType = { _, _ -> "batch" },
+                ) { _, batch ->
                     val containerBadge = if (ingredient.trackingMode == TrackingMode.LEVEL) {
                         when {
                             batch.remainingQty <= 1e-9 || !batch.remainingQty.isFinite() -> "Empty"

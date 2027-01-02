@@ -306,8 +306,9 @@ class FirestoreInventoryRepository(
             ?: return AppResult.Failure(AppError.PermissionDenied("Sign in required."))
         return runInventoryCall {
             val ingRef = ingredientsRef(householdId).document(ingredientId.value)
-            ingRef.get().toActiveIngredientOrNull()
-                ?: throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            if (ingRef.get().toActiveIngredientOrNull() == null) {
+                throw IllegalStateException("NOT_FOUND: ingredient ${ingredientId.value}")
+            }
             val activeBatches = fetchActiveBatches(householdId, ingredientId)
             val realBatches = activeBatches.filter { it.remainingQty > 1e-9 && it.remainingQty.isFinite() }
             if (level != StapleLevel.OUT) {
@@ -1963,7 +1964,7 @@ class FirestoreInventoryRepository(
 
     private suspend fun bestEffortDeletePhoto(householdId: HouseholdId, photoId: PhotoId) {
         try {
-            photoStorage.deletePhoto(householdId, photoId)
+            val _ = photoStorage.deletePhoto(householdId, photoId)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

@@ -358,16 +358,20 @@ fun RecipeDetailScreen(
 
                 val nutrition = state.nutritionEstimate
                 if (nutrition != null && nutrition.coveredIngredients > 0) {
-                    item {
+                    item(contentType = "nutrition_card") {
                         NutritionSummaryCard(estimate = nutrition)
                     }
                 }
 
-                item {
+                item(contentType = "section_header") {
                     Text("Ingredients (${recipe.ingredients.size})", style = MaterialTheme.typography.titleMedium)
                 }
 
-                itemsIndexed(recipe.ingredients) { _, req ->
+                itemsIndexed(
+                    items = recipe.ingredients,
+                    key = { index, req -> "${req.canonicalIngredientId?.value ?: req.ingredientId.value}-${req.form?.name.orEmpty()}-$index" },
+                    contentType = { _, _ -> "recipe_ingredient" },
+                ) { _, req ->
                     val linked = when {
                         req.canonicalIngredientId != null ->
                             state.ingredientsById.values.firstOrNull { it.canonicalIngredientId == req.canonicalIngredientId }
@@ -438,7 +442,7 @@ fun RecipeDetailScreen(
                 }
 
                 if (state.deficitEstimates.isNotEmpty()) {
-                    item {
+                    item(contentType = "deficit_card") {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -510,10 +514,14 @@ fun RecipeDetailScreen(
                 }
 
                 if (recipe.steps.isNotEmpty()) {
-                    item {
+                    item(contentType = "section_header") {
                         Text("Steps (${recipe.steps.size})", style = MaterialTheme.typography.titleMedium)
                     }
-                    itemsIndexed(recipe.steps) { index, step ->
+                    itemsIndexed(
+                        items = recipe.steps,
+                        key = { index, _ -> "step-$index" },
+                        contentType = { _, _ -> "recipe_step" },
+                    ) { index, step ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -533,7 +541,7 @@ fun RecipeDetailScreen(
                     }
                 }
 
-                item { Spacer(Modifier.height(24.dp)) }
+                item(contentType = "spacer") { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
