@@ -22,15 +22,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -40,8 +39,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,7 +56,7 @@ class CoachMarkRegistry {
     private val targets = mutableStateMapOf<CoachMarkId, Rect>()
 
     fun update(id: CoachMarkId, rect: Rect) {
-        if (rect.width > 0f && rect.height > 0f) {
+        if (rect.width > 0f && rect.height > 0f && targets[id] != rect) {
             targets[id] = rect
         }
     }
@@ -66,13 +70,52 @@ class CoachMarkRegistry {
 
 val LocalCoachMarkRegistry = compositionLocalOf<CoachMarkRegistry?> { null }
 
-fun Modifier.coachMarkTarget(id: CoachMarkId): Modifier = composed {
-    val registry = LocalCoachMarkRegistry.current
-    DisposableEffect(registry, id) {
-        onDispose { registry?.remove(id) }
+fun Modifier.coachMarkTarget(id: CoachMarkId): Modifier = this then CoachMarkTargetElement(id)
+
+private data class CoachMarkTargetElement(
+    val id: CoachMarkId,
+) : ModifierNodeElement<CoachMarkTargetNode>() {
+    override fun create(): CoachMarkTargetNode = CoachMarkTargetNode(id)
+
+    override fun update(node: CoachMarkTargetNode) {
+        node.updateId(id)
     }
-    this.onGloballyPositioned { coords ->
-        registry?.update(id, coords.boundsInRoot())
+}
+
+private class CoachMarkTargetNode(
+    private var id: CoachMarkId,
+) : Modifier.Node(),
+    GlobalPositionAwareModifierNode,
+    CompositionLocalConsumerModifierNode {
+    private var lastRegistry: CoachMarkRegistry? = null
+
+    fun updateId(newId: CoachMarkId) {
+        if (id != newId) {
+            lastRegistry?.remove(id)
+            id = newId
+            if (isAttached) {
+                val registry = currentValueOf(LocalCoachMarkRegistry)
+                lastRegistry = registry
+                val coords = requireLayoutCoordinates()
+                if (coords.isAttached) {
+                    registry?.update(id, coords.boundsInRoot())
+                }
+            }
+        }
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        val registry = currentValueOf(LocalCoachMarkRegistry)
+        if (lastRegistry != null && lastRegistry !== registry) {
+            lastRegistry?.remove(id)
+        }
+        lastRegistry = registry
+        registry?.update(id, coordinates.boundsInRoot())
+    }
+
+    override fun onDetach() {
+        lastRegistry?.remove(id)
+        lastRegistry = null
     }
 }
 
@@ -82,7 +125,9 @@ fun CoachMarkEffect(
     condition: Boolean = true,
 ) {
     val registry = LocalCoachMarkRegistry.current
-    val hasTarget = registry?.get(id) != null
+    val hasTarget by remember(registry, id) {
+        derivedStateOf { registry?.get(id) != null }
+    }
     LaunchedEffect(id, condition, hasTarget) {
         if (condition && hasTarget) {
             FtueController.enqueueIfUnseen(id)
@@ -98,34 +143,46 @@ fun CoachMarkHost(
     content: @Composable () -> Unit,
 ) {
     val registry = remember { CoachMarkRegistry() }
-    val ftueState by FtueController.state.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(LocalCoachMarkRegistry provides registry) {
         Box(modifier = modifier.fillMaxSize()) {
             content()
-
-            val activeId = ftueState.activeCoachMark
-            val targetRect = activeId?.let { registry.get(it) }
-            LaunchedEffect(activeId, targetRect) {
-                if (activeId != null && targetRect == null) {
-                    FtueController.deferActive()
-                }
-            }
-            if (activeId != null && targetRect != null) {
-                CoachMarkOverlay(
-                    coachMark = activeId,
-                    targetRect = targetRect,
-                    onGotIt = {
-                        val dismissed = FtueController.dismissActive()
-                        if (dismissed != null) onStepDismissed(dismissed)
-                    },
-                    onSkipAll = {
-                        FtueController.skipAllCoachMarks()
-                        onTourSkipped()
-                    },
-                )
-            }
+            CoachMarkOverlayLayer(
+                registry = registry,
+                onStepDismissed = onStepDismissed,
+                onTourSkipped = onTourSkipped,
+            )
         }
+    }
+}
+
+@Composable
+private fun CoachMarkOverlayLayer(
+    registry: CoachMarkRegistry,
+    onStepDismissed: (CoachMarkId) -> Unit,
+    onTourSkipped: () -> Unit,
+) {
+    val ftueState by FtueController.state.collectAsStateWithLifecycle()
+    val activeId = ftueState.activeCoachMark
+    val targetRect = activeId?.let { registry.get(it) }
+    LaunchedEffect(activeId, targetRect) {
+        if (activeId != null && targetRect == null) {
+            FtueController.deferActive()
+        }
+    }
+    if (activeId != null && targetRect != null) {
+        CoachMarkOverlay(
+            coachMark = activeId,
+            targetRect = targetRect,
+            onGotIt = {
+                val dismissed = FtueController.dismissActive()
+                if (dismissed != null) onStepDismissed(dismissed)
+            },
+            onSkipAll = {
+                FtueController.skipAllCoachMarks()
+                onTourSkipped()
+            },
+        )
     }
 }
 

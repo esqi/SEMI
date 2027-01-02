@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -128,6 +129,7 @@ fun ShoppingScreen(
     viewModel: ShoppingViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val grouped = remember(state.resolvedItems, state.groupBy) { state.groupedItems }
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var showCapDialog by rememberSaveable { mutableStateOf(false) }
     var showFitDialog by rememberSaveable { mutableStateOf(false) }
@@ -160,7 +162,7 @@ fun ShoppingScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(contentType = "header") {
                 Spacer(Modifier.height(8.dp))
                 Text("Shopping List", style = MaterialTheme.typography.headlineSmall)
                 state.message?.let { msg ->
@@ -174,7 +176,7 @@ fun ShoppingScreen(
             }
 
             // Live Basket Meter & Trip Budget Cap card
-            item {
+            item(contentType = "basket_card") {
                 CoachMarkEffect(id = CoachMarkId.SHOPPING_BUDGET_COMPLETE, condition = state.resolvedItems.isNotEmpty())
                 val basket = state.basketSummary
                 val cap = basket.budgetCapMinor
@@ -281,7 +283,7 @@ fun ShoppingScreen(
             }
 
             // Filter & Action chips
-            item {
+            item(contentType = "filters") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChip(
                         selected = state.priceMode == PriceMode.LOWEST,
@@ -334,7 +336,7 @@ fun ShoppingScreen(
             }
 
             if (state.resolvedItems.isEmpty()) {
-                item {
+                item(contentType = "empty") {
                     EmptyStateView(
                         title = "Your shopping list is empty",
                         subtitle = "Add missing items from recipes, tap Sync Low Stock, or add items manually.",
@@ -356,15 +358,19 @@ fun ShoppingScreen(
                     )
                 }
             } else {
-                state.groupedItems.forEach { (groupName, groupEntries) ->
-                    item(key = "hdr-$groupName") {
+                grouped.forEach { (groupName, groupEntries) ->
+                    item(key = "hdr-$groupName", contentType = "group_header") {
                         Text(
                             text = "$groupName (${groupEntries.size})",
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    items(groupEntries, key = { it.item.id.value }) { entry ->
+                    items(
+                        items = groupEntries,
+                        key = { it.item.id.value },
+                        contentType = { "shopping_item" },
+                    ) { entry ->
                         ShoppingItemRow(
                             entry = entry,
                             currencyCode = state.currencyCode,
@@ -384,14 +390,18 @@ fun ShoppingScreen(
             }
 
             if (state.recentPurchases.isNotEmpty()) {
-                item {
+                item(contentType = "section_header") {
                     Text(
                         text = "Recent Purchases",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
-                items(state.recentPurchases, key = { "pur-${it.id.value}" }) { purchase ->
+                items(
+                    items = state.recentPurchases,
+                    key = { "pur-${it.id.value}" },
+                    contentType = { "purchase" },
+                ) { purchase ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()

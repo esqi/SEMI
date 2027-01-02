@@ -905,7 +905,7 @@ class LogPurchaseViewModel(
                     val createdName = intent.name.trim()
                     if (createdName.isNotEmpty()) {
                         if (resolvedCanonicalId != null) {
-                            canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
+                            val _ = canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
                         } else {
                             val canonicalRes = canonicalIngredientRepository.createOrReuse(
                                 CreateCanonicalIngredientInput(
@@ -920,7 +920,7 @@ class LogPurchaseViewModel(
                             )
                             if (canonicalRes is AppResult.Success) {
                                 resolvedCanonicalId = canonicalRes.data.id
-                                inventoryRepository.bulkLinkCanonicalIngredients(
+                                val _ = inventoryRepository.bulkLinkCanonicalIngredients(
                                     hid,
                                     mapOf(res.data.id to (canonicalRes.data.id to canonicalRes.data.form)),
                                 )
@@ -1192,7 +1192,7 @@ class LogPurchaseViewModel(
         if (photoIds.isEmpty()) return
         withContext(NonCancellable) {
             for (photoId in photoIds) {
-                photoStorage.deletePhoto(householdId, photoId)
+                val _ = photoStorage.deletePhoto(householdId, photoId)
             }
         }
     }

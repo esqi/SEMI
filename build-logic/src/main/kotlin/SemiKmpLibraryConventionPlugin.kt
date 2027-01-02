@@ -6,6 +6,7 @@ import org.gradle.api.plugins.ExtensionAware
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode
 
 class SemiKmpLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
@@ -22,6 +23,7 @@ class SemiKmpLibraryConventionPlugin : Plugin<Project> {
 
         extensions.configure<KotlinMultiplatformExtension> {
             jvmToolchain(25)
+            returnValueCheckerMode.set(ReturnValueCheckerMode.Full)
             compilerOptions {
                 freeCompilerArgs.add("-Xexpect-actual-classes")
             }

@@ -545,7 +545,7 @@ class RecipeEditorViewModel(
                     val createdName = intent.name.trim()
                     if (createdName.isNotEmpty()) {
                         if (resolvedCanonicalId != null) {
-                            canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
+                            val _ = canonicalIngredientRepository.appendAlias(resolvedCanonicalId, createdName)
                         } else {
                             val canon = canonicalIngredientRepository.createOrReuse(
                                 CreateCanonicalIngredientInput(
@@ -559,7 +559,7 @@ class RecipeEditorViewModel(
                                 ),
                             )
                             if (canon is AppResult.Success) {
-                                inventoryRepository.bulkLinkCanonicalIngredients(
+                                val _ = inventoryRepository.bulkLinkCanonicalIngredients(
                                     hid,
                                     mapOf(res.data.id to (canon.data.id to canon.data.form)),
                                 )
@@ -957,7 +957,11 @@ fun RecipeEditorScreen(
                 }
             }
 
-            itemsIndexed(state.recipeIngredients) { index, item ->
+            itemsIndexed(
+                items = state.recipeIngredients,
+                key = { index, item -> "${item.canonicalIngredientId?.value ?: item.ingredientId.value}-${item.form?.name.orEmpty()}-$index" },
+                contentType = { _, _ -> "recipe_ingredient" },
+            ) { index, item ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -993,7 +997,7 @@ fun RecipeEditorScreen(
                 }
             }
 
-            item {
+            item(contentType = "steps_header") {
                 Text("Steps (${state.steps.size})", style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -1021,7 +1025,11 @@ fun RecipeEditorScreen(
                 }
             }
 
-            itemsIndexed(state.steps) { index, step ->
+            itemsIndexed(
+                items = state.steps,
+                key = { index, _ -> "step-$index" },
+                contentType = { _, _ -> "recipe_step" },
+            ) { index, step ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

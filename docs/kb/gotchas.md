@@ -1,10 +1,10 @@
 ---
 id: semi-gotchas
 audience: ai-agents
-updated: 2026-12-26
+updated: 2027-01-02
 ---
 
-# SEMI Engineering Gotchas (`KB-001`–`KB-016`)
+# SEMI Engineering Gotchas (`KB-001`–`KB-021`)
 
 Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equivalent lives in [`manifest.json`](manifest.json).
 
@@ -127,3 +127,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** `updateBatch` allows `qty = 0` (`allowZero = true`); counting zero-qty batches as open/backup containers triggers bogus `"opened next backup"` states and leaves `activeBatchCount = 0` with `stapleLevel = FULL`. Missing `decodeIfPresent` breaks existing watch snapshots on upgrade.
 - **Files:** `firestore.rules`, `core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/DateAndTextHelpers.kt`, `WidgetModels.kt`, `core/data-firebase/src/commonMain/kotlin/id/aktiadi/semi/core/data/firebase/FirestoreInventoryRepository.kt`, `FirestorePurchaseRepository.kt`, `iosApp/SEMIWatch/WatchModels.swift`
 - **Check:** `./gradlew testAndroidHostTest :wearApp:testDebugUnitTest :composeApp:compileKotlinIosSimulatorArm64` and `emulators:exec --only firestore "npm --prefix rules-tests test"`.
+
+## KB-021 — Credential Autofill Commit Ordering, Compose `Modifier.Node` & Kotlin `2.5.0` `ReturnValueCheckerMode.Full`
+- **Rule:** On `AuthScreen`, keep `AuthScreen` mounted in `App.kt` while `isEmailAuthInFlight` is true (using `holdAuthForAutofill`) so Firebase's early `authStateChanged` does not unmount fields before `LocalAutofillManager.current?.commit()` runs after `AuthEffect.CommitAutofill`; then dispatch `AuthIntent.ClearSensitiveFields` and clear `holdAuthForAutofill` (rely on `AuthViewModel.onCleared()` instead of `DisposableEffect.onDispose` so rotation does not wipe typed passwords). In `CoachMarkHost`, use `ModifierNodeElement` + `CoachMarkTargetNode` (re-registering `newId` in `updateId` when attached), deduplicate `CoachMarkRegistry.update`, derive presence with `derivedStateOf`, and isolate overlay collection in `CoachMarkOverlayLayer`. Keep `returnValueCheckerMode.set(ReturnValueCheckerMode.Full)` (PascalCase enum) on KMP, `:androidApp`, and `:wearApp`, using explicit `val _ = ...` only for intentionally best-effort calls. Note: `ScalingLazyListScope.items` in Wear Compose `1.5.0` has no `contentType` parameter.
+- **Why:** Clearing `password` synchronously before `commit()` saves empty credentials; `Modifier.composed` and reading `registry.get(id)` directly cause extra subcomposition/recomposition on scroll; `ReturnValueCheckerMode.Full` catches silently dropped `AppResult` or repository return values.
+- **Files:** `composeApp/src/commonMain/kotlin/id/aktiadi/semi/App.kt`, `feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/AuthScreen.kt`, `core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CoachMarkHost.kt`, `build-logic/src/main/kotlin/SemiKmpLibraryConventionPlugin.kt`, `androidApp/build.gradle.kts`, `wearApp/build.gradle.kts`
+- **Check:** `./gradlew -Pkotlin.incremental=false detekt testAndroidHostTest koverVerify :androidApp:assembleDebug :wearApp:assembleDebug :wearApp:testDebugUnitTest :composeApp:compileKotlinIosSimulatorArm64`

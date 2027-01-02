@@ -448,7 +448,11 @@ fun LogPurchaseScreen(
                     }
                 }
             } else {
-                itemsIndexed(state.draftLines) { index, line ->
+                itemsIndexed(
+                    items = state.draftLines,
+                    key = { index, line -> "${line.ingredientId.value}-${line.packQty}-${line.unit.name}-${line.totalPriceMinor}-$index" },
+                    contentType = { _, _ -> "draft_line" },
+                ) { index, line ->
                     val taxLine = allocation.lines.getOrNull(index)
                     val effectivePriceMinor = taxLine?.finalPriceMinor ?: line.totalPriceMinor
                     val totalQty = line.packQty * line.packCount
@@ -553,7 +557,7 @@ fun LogPurchaseScreen(
             }
 
             // Purchase-wide tax card
-            item {
+            item(contentType = "tax_card") {
                 PurchaseTaxCard(
                     state = state,
                     taxCalc = taxCalc,
@@ -564,7 +568,7 @@ fun LogPurchaseScreen(
             }
 
             // Receipt photos card
-            item {
+            item(contentType = "receipt_photos") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -597,7 +601,11 @@ fun LogPurchaseScreen(
                         }
                         if (state.existingReceiptPhotoIds.isNotEmpty() || state.draftPhotos.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                itemsIndexed(state.existingReceiptPhotoIds, key = { _, p -> "existing-${p.value}" }) { idx, photoId ->
+                                itemsIndexed(
+                                    items = state.existingReceiptPhotoIds,
+                                    key = { _, p -> "existing-${p.value}" },
+                                    contentType = { _, _ -> "existing_photo" },
+                                ) { idx, photoId ->
                                     FilterChip(
                                         selected = true,
                                         onClick = {
@@ -611,7 +619,11 @@ fun LogPurchaseScreen(
                                         },
                                     )
                                 }
-                                itemsIndexed(state.draftPhotos, key = { _, p -> "new-${p.localId}" }) { idx, photo ->
+                                itemsIndexed(
+                                    items = state.draftPhotos,
+                                    key = { _, p -> "new-${p.localId}" },
+                                    contentType = { _, _ -> "draft_photo" },
+                                ) { idx, photo ->
                                     FilterChip(
                                         selected = true,
                                         onClick = { viewModel.onIntent(LogPurchaseIntent.RemoveReceiptPhoto(photo.localId)) },

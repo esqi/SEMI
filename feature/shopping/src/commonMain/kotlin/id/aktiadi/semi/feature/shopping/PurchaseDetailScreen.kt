@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -342,11 +342,15 @@ fun PurchaseDetailScreen(
                     }
                 }
 
-                item {
+                item(contentType = "section_header") {
                     Text("Line Items", style = MaterialTheme.typography.titleMedium)
                 }
 
-                items(purchase.lineItems) { line ->
+                itemsIndexed(
+                    items = purchase.lineItems,
+                    key = { idx, line -> "${line.ingredientId.value}-$idx" },
+                    contentType = { _, _ -> "purchase_line" },
+                ) { _, line ->
                     val refLabel = line.unit.pricingReferenceUnit.label
                     val linePackQty = line.packQty
                     val qtySummary = if ((line.packCount ?: 1) > 1 && linePackQty != null) {

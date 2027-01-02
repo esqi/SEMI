@@ -387,7 +387,15 @@ fun FridgeScreen(
                 )
             }
 
-            val items = state.visibleIngredients
+            val items = remember(
+                state.ingredients,
+                state.searchQuery,
+                state.selectedZone,
+                state.selectedCategory,
+                state.statusFilter,
+                state.pinnedIngredientIds,
+                state.today,
+            ) { state.visibleIngredients }
             CoachMarkEffect(id = CoachMarkId.FRIDGE_QUICK_ADJUST, condition = items.isNotEmpty() && state.canEdit)
             if (items.isEmpty()) {
                 val hasFilters = state.searchQuery.isNotBlank() ||
@@ -419,7 +427,11 @@ fun FridgeScreen(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(items.size, key = { idx -> items[idx].id.value }) { idx ->
+                    items(
+                        count = items.size,
+                        key = { idx -> items[idx].id.value },
+                        contentType = { "ingredient" },
+                    ) { idx ->
                         val ingredient = items[idx]
                         IngredientCard(
                             ingredient = ingredient,
@@ -448,7 +460,7 @@ fun FridgeScreen(
                             },
                         )
                     }
-                    item { Spacer(Modifier.height(72.dp)) }
+                    item(contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
                 }
             }
         }
