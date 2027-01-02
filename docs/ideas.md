@@ -46,6 +46,7 @@ Pick whichever way is easiest for you:
 | **Merge Duplicate Ingredients** | Merge two same-unit-family ingredients from Ingredient Detail (or a dismissible Fridge **Possible duplicates** hint) with live preview, `Swap` keep/remove picker, `EXACT ↔ LEVEL` support, and automatic re-parenting of batches, recipes, price history, purchases, shopping items & widget pins. | Shipped (`SEMI-39`) |
 | **Faster Stock Reduction** | Deplete stock quickly without `+` additions on Fridge cards (additions go via Log Purchase or Ingredient Detail): base step + promoted bigger step (`1 pack` or largest step), overflow menu (**Custom reduce…**, more steps, **Clear all stock**), and one-tap preset chips (`1 pack`, steps, `Half`, `All`). | Shipped (`SEMI-41`) |
 | **Invite Landing Page & App Links** | Static Firebase Hosting page at `semi.aktiadi.id/join/{code}` with verified Android App Links (`assetlinks.json`), Copy Code, and Firebase App Distribution beta download fallback. | Shipped (`SEMI-24`) |
+| **Tester Bug Report & Feedback** | Submit bug reports, ideas, or feedback from **Manage Home**, **Sign In**, or `semi.aktiadi.id/feedback` with optional `<= 150 KB` screenshots, non-PII diagnostics, Email (`support@aktiadi.id`), and pre-filled GitHub Issues that auto-sync to Jira (zero Firestore pollution). | Shipped (`SEMI-44`) |
 
 ### Later Ideas (Phases 2–4)
 

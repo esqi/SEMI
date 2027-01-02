@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: "No GitHub account? Send feedback via SEMI website"
+    url: https://semi.aktiadi.id/feedback
+    about: Submit bug reports, ideas, or feedback via email without creating a GitHub account.
