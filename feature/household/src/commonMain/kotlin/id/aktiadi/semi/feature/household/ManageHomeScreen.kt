@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import id.aktiadi.semi.core.domain.ReauthCredential
 import id.aktiadi.semi.core.domain.SessionManager
 import id.aktiadi.semi.core.domain.reportIfUnexpected
 import id.aktiadi.semi.core.model.CurrencySpec
+import id.aktiadi.semi.core.model.FeedbackArea
 import id.aktiadi.semi.core.model.Household
 import id.aktiadi.semi.core.model.HouseholdId
 import id.aktiadi.semi.core.model.HouseholdInvite
@@ -152,6 +154,11 @@ sealed interface ManageHomeIntent {
     data class BiometricLockToggled(val enabled: Boolean) : ManageHomeIntent
     data class ThemeModeChanged(val mode: ThemeMode) : ManageHomeIntent
     data object ReplayQuickGuide : ManageHomeIntent
+    data class TrackFeedback(
+        val channel: String,
+        val category: String,
+        val hasScreenshot: Boolean,
+    ) : ManageHomeIntent
 }
 
 sealed interface ManageHomeEffect {
@@ -305,6 +312,15 @@ class ManageHomeViewModel(
                 analyticsTracker.logEvent("ftue_replayed")
                 updateState { it.copy(message = "Quick guide & tips reset.", errorMessage = null) }
             }
+            is ManageHomeIntent.TrackFeedback -> analyticsTracker.logEvent(
+                "feedback_submitted",
+                mapOf(
+                    "screen" to "manage_home",
+                    "channel" to intent.channel,
+                    "category" to intent.category,
+                    "has_screenshot" to intent.hasScreenshot,
+                ),
+            )
             else -> Unit
         }
     }
@@ -599,6 +615,7 @@ fun ManageHomeScreen(
     var removeTarget by remember { mutableStateOf<HouseholdMember?>(null) }
     var revokeInviteCode by remember { mutableStateOf<String?>(null) }
     var transferTarget by remember { mutableStateOf<HouseholdMember?>(null) }
+    var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
     var biometricStatusMessage by remember { mutableStateOf<String?>(null) }
     var biometricAvailability by remember(biometricAuthenticator) {
         mutableStateOf(biometricAuthenticator.availability())
@@ -900,6 +917,13 @@ fun ManageHomeScreen(
                         Text("Replay Quick Guide")
                     }
                     OutlinedButton(
+                        onClick = { showFeedbackSheet = true },
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Send Feedback / Report a Bug")
+                    }
+                    OutlinedButton(
                         onClick = {
                             try {
                                 uriHandler.openUri(PRIVACY_POLICY_URL)
@@ -1082,6 +1106,17 @@ fun ManageHomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLeaveConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showFeedbackSheet) {
+        FeedbackSheet(
+            screenName = "Manage Home",
+            defaultArea = FeedbackArea.FRIDGE,
+            onDismiss = { showFeedbackSheet = false },
+            onFeedbackSent = { channel, category, hasScreenshot ->
+                viewModel.onIntent(ManageHomeIntent.TrackFeedback(channel, category.analyticsKey, hasScreenshot))
             },
         )
     }

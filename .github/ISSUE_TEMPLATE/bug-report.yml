@@ -1,0 +1,67 @@
+name: "🐛 Report a Bug"
+description: Report a crash, incorrect stock/price calculation, or unexpected behavior in SEMI
+title: "[Bug]: "
+labels: ["bug", "tester-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping test **SEMI**! Please **do not include** passwords, emails, household names, or invite codes.
+        You can drag and drop or paste screenshots directly into the **What went wrong?** box below.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Fridge & Pantry Stock
+        - Recipes & Meal Ideas
+        - Shopping List & Stores
+        - Sharing / Household
+        - Widgets & Watch
+        - Sign-In & Account
+        - General / Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What went wrong?
+      description: Describe what happened vs. what you expected. You can attach/paste screenshots here.
+      placeholder: e.g., Marking milk Out removed all 2L instead of just the open 1L bottle.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (optional)
+      placeholder: |
+        1. Go to Fridge
+        2. Tap Out on Milk
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - Wear OS
+        - watchOS
+        - Website
+    validations:
+      required: false
+  - type: input
+    id: app_version
+    attributes:
+      label: App version (optional)
+      placeholder: e.g., 0.1.42 (420)
+    validations:
+      required: false
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional, no personal info)
+      description: Auto-filled when opened from the SEMI app or semi.aktiadi.id/feedback.
+    validations:
+      required: false

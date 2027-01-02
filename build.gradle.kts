@@ -79,6 +79,8 @@ kover {
                     "id.aktiadi.semi.feature.household.FtueChecklistCardKt\$*",
                     "id.aktiadi.semi.feature.household.DeleteAccountDialogKt",
                     "id.aktiadi.semi.feature.household.DeleteAccountDialogKt\$*",
+                    "id.aktiadi.semi.feature.household.FeedbackSheetKt",
+                    "id.aktiadi.semi.feature.household.FeedbackSheetKt\$*",
                 )
                 // Exclude Firebase SDK wrappers (require live Firebase/emulator), generated resources, and platform UI bridges/theme tokens.
                 packages(

@@ -2,6 +2,8 @@ package id.aktiadi.semi.feature.household
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
@@ -61,6 +66,7 @@ import id.aktiadi.semi.core.domain.NoOpAnalyticsTracker
 import id.aktiadi.semi.core.domain.NoOpErrorReporter
 import id.aktiadi.semi.core.domain.analyticsType
 import id.aktiadi.semi.core.domain.reportIfUnexpected
+import id.aktiadi.semi.core.model.FeedbackArea
 import id.aktiadi.semi.core.ui.components.SemiIcons
 import id.aktiadi.semi.core.ui.mvi.MviViewModel
 import id.aktiadi.semi.core.ui.platform.rememberGoogleSignInLauncher
@@ -103,6 +109,11 @@ sealed interface AuthIntent {
     data class GoogleTokenReceived(val result: AppResult<String>) : AuthIntent
     data object ClearError : AuthIntent
     data object ClearSensitiveFields : AuthIntent
+    data class TrackFeedback(
+        val channel: String,
+        val category: String,
+        val hasScreenshot: Boolean,
+    ) : AuthIntent
 }
 
 sealed interface AuthEffect {
@@ -145,6 +156,7 @@ class AuthViewModel(
         AuthIntent.ClearSensitiveFields -> state.copy(password = "", isEmailAuthInFlight = false)
         AuthIntent.SubmitPasswordReset, AuthIntent.Submit -> state
         is AuthIntent.GoogleTokenReceived -> state
+        is AuthIntent.TrackFeedback -> state
     }
 
     override fun handleIntent(intent: AuthIntent) {
@@ -152,6 +164,15 @@ class AuthViewModel(
             AuthIntent.Submit -> submitEmailAuth()
             AuthIntent.SubmitPasswordReset -> submitPasswordReset()
             is AuthIntent.GoogleTokenReceived -> handleGoogleToken(intent.result)
+            is AuthIntent.TrackFeedback -> analyticsTracker.logEvent(
+                "feedback_submitted",
+                mapOf(
+                    "screen" to "auth",
+                    "channel" to intent.channel,
+                    "category" to intent.category,
+                    "has_screenshot" to intent.hasScreenshot,
+                ),
+            )
             else -> Unit
         }
     }
@@ -270,6 +291,7 @@ class AuthViewModel(
 
 internal const val PRIVACY_POLICY_URL = "https://semi.aktiadi.id/privacy"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
     onEmailAuthInFlightChanged: (Boolean) -> Unit = {},
@@ -279,6 +301,7 @@ fun AuthScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val autofillManager = LocalAutofillManager.current
+    var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
     val launchGoogleSignIn = rememberGoogleSignInLauncher { result ->
         viewModel.onIntent(AuthIntent.GoogleTokenReceived(result))
     }
@@ -482,21 +505,45 @@ fun AuthScreen(
             }
         }
         Spacer(Modifier.height(12.dp))
-        TextButton(
-            onClick = {
-                try {
-                    uriHandler.openUri(PRIVACY_POLICY_URL)
-                } catch (_: Exception) {
-                    // No browser available to handle URL.
-                }
-            },
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                text = "Privacy Policy",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            TextButton(onClick = { showFeedbackSheet = true }) {
+                Text(
+                    text = "Send Feedback",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(
+                onClick = {
+                    try {
+                        uriHandler.openUri(PRIVACY_POLICY_URL)
+                    } catch (_: Exception) {
+                        // No browser available to handle URL.
+                    }
+                },
+            ) {
+                Text(
+                    text = "Privacy Policy",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+    }
+
+    if (showFeedbackSheet) {
+        FeedbackSheet(
+            screenName = "Sign In",
+            defaultArea = FeedbackArea.AUTH,
+            onDismiss = { showFeedbackSheet = false },
+            onFeedbackSent = { channel, category, hasScreenshot ->
+                viewModel.onIntent(AuthIntent.TrackFeedback(channel, category.analyticsKey, hasScreenshot))
+            },
+        )
     }
 
     if (state.showResetDialog) {

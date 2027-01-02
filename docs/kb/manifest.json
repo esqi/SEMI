@@ -6,7 +6,7 @@
     "fullName": "Stock, Expenses, Menu & Inventory",
     "packageId": "id.aktiadi.semi",
     "phase": "Phase 1 (MVP)",
-    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls + Faster Stock Reduction + Local-Only iOS CI + Credential Autofill, Compose Perf & Return-Value Checking (SEMI-6..43)",
+    "status": "Phase 1 MVP + Global Catalog/Recipes + Widgets + Theme Selector + Security Audit Bundle A + Invite Hosting + Wear OS & watchOS Companion Apps + Store-Readiness Hardening + Purchase-Wide Tax + LEVEL Container Backups + Ingredient Merge + LEVEL Container Controls + Faster Stock Reduction + Local-Only iOS CI + Credential Autofill, Compose Perf & Return-Value Checking + Tester Feedback & Jira Sync (SEMI-6..44)",
     "platforms": [
       "android",
       "wear-os",
@@ -819,6 +819,21 @@
         "build-logic/src/main/kotlin/SemiKmpLibraryConventionPlugin.kt",
         "androidApp/build.gradle.kts",
         "wearApp/build.gradle.kts"
+      ]
+    },
+    {
+      "id": "KB-022",
+      "category": "feedback",
+      "symptom": "FileProvider throws IllegalArgumentException attaching feedback screenshots, or Firebase Hosting feedback form is blocked by CSP form-action 'none', or GitHub-to-Jira sync leaks private Jira URLs.",
+      "rootCause": "feedback_attachments cache dir missing from file_paths.xml; native HTML <form action> violates CSP form-action 'none'; printing JIRA_BASE_URL or posting it in GitHub comments exposes private tenant URLs.",
+      "fix": "Declare <cache-path name='feedback_attachments' path='feedback_attachments/' /> in file_paths.xml, handle feedback.html actions via JS event.preventDefault() + window.open/mailto/clipboard, keep FeedbackArea.displayLabel synced across FeedbackModels/feedback.html/ISSUE_TEMPLATE/*.yml, and read Jira secrets strictly via env: in sync-feedback-to-jira.yml without logging JIRA_BASE_URL.",
+      "files": [
+        "androidApp/src/main/res/xml/file_paths.xml",
+        "core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/FeedbackModels.kt",
+        "core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/FeedbackBridge.kt",
+        "feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/FeedbackSheet.kt",
+        "hosting/public/feedback.html",
+        ".github/workflows/sync-feedback-to-jira.yml"
       ]
     }
   ]

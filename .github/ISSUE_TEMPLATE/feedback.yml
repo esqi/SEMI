@@ -1,0 +1,56 @@
+name: "💬 General Feedback"
+description: Share usability feedback, questions, or anything else about SEMI
+title: "[Feedback]: "
+labels: ["feedback", "tester-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **SEMI**! Please **do not include** passwords, emails, household names, or invite codes.
+        You can attach/paste screenshots directly in the details box below.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Fridge & Pantry Stock
+        - Recipes & Meal Ideas
+        - Shopping List & Stores
+        - Sharing / Household
+        - Widgets & Watch
+        - Sign-In & Account
+        - General / Other
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Feedback details
+      placeholder: What felt confusing, slow, or unexpectedly helpful?
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - Wear OS
+        - watchOS
+        - Website
+    validations:
+      required: false
+  - type: input
+    id: app_version
+    attributes:
+      label: App version (optional)
+      placeholder: e.g., 0.1.42 (420)
+    validations:
+      required: false
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional, no personal info)
+    validations:
+      required: false

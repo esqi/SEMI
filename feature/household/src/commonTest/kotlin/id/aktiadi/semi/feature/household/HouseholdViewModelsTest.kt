@@ -789,4 +789,39 @@ class HouseholdViewModelsTest {
         assertEquals(false, vm.state.value.isEmailAuthInFlight)
         collectJob.cancel()
     }
+
+    @Test
+    fun feedbackSubmittedLogsZeroPiiAnalyticsOnAuthAndManageHome() = runTest(testDispatcher) {
+        val analytics = FakeAnalyticsTracker()
+        val authVm = AuthViewModel(FakeAuthRepo(), analytics, FakeErrorReporter())
+        authVm.onIntent(AuthIntent.TrackFeedback(channel = "email", category = "bug", hasScreenshot = true))
+        assertEquals(
+            "feedback_submitted" to mapOf<String, Any>(
+                "screen" to "auth",
+                "channel" to "email",
+                "category" to "bug",
+                "has_screenshot" to true,
+            ),
+            analytics.events.last(),
+        )
+
+        val manageVm = ManageHomeViewModel(
+            authRepository = FakeAuthRepo(),
+            householdRepository = FakeHouseholdRepo(),
+            sessionManager = InMemorySessionManager(initialUserId = UserId("u1")),
+            deleteAccountUseCase = DeleteAccountUseCase(FakeAuthRepo(), FakeHouseholdRepo()),
+            analyticsTracker = analytics,
+            errorReporter = FakeErrorReporter(),
+        )
+        manageVm.onIntent(ManageHomeIntent.TrackFeedback(channel = "github", category = "idea", hasScreenshot = false))
+        assertEquals(
+            "feedback_submitted" to mapOf<String, Any>(
+                "screen" to "manage_home",
+                "channel" to "github",
+                "category" to "idea",
+                "has_screenshot" to false,
+            ),
+            analytics.events.last(),
+        )
+    }
 }

@@ -4,7 +4,7 @@ audience: ai-agents
 updated: 2027-01-02
 ---
 
-# SEMI Engineering Gotchas (`KB-001`–`KB-021`)
+# SEMI Engineering Gotchas (`KB-001`–`KB-022`)
 
 Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equivalent lives in [`manifest.json`](manifest.json).
 
@@ -133,3 +133,9 @@ Compact, ID-indexed rule cards for fast agent retrieval. Machine-readable equiva
 - **Why:** Clearing `password` synchronously before `commit()` saves empty credentials; `Modifier.composed` and reading `registry.get(id)` directly cause extra subcomposition/recomposition on scroll; `ReturnValueCheckerMode.Full` catches silently dropped `AppResult` or repository return values.
 - **Files:** `composeApp/src/commonMain/kotlin/id/aktiadi/semi/App.kt`, `feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/AuthScreen.kt`, `core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/components/CoachMarkHost.kt`, `build-logic/src/main/kotlin/SemiKmpLibraryConventionPlugin.kt`, `androidApp/build.gradle.kts`, `wearApp/build.gradle.kts`
 - **Check:** `./gradlew -Pkotlin.incremental=false detekt testAndroidHostTest koverVerify :androidApp:assembleDebug :wearApp:assembleDebug :wearApp:testDebugUnitTest :composeApp:compileKotlinIosSimulatorArm64`
+
+## KB-022 — Feedback Screenshot `FileProvider`, Hosting CSP & Secret-Driven Jira Sync
+- **Rule:** Declare `<cache-path name="feedback_attachments" path="feedback_attachments/" />` in `androidApp/src/main/res/xml/file_paths.xml`, handle `hosting/public/feedback.html` buttons strictly via JS (`event.preventDefault()`) to comply with `form-action 'none'`, keep `FeedbackArea.displayLabel` aligned across `FeedbackModels.kt`, `feedback.html`, and `.github/ISSUE_TEMPLATE/*.yml`, and keep `sync-feedback-to-jira.yml` reading `JIRA_BASE_URL`/`JIRA_EMAIL`/`JIRA_API_TOKEN`/`JIRA_PROJECT_KEY` strictly via `env:` without ever printing or commenting `JIRA_BASE_URL`.
+- **Why:** Prevents runtime `IllegalArgumentException` from `FileProvider`, CSP-blocked form submits, broken GitHub dropdown pre-fill, and accidental leakage of private Atlassian tenant URLs.
+- **Files:** `androidApp/src/main/res/xml/file_paths.xml`, `core/model/src/commonMain/kotlin/id/aktiadi/semi/core/model/FeedbackModels.kt`, `core/ui/src/commonMain/kotlin/id/aktiadi/semi/core/ui/platform/FeedbackBridge.kt`, `feature/household/src/commonMain/kotlin/id/aktiadi/semi/feature/household/FeedbackSheet.kt`, `hosting/public/feedback.html`, `.github/workflows/sync-feedback-to-jira.yml`
+- **Check:** `ruby -ryaml -e 'YAML.load_file(".github/workflows/sync-feedback-to-jira.yml"); Dir[".github/ISSUE_TEMPLATE/*.yml"].each { |f| YAML.load_file(f) }'` and `./gradlew testAndroidHostTest :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64`

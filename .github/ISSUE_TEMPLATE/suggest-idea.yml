@@ -1,7 +1,7 @@
 name: "💡 Suggest an Idea"
 description: Suggest a new feature, improvement, or kitchen workflow idea for SEMI
 title: "[Idea]: "
-labels: ["idea"]
+labels: ["idea", "tester-feedback"]
 body:
   - type: markdown
     attributes:
@@ -10,21 +10,22 @@ body:
   - type: dropdown
     id: area
     attributes:
-      label: Which part of the app?
+      label: Area
       options:
         - Fridge & Pantry Stock
         - Recipes & Meal Ideas
         - Shopping List & Stores
-        - Budget & Expenses
         - Sharing / Household
-        - General / Something New
+        - Widgets & Watch
+        - Sign-In & Account
+        - General / Other
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
       label: What's the idea?
-      description: Describe what you'd like the app to do.
+      description: Describe what you'd like the app to do. You can attach/paste screenshots or sketches here.
       placeholder: e.g., Show a quick button to mark an ingredient "Out" while cooking so it jumps straight onto the shopping list.
     validations:
       required: true
@@ -45,11 +46,29 @@ body:
         - Nice to have soon
         - Fun idea for later
     validations:
-      required: true
-  - type: input
-    id: suggested_by
+      required: false
+  - type: dropdown
+    id: platform
     attributes:
-      label: Suggested by
-      placeholder: Your name (optional)
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - Wear OS
+        - watchOS
+        - Website
+    validations:
+      required: false
+  - type: input
+    id: app_version
+    attributes:
+      label: App version (optional)
+      placeholder: e.g., 0.1.42 (420)
+    validations:
+      required: false
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional, no personal info)
     validations:
       required: false
